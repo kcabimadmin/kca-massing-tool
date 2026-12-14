@@ -30,7 +30,7 @@ function toast(s, ms = 4500) {
 function hint() {
   let s;
   if (view.mode === '3d') s = `${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
-  else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume, inside ${find(onto)?.name}.` : 'Click the first corner.'
+  else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
@@ -119,7 +119,13 @@ function selPanel() {
       const v = Number(st.value), q = vol(find(id));
       if (q && st.value && Number.isInteger(v) && v >= 1 && v <= 200) { last.storeys = v; q.storeys = v; refresh(); }
     };
-    st.onblur = () => { const q = vol(find(id)); if (q) st.value = q.storeys; if (before) commit(before); before = null; };
+    st.onblur = () => {
+      const was = before, e = was && find(id) && M.stackError(find(id));
+      before = null;
+      if (e && !M.stackError(JSON.parse(was).buildings.find(x => x.id === id))) { opt = JSON.parse(was); last.storeys = vol(find(id)).storeys; toast(e); refresh(); }
+      const q = vol(find(id)); if (q) st.value = q.storeys;
+      if (was) commit(was);
+    };
     use.onchange = () => { const q = vol(find(id)); if (q) { last.use = use.value; change(() => { q.use = use.value; }); } };
     for (const i of [name, st]) i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
     const line = (s, i) => el('label', { className: 'row' }, s, i);
@@ -349,7 +355,7 @@ function askJoin() {
   const d = $('djoin'), radio = [$('jground'), $('jtop')];
   ways.forEach((w, i) => {
     radio[i].disabled = !!w.error;
-    $(i ? 'jtops' : 'jgrounds').textContent = w.error || w.changes.map(c => `${c.name}: ${c.now} storey${c.now === 1 ? '' : 's'} above`).join(', ');
+    $(i ? 'jtops' : 'jgrounds').textContent = w.error || w.changes.map(c => `${c.name}: ${c.now} storey${c.now === 1 ? '' : 's'} above${c.over ? ', overhanging' : ''}`).join(', ');
   });
   radio[ways[0].error ? 1 : 0].checked = true;
   d.returnValue = '';
@@ -516,7 +522,7 @@ function finish() {
   let b, t = null;
   if (host) {
     const h = M.holder(host, p);
-    if (!h) return toast(`The new volume has to be fully inside ${host.name}.`);
+    if (!h) return toast(`The new volume has to stand on ${host.name}, at least in part.`);
     b = host; t = M.newTier(p, last.storeys, last.use, h.id);
     b.tiers.push(t);
     const e = M.stackError(b);
@@ -584,8 +590,9 @@ $('len').onblur = () => endLen(true);
 
 // The building and volume under a point, the highest volume first
 function hitVolume(w) {
-  for (const b of [...opt.buildings].reverse()) { const t = [...b.tiers].reverse().find(q => inside(w, q.outline.points)); if (t) return { b, t }; }
-  return null;
+  let m = null;
+  for (const b of opt.buildings) { const top = M.topStoreys(b); for (const t of b.tiers) if ((!m || top.get(t.id) >= m.n) && inside(w, t.outline.points)) m = { b, t, n: top.get(t.id) }; }
+  return m;
 }
 // ---------- selection box ----------
 // Pressing the left button on anything that is not being edited: a click selects, a drag draws the box

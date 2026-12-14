@@ -124,10 +124,22 @@ test('join and split: no storey counted twice', () => {
   o.buildings = [j]; assert.deepEqual(M.readOption(JSON.stringify(o)), o);
   const s = M.splitBuilding(o, j); assert.deepEqual(s.map(b => [b.name, b.tiers[0].storeys]), [['B02', 3], ['B01', 8], ['B03', 5]]); near(gea(s), 15700);
   const low = build(o, rect(E + 30, N + 5, 10, 10), 2, 'retail'); assert.ok(M.joinBuildings([j, low], false).error); assert.ok(M.joinBuildings([j, low], true).building);
-  const off = build(o, rect(E + 95, N + 5, 10, 10), 9, 'retail'); assert.ok(M.joinBuildings([j, off], true).error);
-  const clash = build(o, rect(E + 10, N + 10, 10, 10), 9, 'retail'); assert.ok(M.joinBuildings([j, clash], true).error);
+  const off = build(o, rect(E + 100, N + 5, 10, 10), 9, 'retail'); assert.ok(M.joinBuildings([j, off], true).error); // only touches
   const onTower = build(o, rect(E + 62, N + 7, 5, 5), 10, 'retail'), k = M.joinBuildings([j, onTower], false).building; // stands on the taller tower
   assert.equal(k.tiers[3].on, k.tiers[1].id); assert.equal(k.tiers[3].storeys, 2); assert.equal(M.above(k, k.tiers[1].id).size, 2);
+});
+test('cantilevers', () => {
+  const o = M.newOption(), r = o.project.rules, tier = (p, n, on) => M.newTier(p, n, 'residential', on);
+  const p = build(o, rect(E, N, 100, 40), 3, 'retail'), c = build(o, rect(E + 90, N + 5, 20, 20), 8, 'residential');
+  const w = M.joinBuildings([p, c], false), j = w.building, base = j.tiers[0], a = j.tiers[1], f = M.figures([j], r);
+  assert.ok(w.changes[0].over); near(f.footprint, 4000); near(f.total.gea, 12000 + 5 * 400); assert.equal(M.stackError(j), null); // all its floors count, the footprint does not grow
+  a.outline.points = rect(E + 100, N + 5, 20, 20); assert.match(M.stackError(j), /stand on/); a.outline.points = rect(E + 60, N + 5, 20, 20);
+  const low = tier(rect(E + 30, N + 5, 20, 20), 2, base.id), arm = tier(rect(E + 40, N + 5, 30, 20), 4, a.id); // from the tower, over a lower one
+  j.tiers.push(low, arm); assert.equal(M.stackError(j), null);
+  low.storeys = 5; assert.equal(M.stackError(j), null); low.storeys = 6; assert.match(M.stackError(j), /same height/); low.storeys = 2;
+  assert.equal(M.holder(j, rect(E + 45, N + 5, 10, 10)), arm); assert.equal(M.holder(j, rect(E + 25, N + 5, 10, 10)), low); assert.equal(M.holder(j, rect(E - 5, N + 5, 10, 10)), base); assert.equal(M.holder(j, rect(E - 10, N, 10, 10)), null);
+  const t = tier(rect(E + 90, N + 5, 30, 20), 4, base.id); j.tiers.push(t); // past the edge, above the neighbour
+  const next = build(o, rect(E + 105, N, 30, 40), 3, 'retail'); assert.equal(M.overlaps([j, next]).length, 0); next.tiers[0].storeys = 4; assert.equal(M.overlaps([j, next]).length, 1);
 });
 test('damaged files are refused', () => {
   const o = M.newOption(); build(o, rect(0, 0, 10, 10), 3, 'retail');

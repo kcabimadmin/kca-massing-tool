@@ -70,17 +70,21 @@ export function above(b, id) {
   for (const t of b.tiers) if (s.has(t.on)) s.add(t.id);
   return s;
 }
+// Do two tiers share space? Compared by storeys, as all buildings have the same floor heights for now
+const clash = (t, topT, u, topU) => topT - t.storeys < topU && topU - u.storeys < topT && overlap(t.outline.points, u.outline.points);
+// A volume may go past the edge of the one below (a cantilever) but has to stand on part of it
 export function stackError(b) {
-  for (const t of b.tiers) if (t.on) {
-    if (!within(t.outline.points, b.tiers.find(x => x.id === t.on).outline.points)) return 'A volume has to stay fully on the one below.';
-    if (b.tiers.some(x => x !== t && x.on === t.on && overlap(x.outline.points, t.outline.points))) return 'Two volumes on the same level cannot overlap.';
+  const top = topStoreys(b);
+  for (const [i, t] of b.tiers.entries()) {
+    if (t.on && !overlap(t.outline.points, b.tiers.find(x => x.id === t.on).outline.points)) return 'A volume has to stand on the one below, at least in part.';
+    if (b.tiers.some((x, j) => j > i && (t.on || x.on) && clash(t, top.get(t.id), x, top.get(x.id)))) return 'Two volumes at the same height cannot overlap.';
   }
   return null;
 }
-// The highest tier an outline would stand on
+// What an outline would rest on: the highest tier under any part of it
 export function holder(b, points) {
-  return b.tiers.filter(t => within(points, t.outline.points))
-    .reduce((m, t) => (!m || area(t.outline.points) <= area(m.outline.points) + 1e-6 ? t : m), null);
+  const top = topStoreys(b);
+  return b.tiers.filter(t => overlap(points, t.outline.points)).reduce((m, t) => (!m || top.get(t.id) > top.get(m.id) ? t : m), null);
 }
 // Several buildings into one: the largest is the base, the others stand on it. Their storeys
 // count from the ground (the part inside the base is taken off) or, with onTop, are all above it.
@@ -91,10 +95,10 @@ export function joinBuildings(list, onTop) {
     const tiers = freshTiers(u), top = topStoreys(b);
     for (const t of tiers) if (!t.on) {
       const h = holder(b, t.outline.points);
-      if (!h) return { error: `${u.name} is not fully inside ${base.name}. Each volume has to stand on a larger one.` };
+      if (!h) return { error: `${u.name} does not stand on ${base.name}. Their outlines have to overlap.` };
       const n = onTop ? t.storeys : t.storeys - top.get(h.id);
       if (n < 1) return { error: `${u.name} is not taller than what it stands on.` };
-      changes.push({ name: u.name, was: t.storeys, now: n });
+      changes.push({ name: u.name, was: t.storeys, now: n, over: !within(t.outline.points, h.outline.points) });
       t.on = h.id; t.storeys = n;
     }
     b.tiers.push(...tiers);
@@ -151,10 +155,11 @@ export function figures(buildings, rules) {
   return { footprint, byUse, total, homes: rules.homeSizes.map(m2 => ({ m2, n: byUse.residential.nia / m2 })) };
 }
 
+// Pairs of buildings that share space; one may go over a lower one
 export function overlaps(buildings) {
-  const out = [], g = b => b.tiers.filter(t => !t.on).map(t => t.outline.points);
+  const out = [], tops = buildings.map(topStoreys);
   for (let i = 0; i < buildings.length; i++) for (let j = i + 1; j < buildings.length; j++)
-    if (g(buildings[i]).some(p => g(buildings[j]).some(q => overlap(p, q)))) out.push([buildings[i].name, buildings[j].name]);
+    if (buildings[i].tiers.some(t => buildings[j].tiers.some(u => clash(t, tops[i].get(t.id), u, tops[j].get(u.id))))) out.push([buildings[i].name, buildings[j].name]);
   return out;
 }
 

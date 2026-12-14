@@ -3,7 +3,7 @@
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat } from './geom.js';
-import { tierLevels, useOf } from './model.js';
+import { tierLevels, topStoreys, useOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -368,7 +368,7 @@ export class View {
     }
   }
   place(b, t) {
-    const p = t.outline.points, tops = b.tiers.filter(x => x.on === t.id).map(x => x.outline.points), k = JSON.stringify([p, tops]);
+    const top = topStoreys(b), p = t.outline.points, tops = b.tiers.filter(x => top.get(x.id) - x.storeys >= top.get(t.id)).map(x => x.outline.points), k = JSON.stringify([p, tops]);
     if (!this.places.has(k)) { if (this.places.size > 500) this.places.clear(); this.places.set(k, clearPoint(p, tops)); }
     return this.places.get(k);
   }
