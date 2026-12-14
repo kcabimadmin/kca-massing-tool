@@ -1,6 +1,7 @@
-// Works offline once loaded. Always tries the network first, so a new version shows straight away.
+// Works offline once loaded. Always tries the network first, so a new version shows straight away,
+// and an expired sign-in goes to the login page. Sign-in pages are never kept.
 const CACHE = 'kca-massing-tool';
-const FILES = ['./', 'index.html', 'icon.svg', 'css/app.css', 'js/main.js', 'js/view.js', 'js/model.js', 'js/geom.js',
+const FILES = ['./', 'icon.svg', 'css/app.css', 'js/main.js', 'js/view.js', 'js/model.js', 'js/geom.js',
   'js/snap.js', 'js/dxf.js', 'js/dxfw.js', 'lib/three.module.js', 'lib/three.core.js', 'lib/orbit.js'];
 
 self.addEventListener('install', e => e.waitUntil(
@@ -11,5 +12,6 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
     if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(e.request, copy))); }
     return r;
-  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));
+  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true }))
+    || (e.request.mode === 'navigate' && await caches.match('./')) || Response.error()));
 });
