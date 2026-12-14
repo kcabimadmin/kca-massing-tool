@@ -57,6 +57,7 @@ export class View {
     this.orbit.maxPolarAngle = Math.PI / 2 - 0.01;
     this.orbit.zoomToCursor = true;
     this.orbit.enableRotate = false; // turn() does it, around the selected building
+    this.orbit.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: T.MOUSE.ROTATE }; // with Shift, RIGHT pans
     this.turning = false;
     this.orbit.addEventListener('change', () => this.draw());
     this.placed = false;

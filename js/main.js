@@ -29,7 +29,7 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = sel ? 'Drag to orbit around the selected building, right drag to pan, wheel to zoom.' : 'Drag to orbit, right drag to pan, wheel to zoom. Click a building to select it and orbit around it.';
+  if (view.mode === '3d') s = `${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume, inside ${find(onto)?.name}.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -731,20 +731,26 @@ ov.addEventListener('wheel', e => {
   if (tool === 'draw' && !drag) track();
 }, { passive: false });
 
-let down3 = null, turn3 = null, shift3 = null;
+// 3D mouse: left selects, as in Revit. Shift + middle (Revit) or right (Rhino) orbits; the
+// middle button alone, or Shift + right, pans and is left to the orbit controls.
+let down3 = null, turn3 = null;
 const endTurn = () => { down3 = turn3 = null; view.turning = false; view.draw(); };
-$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey ? at(e) : null; turn3 = null; shift3 = e.button === 0 && e.shiftKey ? at(e) : null; });
+$('gl').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // no browser autoscroll
+$('gl').addEventListener('pointerdown', e => {
+  const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+  down3 = e.button === 0 ? at(e) : null;
+  turn3 = (e.button === 2 && !mod) || (e.button === 1 && e.shiftKey) || e.pointerType === 'touch' ? at(e) : null;
+});
 $('gl').addEventListener('pointermove', e => {
-  if (!down3) return;
   const p = at(e);
-  if (!turn3) { if (dist(down3, p) < 4) return; turn3 = down3; }
+  if (down3 && dist(down3, p) >= 4) down3 = null; // a drag is not a click
+  if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
 });
 $('gl').addEventListener('pointerup', e => {
-  const v = (down3 && !turn3) || (shift3 && dist(shift3, at(e)) < 4) ? view.pick(...at(e)) : undefined;
-  if (v !== undefined) { if (!shift3) select(v?.id ?? null, v?.tier); else if (v) toggleSel(v.id); }
-  shift3 = null; endTurn();
+  if (down3) { const v = view.pick(...at(e)); if (!e.shiftKey) select(v?.id ?? null, v?.tier); else if (v) toggleSel(v.id); }
+  endTurn();
 });
 $('gl').addEventListener('pointercancel', endTurn);
 
