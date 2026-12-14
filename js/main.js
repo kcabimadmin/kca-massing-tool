@@ -112,7 +112,9 @@ function selPanel() {
     const line = (s, i) => el('label', { className: 'row' }, s, i);
     const del = el('button', { textContent: 'Delete' });
     del.onclick = remove;
-    $('sel').replaceChildren(line('Name', name), line('Storeys', st), line('Use', use), el('table', { id: 'bfig' }), el('p', {}, del));
+    const dup = el('button', { textContent: 'Duplicate' });
+    dup.onclick = () => paste(find(sel));
+    $('sel').replaceChildren(line('Name', name), line('Storeys', st), line('Use', use), el('table', { id: 'bfig' }), el('p', {}, dup, ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
@@ -296,6 +298,33 @@ function removeKey() {
   if (!outlineOk(q)) return toast('Without this corner the outline would cross or touch itself.');
   view.part = null; view.hot = -1;
   change(() => { find(sel).tiers[0].outline.points = q; });
+  hint();
+}
+
+// ---------- copy and paste ----------
+let clip = null;
+function copy() {
+  const b = find(sel);
+  if (!b) return toast('Select a building to copy it.');
+  clip = structuredClone(b);
+  toast(`${b.name} copied. Ctrl+V pastes it at the cursor.`);
+}
+// Centred on w if it is free there, else in the next free place to the right of the original
+function paste(src, w = null) {
+  if (!src || drag || pts.length) return;
+  const b = bounds(src.tiers.flatMap(t => t.outline.points)), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = v => Math.round(v * 10) / 10;
+  const make = (dx, dy) => { const n = M.copyBuilding(opt, src, r(dx), r(dy)); return opt.buildings.some(q => M.overlaps([q, n]).length) ? null : n; };
+  let n = w && make(w[0] - c[0], w[1] - c[1]);
+  const here = !!n;
+  for (let i = 1; !n && i < 500; i++) n = make(i * (b[2] - b[0] + 10), 0);
+  if (!n) return toast('There is no free place for the copy here.');
+  if (tool === 'draw') setTool('select');
+  view.part = null; view.hot = -1;
+  change(() => { opt.buildings.push(n); sel = n.id; });
+  if (!here && view.mode === 'plan') {
+    const m = n.tiers[0].outline.points[0], [x, y] = view.toScreen(m);
+    if (x < 0 || y < 0 || x > view.w || y > view.h) { view.c = [...m]; view.draw(); }
+  }
   hint();
 }
 
@@ -615,6 +644,11 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl) {
     const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : step(undo, redo)), y: () => step(redo, undo) }[k];
+    if (!inField && !inDim && !pts.length && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
+      e.preventDefault();
+      if (k === 'c') return copy();
+      return clip ? paste(clip, over && view.mode === 'plan' ? view.toWorld(...mouse) : null) : toast('Nothing to paste yet. Select a building and press Ctrl+C.');
+    }
     if (f && !(inField && (k === 'z' || k === 'y') && e.target.id !== 'bst')) { e.preventDefault(); f(); }
     return;
   }

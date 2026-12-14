@@ -81,6 +81,14 @@ test('a tower on a podium (file only for now) stacks and has no second ground fl
   near(f.footprint, 1600); near(f.byUse.residential.nia, 3000); near(M.heightOf(b, o.project.rules), 7.4 + 32);
   assert.deepEqual(M.readOption(JSON.stringify(o)), o);
 });
+test('a copy is the same building elsewhere, with its own ids', () => {
+  const o = M.newOption(), b = build(o, rect(E, N, 40, 40), 2, 'retail');
+  b.tiers.push({ id: 'x', on: b.tiers[0].id, outline: { type: 'drawn', points: rect(E + 5, N + 5, 20, 20) }, storeys: 10, use: 'residential', floorHeights: null, groundZones: [] });
+  const was = JSON.stringify(b), c = M.copyBuilding(o, b, 60, -10); o.buildings.push(c);
+  assert.equal(JSON.stringify(b), was); assert.equal(c.name, 'B02'); assert.equal(c.tiers[1].on, c.tiers[0].id);
+  assert.deepEqual(c.tiers[0].outline.points[0], [E + 60, N - 10]); near(M.figures([c], o.project.rules).total.gea, M.figures([b], o.project.rules).total.gea);
+  assert.deepEqual(M.readOption(JSON.stringify(o)), o);
+});
 test('damaged files are refused', () => {
   const o = M.newOption(); build(o, rect(0, 0, 10, 10), 3, 'retail');
   const t = f => { const c = structuredClone(o); f(c); return () => M.readOption(JSON.stringify(c)); };

@@ -43,6 +43,17 @@ export function newBuilding(opt, points, storeys, use) {
   };
 }
 
+// The same building again, moved, with its own ids and the next free name
+export function copyBuilding(opt, src, dx, dy) {
+  const b = newBuilding(opt, [], 1, 'residential'), ids = new Map(src.tiers.map(t => [t.id, uid('t')]));
+  const tiers = structuredClone(src.tiers);
+  for (const t of tiers) {
+    t.id = ids.get(t.id); if (t.on) t.on = ids.get(t.on);
+    t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
+  }
+  return { ...structuredClone(src), id: b.id, name: b.name, tiers };
+}
+
 // Levels are always worked out, never stored
 export function tierLevels(b, rules) {
   const out = new Map();
