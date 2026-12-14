@@ -2,8 +2,8 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { clearPoint, signedArea, dist, unit, isFlat } from './geom.js';
-import { tierLevels, topStoreys, heightOf, useOf, overlaps } from './model.js';
+import { clearPoint, signedArea, dist, unit, isFlat, around } from './geom.js';
+import { tierLevels, topStoreys, heightOf, useOf, overlaps, tooClose, clearOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -22,7 +22,7 @@ export function axesAt(p, i) {
 export const hex = c => '#' + c.toString(16).padStart(6, '0');
 export const ARROW = [12, 54]; // pixels from the corner
 
-const RED = '#dc2626';
+const RED = '#dc2626', CALM = '#0f766e'; // a clearance that is invaded, and one that is not
 const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, 20°
 const FAR = 8000; // the axonometric camera stands this far back; distance does not change its scale
 
@@ -39,10 +39,11 @@ export class View {
     this.dots = []; this.gripOn = null; this.pulling = false; // 3D dots: id of the volume whose dot is pointed at; being dragged
     this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
     this.ghost = null; this.path = null; // Move: ids of the volumes being moved, and its line { a, za, b, zb, bad }
+    this.tight = []; this.auras = new Map(); // buildings closer than the clearance, and clearance outlines already worked out
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
-    this.r = new T.WebGLRenderer({ canvas: gl, antialias: true });
+    this.r = new T.WebGLRenderer({ canvas: gl, antialias: true, stencil: true });
     this.r.setPixelRatio(devicePixelRatio);
     this.scene = new T.Scene();
     this.scene.background = new T.Color('#f7f8fa');
@@ -244,6 +245,64 @@ export class View {
   findHits() {
     this.hits = overlaps(this.buildings);
     this.hit = new Set(this.hits.flatMap(h => h.parts.flatMap(x => [x.t.id, x.u.id])));
+    this.tight = tooClose(this.buildings);
+  }
+  // The free distance asked for around a building, or null
+  aura(b) {
+    const r = clearOf(b);
+    if (!r) return null;
+    const parts = b.tiers.filter(t => !t.on).map(t => {
+      const k = JSON.stringify([t.outline.points, r]);
+      if (!this.auras.has(k)) { if (this.auras.size > 200) this.auras.clear(); this.auras.set(k, around(t.outline.points, r)); }
+      return this.auras.get(k);
+    });
+    return { fill: parts.flatMap(x => x.fill), line: parts.flatMap(x => x.line), colour: this.tight.some(x => x.owners.includes(b.id)) ? RED : CALM };
+  }
+  auras2d() {
+    const g = this.g;
+    for (const b of this.buildings) {
+      const a = this.aura(b);
+      if (!a) continue;
+      g.beginPath();
+      for (const f of a.fill) { f.forEach((q, i) => { const [x, y] = this.toScreen(q); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
+      g.globalAlpha = 0.1; g.fillStyle = a.colour; g.fill(); g.globalAlpha = 1;
+      g.strokeStyle = a.colour; g.lineWidth = 1.5; g.setLineDash([8, 5]);
+      for (const l of a.line) { this.trace(l); g.stroke(); }
+      g.setLineDash([]);
+    }
+  }
+  // On the ground in 3D, behind the buildings. The stencil paints each clearance once where its shapes overlap.
+  auras3d() {
+    this.buildings.forEach((b, n) => {
+      const a = this.aura(b);
+      if (!a) return;
+      const z = b.base + 0.02, tri = [], seg = [], at = q => [q[0] - this.o[0], q[1] - this.o[1], z];
+      for (const f of a.fill.slice(1)) for (let i = 2; i < f.length; i++) tri.push(...at(f[0]), ...at(f[i - 1]), ...at(f[i])); // the first is under the building
+      for (const l of a.line) for (let i = 1; i < l.length; i++) seg.push(...at(l[i - 1]), ...at(l[i]));
+      const geo = v => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(v, 3)); return g; };
+      const m = new T.Mesh(geo(tri), new T.MeshBasicMaterial({ color: a.colour, transparent: true, opacity: 0.13, depthWrite: false, side: T.DoubleSide,
+        stencilWrite: true, stencilRef: n % 255 + 1, stencilFunc: T.NotEqualStencilFunc, stencilZPass: T.ReplaceStencilOp }));
+      m.renderOrder = -1;
+      this.masses.add(m, new T.LineSegments(geo(seg), new T.LineBasicMaterial({ color: a.colour })));
+    });
+  }
+  // The real distance, where a clearance is invaded
+  gaps() {
+    const g = this.g;
+    for (const { a, b, p, q, d, t, u: v } of this.tight) {
+      const z = this.mode === '3d' ? Math.min(tierLevels(a, this.rules).get(t.id).to, tierLevels(b, this.rules).get(v.id).to) : 0; // on the lower roof, where it can be seen
+      if (d < 0.001) continue;
+      if (this.mode === '3d' && [p, q].some(v => new T.Vector3(v[0] - this.o[0], v[1] - this.o[1], z).project(this.cam).z >= 1)) continue;
+      const s = this.toScreen(p, z), e = this.toScreen(q, z), l = dist(s, e);
+      if (l < 4) continue;
+      const u = unit(s, e);
+      for (const [w, c] of [[4.5, 'rgba(255,255,255,.9)'], [2, RED]]) {
+        g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(...s); g.lineTo(...e);
+        for (const v of [s, e]) { g.moveTo(v[0] - u[1] * 5, v[1] + u[0] * 5); g.lineTo(v[0] + u[1] * 5, v[1] - u[0] * 5); }
+        g.stroke();
+      }
+      this.text(fmtMm(d), (s[0] + e[0]) / 2, (s[1] + e[1]) / 2 - (Math.abs(u[0]) > 0.5 ? 12 : 0), { bold: true, size: 13, colour: RED });
+    }
   }
   // The space two buildings share, in red and through whatever is in front of it
   clashes() {
@@ -274,6 +333,7 @@ export class View {
     View.wipe(this.masses);
     if (!this.rules) return;
     this.findHits();
+    this.auras3d();
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
@@ -299,7 +359,7 @@ export class View {
   pick(x, y) {
     const r = new T.Raycaster();
     r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);
-    return r.intersectObjects(this.masses.children.filter(m => m.isMesh))[0]?.object.userData ?? null;
+    return r.intersectObjects(this.masses.children.filter(m => m.isMesh && m.userData.id))[0]?.object.userData ?? null;
   }
 
   // The dots on top of each volume of the selected building; dragging one adds and takes away
@@ -351,6 +411,7 @@ export class View {
       this.cam.updateMatrixWorld();
       this.clashes();
       this.labels3d();
+      this.gaps();
       this.labels = [];
       const b = this.foot && this.buildings.find(q => q.id === this.sel), t = b && b.tiers.find(q => q.id === this.foot);
       if (t) {
@@ -371,9 +432,11 @@ export class View {
     this.texts();
     this.labels = [];
     this.findHits();
+    this.auras2d();
     for (const b of this.buildings) this.building(b);
     this.clashes();
     for (const b of this.buildings) this.names(b);
+    this.gaps();
     this.aids();
     if (this.draft) this.drawing(this.draft);
     this.selecting();

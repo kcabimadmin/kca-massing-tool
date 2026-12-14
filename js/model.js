@@ -4,7 +4,7 @@
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
 //              floorHeights (null = project heights), groundZones (phase 2)
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
-import { outlineOk, area, overlap, within, shared } from './geom.js';
+import { outlineOk, area, overlap, within, shared, bounds, gap } from './geom.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -123,7 +123,7 @@ export function splitBuilding(opt, b) {
   const top = topStoreys(b), all = { buildings: [...opt.buildings] }, out = [];
   for (const t of structuredClone(b.tiers)) {
     if (!t.on) { out.push({ ...structuredClone(b), tiers: [t] }); continue; }
-    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
+    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, ...(b.clearance ? { clearance: { ...b.clearance } } : {}), tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
     all.buildings.push(n); out.push(n);
   }
   return out;
@@ -184,6 +184,33 @@ export function overlaps(buildings) {
   return out;
 }
 
+// ---------- clearance ----------
+// A building can ask for a free distance around its base: clearance { on, m }. Any volume of another
+// building counts, also one that overhangs. Each distance is from face to face, so two clearances do not add up.
+export const CLEAR = 20; // metres, the first value offered
+export const clearOf = b => (b.clearance?.on ? b.clearance.m : 0);
+export function tooClose(buildings) {
+  const out = [], ground = b => b.tiers.filter(t => !t.on), box = buildings.map(b => bounds(b.tiers.flatMap(t => t.outline.points)));
+  for (let i = 0; i < buildings.length; i++) for (let j = i + 1; j < buildings.length; j++) {
+    const a = buildings[i], b = buildings[j], p = box[i], q = box[j], most = Math.max(clearOf(a), clearOf(b));
+    if (!most || Math.max(p[0] - q[2], q[0] - p[2], p[1] - q[3], q[1] - p[3]) >= most) continue;
+    let best = null;
+    const owners = [];
+    for (const [x, y, turn] of [[a, b, false], [b, a, true]]) {
+      const need = clearOf(x);
+      if (!need) continue;
+      for (const t of ground(x)) for (const u of y.tiers) {
+        const g = gap(t.outline.points, u.outline.points);
+        if (g.d > need - 0.0005) continue; // half a millimetre, as lengths are shown in whole ones
+        if (!owners.includes(x.id)) owners.push(x.id);
+        if (!best || g.d < best.d) best = turn ? { d: g.d, p: g.b, q: g.a, t: u, u: t } : { d: g.d, p: g.a, q: g.b, t, u }; // p and t are of a
+      }
+    }
+    if (best) out.push({ a, b, ...best, owners, need: Math.max(...[a, b].filter(x => owners.includes(x.id)).map(clearOf)) });
+  }
+  return out;
+}
+
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 export function rulesOk(r) {
   return !!r && num(r.floorHeights?.ground, 1, 20) && num(r.floorHeights?.typical, 1, 20) &&
@@ -206,6 +233,7 @@ export function readOption(text) {
     const fail = () => bad(`Building ${b?.name ?? ''} in this file cannot be read.`);
     if (typeof b?.id !== 'string' || ids.has(b.id) || typeof b.name !== 'string' || !num(b.base, -1000, 10000) ||
         !Array.isArray(b.tiers) || !b.tiers.length) fail();
+    if (b.clearance !== undefined && !(typeof b.clearance?.on === 'boolean' && num(b.clearance.m, 0.1, 500))) fail();
     ids.add(b.id);
     const seen = new Set();
     for (const t of b.tiers) {

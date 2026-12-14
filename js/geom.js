@@ -171,6 +171,37 @@ export function within(p, q) {
   return p.every(on) && ep.every(([a, b]) => on([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) &&
     !ep.some(([a, b]) => eq.some(([c, d]) => crosses(a, b, c, d))) && !q.some(v => strictIn(v, p));
 }
+// Shortest distance between two outlines, and the points where it is. 0 if they overlap or touch.
+export function gap(p, q) {
+  if (overlap(p, q)) return { d: 0, a: p[0], b: p[0] };
+  let best = { d: Infinity };
+  for (const [s, t, turn] of [[p, q, false], [q, p, true]]) for (const v of s) for (const [a, b] of edges(t)) {
+    const w = nearestOnSeg(v, a, b), d = dist(v, w);
+    if (d < best.d) best = turn ? { d, a: w, b: v } : { d, a: v, b: w };
+  }
+  return best;
+}
+// Everything within r of an outline: shapes that fill it together, all turning the same way, and
+// its edge as open lines
+export function around(p, r) {
+  if (signedArea(p) < 0) p = [...p].reverse();
+  const n = p.length, STEP = Math.PI / 36, fill = [p], line = [];
+  const far = q => p.every((a, i) => segDist(q, a, p[(i + 1) % n]) > r - 1e-4) && !inside(q, p);
+  let run = [];
+  const add = q => { if (far(q)) run.push(q); else { if (run.length > 1) line.push(run); run = []; } };
+  p.forEach((a, i) => {
+    const b = p[(i + 1) % n], c = p[(i + 2) % n], u = unit(a, b), v = unit(b, c), o = [u[1] * r, -u[0] * r];
+    fill.push([[a[0] + o[0], a[1] + o[1]], [b[0] + o[0], b[1] + o[1]], b, a]);
+    fill.push(Array.from({ length: 48 }, (_, k) => [b[0] + r * Math.cos(k * Math.PI / 24), b[1] + r * Math.sin(k * Math.PI / 24)]));
+    const m = Math.max(1, Math.ceil(dist(a, b) / Math.max(0.5, r / 20)));
+    for (let k = 0; k <= m; k++) add([a[0] + (b[0] - a[0]) * k / m + o[0], a[1] + (b[1] - a[1]) * k / m + o[1]]);
+    const turn = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]), t0 = Math.atan2(o[1], o[0]), s = Math.ceil(turn / STEP);
+    for (let k = 1; k < s; k++) add([b[0] + r * Math.cos(t0 + turn * k / s), b[1] + r * Math.sin(t0 + turn * k / s)]);
+  });
+  if (run.length > 1) line.push(run);
+  if (line.length === 1 && line[0].length && far(line[0][0])) line[0].push(line[0][0]);
+  return { fill, line };
+}
 // The area two outlines share, cut into pieces with two level sides (no piece if they share none)
 export function shared(p, q) {
   const [ox, oy] = p[0], [ep, eq] = [p, q].map(r => edges(r.map(v => [v[0] - ox, v[1] - oy])));

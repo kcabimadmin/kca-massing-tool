@@ -12,6 +12,23 @@ const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
 const near = (a, b, t = 1e-6) => assert.ok(Math.abs(a - b) <= t, `${a} is not ${b}`);
 const E = 530000, N = 180000;
 const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+test('clearance between buildings', () => {
+  const a = rect(E, N, 10, 10), mk = (id, p, clearance) => ({ id, name: id, base: 0, tiers: [M.newTier(p, 3, 'retail')], ...(clearance ? { clearance } : {}) });
+  near(G.gap(a, rect(E + 13, N + 14, 5, 5)).d, 5); near(G.gap(a, rect(E + 30, N + 2, 5, 5)).d, 20); near(G.gap(a, rect(E + 2, N + 2, 3, 3)).d, 0); near(G.gap(a, rect(E - 20, N + 8, 15, 50)).d, 5);
+  const on = m => ({ on: true, m }), t = (c, d, x = 30) => M.tooClose([mk('A', a, c), mk('B', rect(E + x, N, 5, 5), d)]);
+  assert.equal(t().length, 0); assert.equal(t(on(20)).length, 0); assert.equal(t({ on: false, m: 50 }).length, 0); assert.equal(t(on(15), on(15)).length, 0); // face to face, not added up
+  const r = t(on(25), on(30))[0]; near(r.d, 20); near(r.need, 30); assert.deepEqual(r.owners, ['A', 'B']); assert.deepEqual(t(null, on(21))[0].owners, ['B']);
+  near(r.p[0], E + 10); near(r.q[0], E + 30);
+  const up = mk('C', rect(E + 40, N, 5, 5)); up.tiers.push(M.newTier(rect(E + 22, N, 20, 5), 2, 'retail', up.tiers[0].id)); near(M.tooClose([mk('A', a, on(20)), up])[0].d, 12); // an overhang counts
+  for (const p of [a, [...a].reverse(), [[0, 0], [30, 0], [30, 30], [20, 30], [20, 10], [10, 10], [10, 30], [0, 30]].map(([x, y]) => [E + x, N + y])]) {
+    const { fill, line } = G.around(p, 4), q = [...p, p[0]];
+    assert.ok(fill.every(f => G.signedArea(f) > 0)); assert.equal(line.length > 0, true);
+    for (const v of line.flat()) near(Math.min(...p.map((s, i) => G.segDist(v, s, q[i + 1]))), 4, 0.001);
+  }
+  const l = G.around(a, 4).line; assert.equal(l.length, 1); near(G.area(l[0]), 100 + 160 + Math.PI * 16, 0.1);
+  const o = M.newOption(); o.buildings = [mk('A', a, on(20))]; assert.equal(M.readOption(JSON.stringify(o)).buildings[0].clearance.m, 20);
+  o.buildings[0].clearance = { on: true, m: -1 }; assert.throws(() => M.readOption(JSON.stringify(o)));
+});
 test('the area two outlines share', () => {
   const a = rect(E, N, 10, 10), u = [[0, 0], [12, 0], [12, 10], [8, 10], [8, 4], [4, 4], [4, 10], [0, 10]].map(([x, y]) => [E + x, N + y]);
   near(sum(G.shared(a, rect(E + 6, N + 7, 10, 10))), 12, 1e-5); near(sum(G.shared(a, rect(E + 2, N + 2, 3, 3))), 9, 1e-5);

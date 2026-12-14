@@ -11,7 +11,7 @@ const KEY = 'kca-massing-tool';
 
 let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
-let last = { storeys: 5, use: 'residential' }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
+let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let mv = null; // Move, once its first point is clicked: { p, z, angles }
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
@@ -96,13 +96,40 @@ function figs() {
   t.append(row(null, 'Footprint', [num(f.footprint), '', '']));
   box.replaceChildren(homes, t);
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
-  const o = M.overlaps(opt.buildings);
+  const o = M.overlaps(opt.buildings), near = M.tooClose(opt.buildings).filter(x => !o.some(y => y.a === x.a && y.b === x.b));
+  if (near.length) box.prepend(el('div', { className: 'warn', id: 'near' }, el('b', { textContent: '\u26a0\ufe0e Buildings too close' }),
+    ...near.map(x => el('div', { className: 'row' }, `${x.a.name} and ${x.b.name}: ${fmtMm(x.d)} mm apart, ${fmtMm(x.need)} mm needed`))));
   box.classList.toggle('bad', o.length > 0);
   if (o.length) box.prepend(el('div', { className: 'warn' }, el('b', { textContent: '\u26a0\ufe0e Overlapping buildings' }), ...o.map(x => {
     const both = el('button', { textContent: 'Select both' });
     both.onclick = () => { sel = x.a.id; more = [x.b.id]; tier = null; view.part = null; view.hot = -1; refresh(); };
     return el('div', { className: 'row' }, el('span', { textContent: `${x.a.name} and ${x.b.name}: ${num(x.gea)} m² GEA counted twice` }), both);
   }), el('small', { textContent: 'Move one of them, or select both and press Join if they are one building.' })));
+}
+// The clearance of one or several buildings: on or off, and its distance
+function clearRow(ids) {
+  const list = () => ids.map(find).filter(Boolean), on = el('input', { type: 'checkbox', id: 'bclon' }), mm = el('input', { id: 'bclear', inputMode: 'decimal', autocomplete: 'off' });
+  on.setAttribute('aria-label', 'Show clearance'); mm.setAttribute('aria-label', 'Clearance in millimetres');
+  const put = () => {
+    const c = list().map(b => b.clearance || { on: false, m: last.clear }), n = c.filter(x => x.on).length;
+    on.checked = n === c.length; on.indeterminate = n > 0 && n < c.length;
+    if (document.activeElement !== mm) mm.value = c.every(x => x.m === c[0].m) ? fmtMm(c[0].m) : '';
+    mm.placeholder = 'Various';
+  };
+  const set = f => change(() => { for (const b of list()) b.clearance = f(b.clearance || { on: false, m: last.clear }); });
+  on.onchange = () => { const v = on.checked; set(c => ({ ...c, on: v })); };
+  let was = '';
+  mm.onfocus = () => { was = mm.value; mm.select(); };
+  mm.onchange = () => {
+    const v = Number(mm.value.replace(/[\s,]/g, ''));
+    if (!(v >= 100 && v <= 500000)) { mm.value = was; return toast('A clearance goes from 100 to 500,000 mm.'); }
+    last.clear = v / 1000; set(() => ({ on: true, m: v / 1000 }));
+  };
+  mm.onkeydown = e => { if (e.key === 'Enter') mm.blur(); else if (e.key === 'Escape') mm.value = was; };
+  mm.onblur = put; put();
+  const r = el('div', { className: 'row', id: 'clear', title: 'A free distance around the base. It turns red when another building is inside it.' }, el('label', {}, on, ' Clearance'), el('span', {}, mm, ' mm'));
+  r.put = put;
+  return r;
 }
 let selKey = '';
 function selPanel() {
@@ -114,7 +141,7 @@ function selPanel() {
     const join = el('button', { textContent: 'Join', className: 'main' }), del = el('button', { textContent: 'Delete' });
     join.onclick = askJoin; del.onclick = remove; selKey = '';
     const list = [sel, ...more].map(find);
-    return $('sel').replaceChildren(el('p', { textContent: list.map(q => q.name).join(', ') }), el('table', { id: 'bfig' }, ...figRows(M.figures(list, rules()))), el('p', {}, join, ' ', del));
+    return $('sel').replaceChildren(el('p', { textContent: list.map(q => q.name).join(', ') }), el('table', { id: 'bfig' }, ...figRows(M.figures(list, rules()))), clearRow([sel, ...more]), el('p', {}, join, ' ', del));
   }
   const t = act(b), f = M.figures([b], rules()), many = b.tiers.length > 1;
   const key = [b.id, t.id, ...b.tiers.map(x => x.id)].join();
@@ -150,12 +177,12 @@ function selPanel() {
     add.onclick = () => setTool('draw', id); cut.onclick = split;
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), el('table', { id: 'bfig' }),
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), el('table', { id: 'bfig' }),
       el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
-  $('buse').value = t.use;
+  $('buse').value = t.use; $('clear').put();
   if (many) {
     $('vols').replaceChildren(el('tr', {}, ...['Volume', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))), ...b.tiers.map((v, i) => {
       const d = el('span', { className: 'dot' }); d.style.background = M.useOf(v.use).colour;
@@ -175,11 +202,11 @@ function figRows(f) {
 }
 function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
-  const hit = new Set(M.overlaps(opt.buildings).flatMap(x => [x.a.id, x.b.id]));
+  const hit = new Map([...M.tooClose(opt.buildings).map(x => [x, 'Closer to another building than the clearance']), ...M.overlaps(opt.buildings).map(x => [x, 'Overlaps another building'])].flatMap(([x, s]) => [[x.a.id, s], [x.b.id, s]]));
   const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
   for (const b of opt.buildings) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
-    const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: 'Overlaps another building' })] : [])), el('td', { textContent: M.storeysOf(b) }),
+    const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: hit.get(b.id) })] : [])), el('td', { textContent: M.storeysOf(b) }),
       el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }));
     r.onclick = e => (e.shiftKey ? toggleSel(b.id) : select(b.id));
     t.append(r);
