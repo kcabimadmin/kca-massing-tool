@@ -70,6 +70,18 @@ export function above(b, id) {
   for (const t of b.tiers) if (s.has(t.on)) s.add(t.id);
   return s;
 }
+// Storeys of a volume. With was (a copy of the building before the change) what stands on it keeps
+// its top: it loses the storeys this one gains, and the other way round. Returns why not, or null.
+export function setStoreys(b, id, n, was = null) {
+  const old = was?.tiers.find(t => t.id === id), kids = was ? was.tiers.filter(t => t.on === id) : [];
+  if (kids.length) {
+    const max = old.storeys + Math.min(...kids.map(k => k.storeys)) - 1, min = Math.max(1, old.storeys + Math.max(...kids.map(k => k.storeys)) - 200);
+    if (n > max || n < min) return `Keeping the height above, this volume can have from ${min} to ${max} storeys.`;
+  }
+  b.tiers.find(t => t.id === id).storeys = n;
+  for (const k of kids) b.tiers.find(t => t.id === k.id).storeys = k.storeys + old.storeys - n;
+  return null;
+}
 // Do two tiers share space? Compared by storeys, as all buildings have the same floor heights for now
 const clash = (t, topT, u, topU) => topT - t.storeys < topU && topU - u.storeys < topT && overlap(t.outline.points, u.outline.points);
 // A volume may go past the edge of the one below (a cantilever) but has to stand on part of it

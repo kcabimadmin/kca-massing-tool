@@ -11,7 +11,7 @@ const KEY = 'kca-massing-tool';
 
 let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
-let last = { storeys: 5, use: 'residential' };
+let last = { storeys: 5, use: 'residential' }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
@@ -113,16 +113,20 @@ function selPanel() {
     const name = el('input', { id: 'bname', maxLength: 40 }), st = el('input', { id: 'bst', type: 'number', min: 1, max: 200, step: 1 });
     const use = el('select', { id: 'buse' }, ...M.USES.map(u => el('option', { value: u.id, textContent: u.name })));
     name.onchange = () => { const v = name.value.trim(), q = find(id); if (q && v) change(() => { q.name = v; }); else refresh(); };
-    let before = null; // typing 1 then 0 is one step to undo, not two
-    st.onfocus = () => { before = snapText(); };
+    let before = null, no = null; // typing 1 then 0 is one step to undo, not two
+    const start = () => { before ??= snapText(); };
+    st.onfocus = start;
     st.oninput = () => {
-      const v = Number(st.value), q = vol(find(id));
-      if (q && st.value && Number.isInteger(v) && v >= 1 && v <= 200) { last.storeys = v; q.storeys = v; refresh(); }
+      const v = Number(st.value), q = find(id);
+      start();
+      if (!vol(q) || !st.value || !Number.isInteger(v) || v < 1 || v > 200) return;
+      no = M.setStoreys(q, t.id, v, keepTop ? JSON.parse(before).buildings.find(x => x.id === id) : null);
+      if (!no) { last.storeys = v; refresh(); }
     };
     st.onblur = () => {
-      const was = before, e = was && find(id) && M.stackError(find(id));
-      before = null;
-      if (e && !M.stackError(JSON.parse(was).buildings.find(x => x.id === id))) { opt = JSON.parse(was); last.storeys = vol(find(id)).storeys; toast(e); refresh(); }
+      const was = before, bad = no, e = was && find(id) && (bad || M.stackError(find(id)));
+      before = no = null;
+      if (e && (bad || !M.stackError(JSON.parse(was).buildings.find(x => x.id === id)))) { opt = JSON.parse(was); last.storeys = vol(find(id)).storeys; toast(e); refresh(); }
       const q = vol(find(id)); if (q) st.value = q.storeys;
       if (was) commit(was);
     };
@@ -133,9 +137,12 @@ function selPanel() {
     del.onclick = remove;
     const add = el('button', { textContent: 'Add volume', title: 'Draw another volume on top of this building' }), cut = el('button', { textContent: 'Split', title: 'Make each volume a building again' });
     add.onclick = () => setTool('draw', id); cut.onclick = split;
+    const keep = el('input', { type: 'checkbox', id: 'bkeep', checked: keepTop }), under = b.tiers.some(x => x.on === t.id);
+    keep.onchange = () => { keepTop = keep.checked; };
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), el('table', { id: 'bfig' }),
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st),
+      ...(under ? [el('label', { className: 'way' }, keep, el('span', {}, 'Keep the height above', el('small', { textContent: 'The volumes on top lose the storeys this one gains, and the other way round.' })))] : []), line('Use', use), el('table', { id: 'bfig' }),
       el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;

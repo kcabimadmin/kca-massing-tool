@@ -128,6 +128,17 @@ test('join and split: no storey counted twice', () => {
   const onTower = build(o, rect(E + 62, N + 7, 5, 5), 10, 'retail'), k = M.joinBuildings([j, onTower], false).building; // stands on the taller tower
   assert.equal(k.tiers[3].on, k.tiers[1].id); assert.equal(k.tiers[3].storeys, 2); assert.equal(M.above(k, k.tiers[1].id).size, 2);
 });
+test('storeys below change, the height above stays', () => {
+  const o = M.newOption(), r = o.project.rules, b = build(o, rect(E, N, 50, 40), 9, 'retail'), id = b.tiers[0].id;
+  const tw = M.newTier(rect(E, N, 20, 20), 23, 'residential', id), lo = M.newTier(rect(E + 30, N, 10, 10), 4, 'residential', id), hat = M.newTier(rect(E, N, 5, 5), 2, 'retail', tw.id);
+  b.tiers.push(tw, lo, hat);
+  const was = structuredClone(b), h = M.heightOf(b, r), st = () => b.tiers.map(t => t.storeys);
+  assert.equal(M.setStoreys(b, id, 1, was), null); assert.deepEqual(st(), [1, 31, 12, 2]); // typing 12: first the 1, always from the start
+  assert.equal(M.setStoreys(b, id, 12, was), null); assert.deepEqual(st(), [12, 20, 1, 2]); near(M.heightOf(b, r), h);
+  assert.match(M.setStoreys(b, id, 13, was), /1 to 12/); assert.deepEqual(st(), [12, 20, 1, 2]);
+  assert.equal(M.setStoreys(b, tw.id, 21, structuredClone(b)), null); assert.deepEqual(st(), [12, 21, 1, 1]);
+  assert.equal(M.setStoreys(b, id, 14), null); assert.deepEqual(st(), [14, 21, 1, 1]); // without it, everything goes up
+});
 test('cantilevers', () => {
   const o = M.newOption(), r = o.project.rules, tier = (p, n, on) => M.newTier(p, n, 'residential', on);
   const p = build(o, rect(E, N, 100, 40), 3, 'retail'), c = build(o, rect(E + 90, N + 5, 20, 20), 8, 'residential');
