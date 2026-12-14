@@ -38,6 +38,15 @@ test('moving a side keeps directions; typed lengths move one end', () => {
   near(G.area(G.setLength(l, 2, 10)), 1400); assert.equal(G.setLength(l, 2, 60), null);
   const q = G.setLength([[0, 0], [10, 0], [12, 8], [0, 8]], 0, 20); near(q[2][0], 22); near(q[2][1], 8); // slanted side stays parallel
 });
+test('a corner in the middle of a side', () => {
+  const p = [[E, N], [E + 20, N], [E + 50, N], [E + 50, N + 20], [E, N + 20]];
+  assert.ok(G.outlineOk(p) && G.isFlat(p, 1) && !G.isFlat(p, 2)); near(G.area(p), 1000);
+  const m = G.moveSide(p, 1, [E + 30, N - 5]); assert.equal(m.length, 6); near(G.area(m), 1150); // half the side pulled out makes a step
+  near(G.area(G.moveSide(p, 0, [E, N + 5])), 900); near(G.area(G.moveSide(p, 1, [E + 30, N])), 1000);
+  const t = [[E, N], [E + 10, N], [E + 30, N], [E + 50, N], [E + 50, N + 20], [E, N + 20]], b = G.moveSide(t, 1, [E, N - 5]); // the middle third
+  assert.equal(b.length, 8); near(G.area(b), 1100);
+  const l = G.setLength(p, 0, 35); near(l[1][0], E + 35); near(G.area(l), 1000); near(G.setLength(p, 1, 10, false)[1][0], E + 40); assert.equal(G.setLength(p, 0, 55), null);
+});
 test('a dragged corner catches right angles', () => {
   const sq = (p, i, w, r = 1, ax) => { const q = G.squareSnap(p, i, w, r, ax); return q && p.map((v, k) => (k === i ? q : v)); };
   const p = [[E, N], [E + 50, N], [E + 57, N + 26], [E, N + 20]]; // corner 2 out of place

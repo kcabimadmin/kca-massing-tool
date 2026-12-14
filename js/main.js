@@ -1,6 +1,6 @@
 import { View, fmtMm, axesAt, hex, ARROW } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, outlineOk, pathOk, segDist, setLength, unit } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 
 const $ = id => document.getElementById(id);
@@ -35,7 +35,7 @@ function hint() {
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
   else if (more.length) s = 'Join makes these one building. Shift+click adds or takes away a building.';
-  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
+  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
 
@@ -372,7 +372,7 @@ function removeKey() {
   const p = outline(), i = view.mode === 'plan' && view.part?.k === 'corner' ? view.part.i : -1;
   if (i < 0 || !p) return remove();
   if (p.length < 4) return toast('An outline needs at least three corners.');
-  const q = clean(p.filter((_, k) => k !== i));
+  const q = p.filter((_, k) => k !== i);
   if (!outlineOk(q)) return toast('Without this corner the outline would cross or touch itself.');
   const b = find(sel), t = act(b), e = misfit(b, t, q);
   if (e) return toast(e);
@@ -652,9 +652,7 @@ function endDrag(keep) {
   const o = act(find(d.id)).outline;
   if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
   else if (d.k !== 'body') {
-    const n = o.points.length;
-    o.points = clean(o.points);
-    view.part = o.points.length === n ? { k: d.k, i: d.i } : null;
+    view.part = o.points.length === d.from.length ? { k: d.k, i: d.i } : null; // pulling part of a side adds corners
   }
   hint();
   commit(d.before); view.draw();
@@ -712,6 +710,19 @@ ov.addEventListener('pointermove', e => {
 });
 ov.addEventListener('pointerup', () => endDrag(true));
 ov.addEventListener('pointercancel', () => endDrag(false));
+ov.addEventListener('dblclick', e => { // a new corner on a side
+  mouse = at(e);
+  if (tool !== 'select' || drag || len || e.shiftKey || hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse)) return;
+  const i = hitSide(...mouse), p = outline();
+  if (i < 0) return;
+  const a = p[i], b = p[(i + 1) % p.length], u = unit(a, b), l = dist(a, b), w = nearestOnSeg(view.toWorld(...mouse), a, b);
+  const d = Math.abs(dist(a, w) - l / 2) < 11 / view.s ? l / 2 : Math.round(dist(a, w) * 10) / 10; // the middle catches, else every 100 mm
+  if (d < 0.1 || l - d < 0.1) return toast('This side is too short for another corner.');
+  const q = [...p.slice(0, i + 1), [a[0] + u[0] * d, a[1] + u[1] * d], ...p.slice(i + 1)];
+  change(() => { act(find(sel)).outline.points = q; });
+  view.part = { k: 'corner', i: i + 1 }; view.hot = -1;
+  hint(); view.draw();
+});
 ov.addEventListener('pointerleave', () => { over = false; });
 ov.addEventListener('wheel', e => {
   e.preventDefault(); mouse = at(e); endLen(true);

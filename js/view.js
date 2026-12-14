@@ -2,7 +2,7 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { clearPoint, signedArea, dist, unit } from './geom.js';
+import { clearPoint, signedArea, dist, unit, isFlat } from './geom.js';
 import { tierLevels, useOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
@@ -11,10 +11,12 @@ export const fmtMm = m => mm.format(Math.round(m * 1000));
 // Directions a corner can be moved in: X, Y, and along each of its two sides
 export function axesAt(p, i) {
   const n = p.length, out = [{ u: [1, 0], kind: 'X axis', colour: '#c02626' }, { u: [0, 1], kind: 'Y axis', colour: '#15803d' }];
+  const add = (u, kind) => { if (!out.some(o => Math.abs(o.u[0] * u[1] - o.u[1] * u[0]) < 0.02)) out.push({ u, kind, colour: '#1d4ed8' }); };
   for (const q of [p[(i + n - 1) % n], p[(i + 1) % n]]) {
     const u = unit(q, p[i]); // away from the side, so the arrow is not drawn on top of it
-    if (!out.some(o => Math.abs(o.u[0] * u[1] - o.u[1] * u[0]) < 0.02)) out.push({ u, kind: 'Along side', colour: '#1d4ed8' });
+    add(u, 'Along side');
   }
+  if (isFlat(p, i)) { const u = unit(p[i], p[(i + 1) % n]), s = Math.sign(signedArea(p)); add([u[1] * s, -u[0] * s], 'Square to side'); } // outwards
   return out;
 }
 export const hex = c => '#' + c.toString(16).padStart(6, '0');

@@ -82,26 +82,37 @@ function lineMeet(p, u, q, v) {
   return [p[0] + u[0] * t, p[1] + u[1] * t];
 }
 // Moves side j so that it passes through q. It stays parallel, and the sides next to it
-// keep their direction and only get longer or shorter. Null if the outline would break.
+// keep their direction and only get longer or shorter. Where the next side is in line with it
+// (a corner added in the middle of a side) a step is made. Null if the outline would break.
 export function moveSide(p, j, q) {
   const n = p.length, at = k => p[(k + n) % n], a = at(j), b = at(j + 1), u = unit(a, b);
   const s = lineMeet(q, u, at(j - 1), unit(at(j - 1), a)), t = lineMeet(q, u, at(j + 2), unit(b, at(j + 2)));
-  if (!s || !t) return null;
-  const r = p.map(v => [v[0], v[1]]);
-  r[(j + n) % n] = s; r[(j + 1) % n] = t;
-  for (const k of [j - 1, j, j + 1]) {
-    const v = unit(at(k), at(k + 1)), c = r[(k + n) % n], d = r[(k + 1 + n) % n];
-    if ((d[0] - c[0]) * v[0] + (d[1] - c[1]) * v[1] < TOL) return null;
-  }
+  const h = (q[1] - a[1]) * u[0] - (q[0] - a[0]) * u[1], out = v => [v[0] - u[1] * h, v[1] + u[0] * h];
+  if ((!s || !t) && Math.abs(h) < TOL) return p.map(v => [...v]);
+  const c = s || out(a), d = t || out(b), ahead = (v, w, x) => (w[0] - v[0]) * x[0] + (w[1] - v[1]) * x[1] >= TOL;
+  if (!ahead(c, d, u) || (s && !ahead(at(j - 1), s, unit(at(j - 1), a))) || (t && !ahead(t, at(j + 2), unit(b, at(j + 2))))) return null;
+  const r = p.flatMap((v, k) => (k === (j + n) % n ? (s ? [s] : [a, c]) : k === (j + 1) % n ? (t ? [t] : [d, b]) : [[v[0], v[1]]]));
   return outlineOk(r) ? r : null;
 }
 // Gives side i a length by moving the side at its far end, or at its near end
 export function setLength(p, i, len, far = true) {
   const n = p.length, a = p[i], b = p[(i + 1) % n], u = unit(a, b);
+  // With a corner in the middle of a straight side, only that corner slides along it
+  const m = far ? (i + 1) % n : i;
+  if (isFlat(p, m)) {
+    const r = p.map(v => [...v]);
+    r[m] = far ? [a[0] + u[0] * len, a[1] + u[1] * len] : [b[0] - u[0] * len, b[1] - u[1] * len];
+    return outlineOk(r) ? r : null;
+  }
   return far ? moveSide(p, (i + 1) % n, [a[0] + u[0] * len, a[1] + u[1] * len])
     : moveSide(p, (i + n - 1) % n, [b[0] - u[0] * len, b[1] - u[1] * len]);
 }
 
+// Is corner i in the middle of a straight side?
+export function isFlat(p, i) {
+  const n = p.length, u = unit(p[(i + n - 1) % n], p[i]), v = unit(p[i], p[(i + 1) % n]);
+  return Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-6;
+}
 // Is corner i a right angle?
 export function isSquare(p, i) {
   const n = p.length, u = unit(p[i], p[(i + n - 1) % n]), v = unit(p[i], p[(i + 1) % n]);
