@@ -3,7 +3,7 @@
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat } from './geom.js';
-import { tierLevels, topStoreys, heightOf, useOf } from './model.js';
+import { tierLevels, topStoreys, heightOf, useOf, overlaps } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -22,6 +22,7 @@ export function axesAt(p, i) {
 export const hex = c => '#' + c.toString(16).padStart(6, '0');
 export const ARROW = [12, 54]; // pixels from the corner
 
+const RED = '#dc2626';
 const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, 20°
 const FAR = 8000; // the axonometric camera stands this far back; distance does not change its scale
 
@@ -36,6 +37,7 @@ export class View {
     this.tags = []; // storey labels on screen
     this.foot = null; this.footZ = 0; this.after = null; // 3D: id of the volume whose footprint is being edited, and its level; called after each drawing
     this.dots = []; this.gripOn = null; this.pulling = false; // 3D dots: id of the volume whose dot is pointed at; being dragged
+    this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
@@ -238,9 +240,39 @@ export class View {
     if (this.mode === '3d') this.build3d();
     this.draw();
   }
+  findHits() {
+    this.hits = overlaps(this.buildings);
+    this.hit = new Set(this.hits.flatMap(h => h.parts.flatMap(x => [x.t.id, x.u.id])));
+  }
+  // The space two buildings share, in red and through whatever is in front of it
+  clashes() {
+    const g = this.g;
+    for (const { a, b, parts } of this.hits) for (const { t, u, zone } of parts) {
+      let faces = zone.map(z => z.map(q => this.toScreen(q)));
+      if (this.mode === '3d') {
+        const l = tierLevels(a, this.rules).get(t.id), m = tierLevels(b, this.rules).get(u.id), lo = Math.max(l.from, m.from), hi = Math.min(l.to, m.to);
+        let behind = hi <= lo;
+        const put = (q, z) => { const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], z).project(this.cam); if (v.z >= 1) behind = true; return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; };
+        faces = zone.flatMap(z => { const p = z.map(q => put(q, lo)), r = z.map(q => put(q, hi)); return [p, r, ...p.map((q, i) => { const k = (i + 1) % p.length; return [q, p[k], r[k], r[i]]; })]; });
+        if (behind) continue;
+      }
+      g.save(); g.beginPath();
+      for (const f of faces) { // all turning the same way, so together they fill as one shape
+        const s = signedArea(f) < 0 ? [...f].reverse() : f;
+        s.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath();
+      }
+      g.fillStyle = 'rgba(220,38,38,.4)'; g.fill(); g.clip();
+      const all = faces.flat(), xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+      const x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(this.w, Math.max(...xs)), y0 = Math.max(0, Math.min(...ys)), y1 = Math.min(this.h, Math.max(...ys)), d = y1 - y0;
+      g.beginPath();
+      for (let x = Math.floor((x0 - d) / 8) * 8; x < x1; x += 8) { g.moveTo(x, y1); g.lineTo(x + d, y0); }
+      g.strokeStyle = RED; g.lineWidth = 1.5; g.stroke(); g.restore();
+    }
+  }
   build3d() {
     View.wipe(this.masses);
     if (!this.rules) return;
+    this.findHits();
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
@@ -258,7 +290,7 @@ export class View {
         for (const q of p) e.push(q[0], q[1], l.from, q[0], q[1], l.to);
         const eg = new T.BufferGeometry();
         eg.setAttribute('position', new T.Float32BufferAttribute(e, 3));
-        this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: sel ? '#111827' : '#ffffff', transparent: true, opacity: sel ? 0.9 : 0.6 })));
+        this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : 0.6 })));
       }
     }
   }
@@ -314,6 +346,8 @@ export class View {
       this.lens();
       this.masses.visible = true;
       this.r.render(this.scene, this.cam);
+      this.cam.updateMatrixWorld();
+      this.clashes();
       this.labels3d();
       this.labels = [];
       const b = this.foot && this.buildings.find(q => q.id === this.sel), t = b && b.tiers.find(q => q.id === this.foot);
@@ -333,7 +367,10 @@ export class View {
     this.r.render(this.scene, c);
     this.texts();
     this.labels = [];
+    this.findHits();
     for (const b of this.buildings) this.building(b);
+    this.clashes();
+    for (const b of this.buildings) this.names(b);
     this.aids();
     if (this.draft) this.drawing(this.draft);
     this.selecting();
@@ -413,16 +450,20 @@ export class View {
       const p = t.outline.points, col = useOf(t.use).colour;
       this.trace(p, true);
       g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill();
-      g.globalAlpha = 1; g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5; g.stroke();
+      g.globalAlpha = 1; g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
+      if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; }
+      g.stroke();
     }
+  }
+  names(b) { // with the handles of the selected volume
     if (b.id === this.sel && !this.also.length) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
     for (const t of b.tiers) {
       const p = t.outline.points, xs = p.map(q => q[0]);
       if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
       const [x, y] = this.toScreen(this.place(b, t));
       const colour = this.tagColour(b, t);
-      if (t.on) { this.text(`+${t.storeys} st`, x, y, { bold: true, colour }); this.tag(b, t, x, y, 11); continue; }
-      this.text(b.name, x, y - 8, { bold: true, size: 13 });
+      if (t.on) { this.text(`${this.mark(t)}+${t.storeys} st`, x, y, { bold: true, colour }); this.tag(b, t, x, y, 11); continue; }
+      this.text(this.mark(t) + b.name, x, y - 8, { bold: true, size: 13, colour: this.hit.has(t.id) ? RED : undefined });
       this.text(`${t.storeys} st`, x, y + 8, { colour });
       this.tag(b, t, x, y + 8, 11, 14);
     }
@@ -440,7 +481,8 @@ export class View {
     }
   }
   // Blue is what can be typed over, as with the dimensions
-  tagColour(b, t) { return b.id === this.sel && t.id === this.tier && !this.also.length ? '#1d4ed8' : undefined; }
+  tagColour(b, t) { return b.id === this.sel && t.id === this.tier && !this.also.length ? '#1d4ed8' : this.hit.has(t.id) ? RED : undefined; }
+  mark(t) { return this.hit.has(t.id) ? '\u26a0\ufe0e ' : ''; }
   tag(b, t, x, y, down, up = down) { this.tags.push({ id: b.id, tier: t.id, x, y, up, down, half: Math.max(16, this.g.measureText(b.name).width / 2 + 4) }); }
   // The storey label of the selected volume, if that is what is at this point
   tagAt(x, y) {
@@ -505,7 +547,7 @@ export class View {
         const q = this.place(b, t), v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
         if (v.z >= 1 || (this.foot && b.id === this.sel && t.id !== this.foot)) continue; // leaves room for the dimensions
         const x = (v.x + 1) / 2 * this.w, y = (1 - v.y) / 2 * this.h + (grips.some(q => q.t === t) ? (t.id === this.gripOn || (this.pulling && t.id === this.tier) ? 28 : 17) : -10);
-        this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, x, y, { bold: true, colour: this.tagColour(b, t) });
+        this.text(this.mark(t) + (t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`), x, y, { bold: true, colour: this.tagColour(b, t) });
         this.tag(b, t, x, y, 11);
       }
     }

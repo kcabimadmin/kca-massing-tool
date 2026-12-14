@@ -171,6 +171,29 @@ export function within(p, q) {
   return p.every(on) && ep.every(([a, b]) => on([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) &&
     !ep.some(([a, b]) => eq.some(([c, d]) => crosses(a, b, c, d))) && !q.some(v => strictIn(v, p));
 }
+// The area two outlines share, cut into pieces with two level sides (no piece if they share none)
+export function shared(p, q) {
+  const [ox, oy] = p[0], [ep, eq] = [p, q].map(r => edges(r.map(v => [v[0] - ox, v[1] - oy])));
+  const ys = [...ep, ...eq].map(e => e[0][1]);
+  for (const [a, b] of ep) for (const [c, d] of eq) { // where sides cross
+    const u = [b[0] - a[0], b[1] - a[1]], v = [d[0] - c[0], d[1] - c[1]], den = u[0] * v[1] - u[1] * v[0];
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / den;
+    if (t > 0 && t < 1) ys.push(a[1] + u[1] * t);
+  }
+  ys.sort((a, b) => a - b);
+  const x = ([a, b], y) => a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), out = [];
+  for (let i = 1; i < ys.length; i++) {
+    const lo = ys[i - 1], hi = ys[i], m = (lo + hi) / 2;
+    if (hi - lo < 1e-6) continue;
+    const [sp, sq] = [ep, eq].map(es => es.filter(([a, b]) => (a[1] > m) !== (b[1] > m)).sort((e, f) => x(e, m) - x(f, m)));
+    for (let j = 0; j < sp.length; j += 2) for (let k = 0; k < sq.length; k += 2) {
+      const l = x(sp[j], m) > x(sq[k], m) ? sp[j] : sq[k], r = x(sp[j + 1], m) < x(sq[k + 1], m) ? sp[j + 1] : sq[k + 1];
+      if (x(r, m) - x(l, m) > TOL) out.push([[l, lo], [r, lo], [r, hi], [l, hi]].map(([e, y]) => [x(e, y) + ox, y + oy]));
+    }
+  }
+  return out;
+}
 // A place for a label: inside the outline and clear of the outlines standing on it
 export function clearPoint(p, tops) {
   const c = innerPoint(p);

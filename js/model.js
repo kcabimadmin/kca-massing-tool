@@ -4,7 +4,7 @@
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
 //              floorHeights (null = project heights), groundZones (phase 2)
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
-import { outlineOk, area, overlap, within } from './geom.js';
+import { outlineOk, area, overlap, within, shared } from './geom.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -167,11 +167,20 @@ export function figures(buildings, rules) {
   return { footprint, byUse, total, homes: rules.homeSizes.map(m2 => ({ m2, n: byUse.residential.nia / m2 })) };
 }
 
-// Pairs of buildings that share space; one may go over a lower one
+// Pairs of buildings that share space, with the volumes that meet and the GEA counted twice; one may go over a lower one
 export function overlaps(buildings) {
   const out = [], tops = buildings.map(topStoreys);
   for (let i = 0; i < buildings.length; i++) for (let j = i + 1; j < buildings.length; j++)
-    if (buildings[i].tiers.some(t => buildings[j].tiers.some(u => clash(t, tops[i].get(t.id), u, tops[j].get(u.id))))) out.push([buildings[i].name, buildings[j].name]);
+  {
+    const a = buildings[i], b = buildings[j], parts = [];
+    for (const t of a.tiers) for (const u of b.tiers) {
+      const p = tops[i].get(t.id), q = tops[j].get(u.id);
+      if (!clash(t, p, u, q)) continue;
+      const zone = shared(t.outline.points, u.outline.points), storeys = Math.min(p, q) - Math.max(p - t.storeys, q - u.storeys);
+      parts.push({ t, u, zone, gea: storeys * zone.reduce((s, z) => s + area(z), 0) });
+    }
+    if (parts.length) out.push({ a, b, parts, gea: parts.reduce((s, x) => s + x.gea, 0) });
+  }
   return out;
 }
 

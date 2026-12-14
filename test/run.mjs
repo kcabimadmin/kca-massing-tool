@@ -7,10 +7,21 @@ import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
 
 let n = 0;
+const sum = z => z.reduce((s, p) => s + G.area(p), 0);
 const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
 const near = (a, b, t = 1e-6) => assert.ok(Math.abs(a - b) <= t, `${a} is not ${b}`);
 const E = 530000, N = 180000;
 const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+test('the area two outlines share', () => {
+  const a = rect(E, N, 10, 10), u = [[0, 0], [12, 0], [12, 10], [8, 10], [8, 4], [4, 4], [4, 10], [0, 10]].map(([x, y]) => [E + x, N + y]);
+  near(sum(G.shared(a, rect(E + 6, N + 7, 10, 10))), 12, 1e-5); near(sum(G.shared(a, rect(E + 2, N + 2, 3, 3))), 9, 1e-5);
+  near(sum(G.shared(a, a)), 100, 1e-5); assert.equal(G.shared(a, rect(E + 10, N, 5, 5)).length, 0);
+  near(sum(G.shared(u, rect(E - 1, N + 6, 20, 2))), 16, 1e-5); // both arms of a U
+  near(sum(G.shared(a, [[E + 5, N - 5], [E + 15, N + 5], [E + 5, N + 15], [E - 5, N + 5]].reverse())), 100, 1e-5);
+  near(sum(G.shared(a, [[E + 10, N + 5], [E + 15, N + 10], [E + 10, N + 15], [E + 5, N + 10]])), 12.5, 1e-5);
+  const one = { tiers: [M.newTier(a, 5, 'retail')] }, two = { tiers: [M.newTier(rect(E + 6, N + 7, 10, 10), 3, 'retail')] };
+  near(M.overlaps([one, two])[0].gea, 36, 1e-4);
+});
 const build = (o, p, s, u) => { const b = M.newBuilding(o, p, s, u); o.buildings.push(b); return b; };
 
 test('area at real coordinates, either direction', () => {

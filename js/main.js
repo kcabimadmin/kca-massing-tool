@@ -92,7 +92,12 @@ function figs() {
   box.replaceChildren(homes, t);
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
   const o = M.overlaps(opt.buildings);
-  if (o.length) box.append(el('p', { className: 'warn', textContent: `Overlapping: ${o.map(x => x.join(' and ')).join(', ')}. The shared area is counted twice. If they are one building, Shift+click them and press Join.` }));
+  box.classList.toggle('bad', o.length > 0);
+  if (o.length) box.prepend(el('div', { className: 'warn' }, el('b', { textContent: '\u26a0\ufe0e Overlapping buildings' }), ...o.map(x => {
+    const both = el('button', { textContent: 'Select both' });
+    both.onclick = () => { sel = x.a.id; more = [x.b.id]; tier = null; view.part = null; view.hot = -1; refresh(); };
+    return el('div', { className: 'row' }, el('span', { textContent: `${x.a.name} and ${x.b.name}: ${num(x.gea)} m² GEA counted twice` }), both);
+  }), el('small', { textContent: 'Move one of them, or select both and press Join if they are one building.' })));
 }
 let selKey = '';
 function selPanel() {
@@ -165,10 +170,11 @@ function figRows(f) {
 }
 function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
+  const hit = new Set(M.overlaps(opt.buildings).flatMap(x => [x.a.id, x.b.id]));
   const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
   for (const b of opt.buildings) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
-    const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name), el('td', { textContent: M.storeysOf(b) }),
+    const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: 'Overlaps another building' })] : [])), el('td', { textContent: M.storeysOf(b) }),
       el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }));
     r.onclick = e => (e.shiftKey ? toggleSel(b.id) : select(b.id));
     t.append(r);
