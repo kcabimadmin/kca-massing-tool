@@ -29,7 +29,7 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = `${sel && !more.length ? 'Drag the arrow to add or take away storeys, or click its label to type them. ' : ''}${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
+  if (view.mode === '3d') s = sel && !more.length ? 'Drag the arrow or click the blue label to change the storeys. Right drag orbits, middle drag pans, wheel zooms.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
