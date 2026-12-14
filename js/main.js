@@ -29,13 +29,13 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = `${sel && !more.length ? 'Drag the arrow to add or take away storeys. ' : ''}${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
+  if (view.mode === '3d') s = `${sel && !more.length ? 'Drag the arrow to add or take away storeys, or click its label to type them. ' : ''}${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
-  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
+  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
 
@@ -319,7 +319,7 @@ function box(all) {
 const here = () => box(false) || [view.c[0] - 100, view.c[1] - 100, view.c[0] + 100, view.c[1] + 100];
 function mode(m) {
   if (m === view.mode) return;
-  endLen(false); view.part = null; view.hot = -1;
+  endLen(false); endTag(false); view.part = null; view.hot = -1;
   if (m === '3d') { stopDraw(); setTool('select'); }
   view.snap = null;
   view.setMode(m, here());
@@ -595,6 +595,30 @@ $('len').onkeydown = e => {
 };
 $('len').onblur = () => endLen(true);
 
+// Typing over the storeys on the label of the selected volume, in plan and in 3D
+let tagged = null;
+function startTag() {
+  const t = find(sel) && act(find(sel)), l = t && view.tags.find(q => q.id === sel && q.tier === t.id), e = $('tag');
+  if (!l || more.length) return;
+  tagged = { id: sel, t: t.id, was: String(t.storeys) };
+  e.hidden = false; e.style.left = l.x + 'px'; e.style.top = l.y + 'px';
+  e.value = tagged.was; e.focus({ preventScroll: true }); e.select();
+}
+function endTag(keep) {
+  const g = tagged, e = $('tag'), b = g && find(g.id), s = e.value.trim();
+  if (!g) return;
+  tagged = null; e.hidden = true;
+  if (!keep || !b || s === g.was) return;
+  const v = Number(s), before = snapText(), wrong = M.stackError(b);
+  if (!s || !Number.isInteger(v) || v < 1 || v > 200) return toast('Storeys are whole numbers from 1 to 200.');
+  const no = M.setStoreys(b, g.t, v, keepTop ? structuredClone(b) : null) || (!wrong && M.stackError(b));
+  if (no) { opt = JSON.parse(before); toast(no); return refresh(); }
+  last.storeys = v; commit(before);
+}
+$('tag').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endTag(e.key === 'Enter'); } };
+$('tag').onblur = () => endTag(true);
+for (const n of ['pointerdown', 'wheel']) addEventListener(n, e => { if (tagged && e.target !== $('tag')) endTag(true); }, { capture: true, passive: true });
+
 // The building and volume under a point, the highest volume first
 function hitVolume(w) {
   let m = null;
@@ -615,6 +639,7 @@ function moveBox() {
 function endBox(d, keep) {
   view.marquee = null; view.draw();
   if (!keep || (d.live && d.touch)) return;
+  if (!d.live && !d.add && view.tagAt(...d.down)) return startTag();
   if (!d.live) return d.add ? d.hit && toggleSel(d.hit.id) : select(d.hit?.id ?? null, d.hit?.tier);
   const got = opt.buildings.filter(b => boxTakes(view.shapes(b), d.down, mouse)).map(b => b.id);
   const ids = [...new Set([...(d.add && sel ? [sel, ...more] : []), ...got])];
@@ -627,9 +652,11 @@ function startPull(e, g) {
   document.activeElement?.blur?.();
   const b = find(sel);
   mouse = at(e); view.pulling = true; view.draw();
-  drag = { pull: true, id: sel, t: act(b).id, c: g.c, z: view.heightAt(...mouse, g.c), was: structuredClone(b), wrong: !!M.stackError(b), before: snapText() };
+  drag = { pull: true, down: mouse, live: false, id: sel, t: act(b).id, c: g.c, z: view.heightAt(...mouse, g.c), was: structuredClone(b), wrong: !!M.stackError(b), before: snapText() };
 }
 function pull() {
+  if (!drag.live && dist(mouse, drag.down) < 4) return;
+  drag.live = true;
   const d = drag, b = find(d.id), t = b.tiers.find(x => x.id === d.t), from = d.was.tiers.find(x => x.id === d.t).storeys, old = t.storeys;
   const to = Math.max(1, Math.min(200, from + Math.round((view.heightAt(...mouse, d.c) - d.z) / (t.floorHeights || rules().floorHeights).typical)));
   const set = n => M.setStoreys(b, d.t, n, keepTop ? d.was : null);
@@ -707,6 +734,7 @@ function endDrag(keep) {
   if (d.pull) {
     view.pulling = false; view.draw();
     if (!keep) { opt = JSON.parse(d.before); return refresh(); }
+    if (!d.live) return startTag(); // a click on the arrow types the storeys instead
     if (d.before !== snapText()) last.storeys = act(find(d.id)).storeys;
     return commit(d.before);
   }
@@ -723,6 +751,7 @@ function endDrag(keep) {
   }
   hint();
   commit(d.before); view.draw();
+  if (d.k === 'body' && !d.live && view.tagAt(...d.down)) startTag();
 }
 const coords = p => { $('xy').textContent = `E ${nf.format(Math.round(p[0] * 1000))}  N ${nf.format(Math.round(p[1] * 1000))} mm`; };
 
@@ -773,7 +802,7 @@ ov.addEventListener('pointermove', e => {
   const w = view.toWorld(...mouse), on = hitVolume(w);
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
-  ov.className = label || side >= 0 ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && on.t.id === tier)) ? 'grab' : '';
+  ov.className = label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && on.t.id === tier)) ? 'grab' : '';
   coords(w);
 });
 ov.addEventListener('pointerup', e => { if (drag?.pan || e.button === 0) endDrag(true); });
@@ -815,7 +844,7 @@ $('gl').addEventListener('pointermove', e => {
   const p = at(e);
   if (drag?.box) { mouse = p; moveBox(); }
   else if (drag?.pull) { mouse = p; pull(); }
-  else { const on = !view.turning && !!view.onGrip(...p); if (on !== view.gripOn) { view.gripOn = on; $('gl').style.cursor = on ? 'ns-resize' : ''; view.draw(); } }
+  else { const on = !view.turning && !!view.onGrip(...p); $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
   if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;

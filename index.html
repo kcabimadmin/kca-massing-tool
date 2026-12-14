@@ -46,6 +46,7 @@
       <label>Angle <input id="da" inputmode="decimal" autocomplete="off"> °</label>
     </div>
     <input id="len" inputmode="decimal" autocomplete="off" aria-label="Side length in millimetres" hidden>
+    <input id="tag" inputmode="numeric" autocomplete="off" aria-label="Storeys of this volume" hidden>
     <div id="empty">
       <p>Load a DXF underlay, or start drawing.</p>
       <button id="under2">Load underlay</button> <button id="draw2">Draw a footprint</button>
@@ -125,6 +126,7 @@
     <tr><td>Add volume</td><td>draws a volume on top of the selected building. It can go past the edge of the one below, as a cantilever, but part of it has to stand on it</td></tr>
     <tr><td>Building with several volumes</td><td>click a volume to edit it. Drag the base to move the whole building, or an upper volume to move it on the base. Tick <b>Keep the height above</b> to change the storeys of a volume without moving the top of what stands on it. <b>Split</b> makes each one a building again</td></tr>
     <tr><td>Side</td><td>drag it; it stays parallel. Double-click it to add a corner there</td></tr>
+    <tr><td>Blue storeys</td><td>click them on the label of the selected volume, in plan or 3D, and type the number</td></tr>
     <tr><td>Blue dimension</td><td>click it and type the length. The highlighted side moves; <kbd>Tab</kbd> moves the other end instead</td></tr>
     <tr><td>Corner</td><td>drag it, or click it and drag an arrow to move it only along X, Y or one of its sides. With Snap on it catches right angles. <kbd>Delete</kbd> removes the corner you clicked</td></tr>
     <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>

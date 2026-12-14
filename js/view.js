@@ -33,6 +33,7 @@ export class View {
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
+    this.tags = []; // storey labels on screen
     this.gripOn = false; this.pulling = false; // the 3D arrow: pointed at, being dragged
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
@@ -274,6 +275,7 @@ export class View {
     const g = this.g, k = devicePixelRatio;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
+    this.tags = [];
     if (this.mode === '3d') {
       this.lens();
       this.masses.visible = true;
@@ -385,10 +387,19 @@ export class View {
       const p = t.outline.points, xs = p.map(q => q[0]);
       if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
       const [x, y] = this.toScreen(this.place(b, t));
-      if (t.on) { this.text(`+${t.storeys} st`, x, y, { bold: true }); continue; }
+      const colour = this.tagColour(b, t);
+      if (t.on) { this.text(`+${t.storeys} st`, x, y, { bold: true, colour }); this.tag(b, t, x, y, 11); continue; }
       this.text(b.name, x, y - 8, { bold: true, size: 13 });
-      this.text(`${t.storeys} st`, x, y + 8);
+      this.text(`${t.storeys} st`, x, y + 8, { colour });
+      this.tag(b, t, x, y + 8, 11, 14);
     }
+  }
+  // Blue is what can be typed over, as with the dimensions
+  tagColour(b, t) { return b.id === this.sel && t.id === this.tier && !this.also.length ? '#1d4ed8' : undefined; }
+  tag(b, t, x, y, down, up = down) { this.tags.push({ id: b.id, tier: t.id, x, y, up, down, half: Math.max(16, this.g.measureText(b.name).width / 2 + 4) }); }
+  // The storey label of the selected volume, if that is what is at this point
+  tagAt(x, y) {
+    return this.also.length ? null : this.tags.find(q => q.id === this.sel && q.tier === this.tier && Math.abs(q.x - x) < q.half && y > q.y - q.up && y < q.y + q.down) || null;
   }
   place(b, t) {
     const top = topStoreys(b), p = t.outline.points, tops = b.tiers.filter(x => top.get(x.id) - x.storeys >= top.get(t.id)).map(x => x.outline.points), k = JSON.stringify([p, tops]);
@@ -447,7 +458,10 @@ export class View {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
         const q = this.place(b, t), v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
-        if (v.z < 1) this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h + (t === grip?.t ? 19 : -10), { bold: true });
+        if (v.z >= 1) continue;
+        const x = (v.x + 1) / 2 * this.w, y = (1 - v.y) / 2 * this.h + (t === grip?.t ? 19 : -10);
+        this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, x, y, { bold: true, colour: this.tagColour(b, t) });
+        this.tag(b, t, x, y, 11);
       }
     }
     if (!grip) return;
