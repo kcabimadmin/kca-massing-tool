@@ -29,7 +29,7 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = sel && !more.length ? 'Drag the arrow or click the blue label to change the storeys. Right drag orbits, middle drag pans, wheel zooms.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
+  if (view.mode === '3d') s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Right drag orbits, middle drag pans, wheel zooms.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -647,12 +647,13 @@ function endBox(d, keep) {
   [sel, ...more] = ids; tier = null; view.part = null; view.hot = -1; refresh();
 }
 
-// ---------- storeys by dragging the arrow in 3D ----------
+// ---------- storeys by dragging a dot in 3D ----------
 function startPull(e, g) {
   document.activeElement?.blur?.();
-  const b = find(sel);
+  const b = find(sel), fresh = g.t.id !== tier; // the dot of another volume selects it
+  if (fresh) select(sel, g.t.id);
   mouse = at(e); view.pulling = true; view.draw();
-  drag = { pull: true, down: mouse, live: false, id: sel, t: act(b).id, c: g.c, z: view.heightAt(...mouse, g.c), was: structuredClone(b), wrong: !!M.stackError(b), before: snapText() };
+  drag = { pull: true, fresh, down: mouse, live: false, id: sel, t: act(b).id, c: g.c, z: view.heightAt(...mouse, g.c), was: structuredClone(b), wrong: !!M.stackError(b), before: snapText() };
 }
 function pull() {
   if (!drag.live && dist(mouse, drag.down) < 4) return;
@@ -734,7 +735,7 @@ function endDrag(keep) {
   if (d.pull) {
     view.pulling = false; view.draw();
     if (!keep) { opt = JSON.parse(d.before); return refresh(); }
-    if (!d.live) return startTag(); // a click on the arrow types the storeys instead
+    if (!d.live) return d.fresh ? undefined : startTag(); // a click on the dot types the storeys instead
     if (d.before !== snapText()) last.storeys = act(find(d.id)).storeys;
     return commit(d.before);
   }
@@ -844,13 +845,14 @@ $('gl').addEventListener('pointermove', e => {
   const p = at(e);
   if (drag?.box) { mouse = p; moveBox(); }
   else if (drag?.pull) { mouse = p; pull(); }
-  else { const on = !view.turning && !!view.onGrip(...p); $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
+  else { const on = (!view.turning && view.onGrip(...p)?.t.id) || null; $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
   if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
 });
 $('gl').addEventListener('pointerup', e => { if (e.button === 0) endDrag(true); endTurn(); });
 $('gl').addEventListener('pointercancel', () => { endDrag(false); endTurn(); });
+$('gl').addEventListener('pointerleave', () => { if (view.gripOn) { view.gripOn = null; view.draw(); } });
 
 // ---------- keyboard ----------
 const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool === 'draw') track(); };
