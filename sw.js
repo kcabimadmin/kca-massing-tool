@@ -1,0 +1,15 @@
+// Works offline once loaded. Always tries the network first, so a new version shows straight away.
+const CACHE = 'kca-massing-tool';
+const FILES = ['./', 'index.html', 'icon.svg', 'css/app.css', 'js/main.js', 'js/view.js', 'js/model.js', 'js/geom.js',
+  'js/snap.js', 'js/dxf.js', 'js/dxfw.js', 'lib/three.module.js', 'lib/three.core.js', 'lib/orbit.js'];
+
+self.addEventListener('install', e => e.waitUntil(
+  caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
+    if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(CACHE).then(c => c.put(e.request, copy))); }
+    return r;
+  }).catch(async () => (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));
+});

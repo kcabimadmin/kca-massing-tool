@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>KCA Massing Tool</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header>
+  <strong>KCA Massing Tool</strong>
+  <input id="name" aria-label="Option name" maxlength="80">
+  <button id="new">New</button>
+  <button id="open" title="Ctrl+O">Open</button>
+  <button id="save" title="Ctrl+S">Save</button>
+  <span class="gap"></span>
+  <button id="undo" title="Ctrl+Z">Undo</button>
+  <button id="redo" title="Ctrl+Y">Redo</button>
+  <span class="fill"></span>
+  <div class="seg" role="group" aria-label="View">
+    <button id="plan" aria-pressed="true">Plan</button><button id="v3d" aria-pressed="false">3D</button>
+  </div>
+  <span class="fill"></span>
+  <button id="under">Load underlay</button>
+  <button id="settings">Settings</button>
+  <button id="help">Help</button>
+</header>
+<main>
+  <nav aria-label="Tools">
+    <button id="select" aria-pressed="true" title="Select and edit (V)">Select</button>
+    <button id="draw" aria-pressed="false" title="Draw a footprint (D)">Draw</button>
+    <hr>
+    <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
+    <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
+    <hr>
+    <button id="fit" title="Fit buildings, or everything if there are none (F)">Fit</button>
+    <button id="fitall" title="Fit everything (A)">Fit all</button>
+  </nav>
+  <section id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="ov"></canvas>
+    <div id="dim" hidden>
+      <label>Length <input id="dl" inputmode="decimal" autocomplete="off"> mm</label>
+      <label>Angle <input id="da" inputmode="decimal" autocomplete="off"> °</label>
+    </div>
+    <div id="empty">
+      <p>Load a DXF underlay, or start drawing.</p>
+      <button id="under2">Load underlay</button> <button id="draw2">Draw a footprint</button>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <div id="bar"><span id="hint"></span><span id="xy"></span></div>
+  </section>
+  <aside>
+    <section><h2>Figures</h2><div id="figs"></div></section>
+    <section id="selbox"><h2>Selected building</h2><div id="sel"></div></section>
+    <section><h2>Buildings</h2><div id="list"></div></section>
+    <section><h2>Underlays</h2><div id="unders"></div></section>
+  </aside>
+</main>
+
+<dialog id="dunits"><form method="dialog">
+  <h2>Load underlay</h2>
+  <p id="uname"></p>
+  <label>Drawing units <select id="uunit">
+    <option value="0.001">Millimetres</option><option value="0.01">Centimetres</option><option value="1">Metres</option>
+    <option value="0.0254">Inches</option><option value="0.3048">Feet</option></select></label>
+  <p id="usize"></p>
+  <menu><button value="">Cancel</button><button value="ok" class="main">Load</button></menu>
+</form></dialog>
+
+<dialog id="dset"><form method="dialog" id="fset">
+  <h2>Settings</h2>
+  <p>These apply to every building in this option and are saved with it.</p>
+  <fieldset><legend>Floor to floor</legend>
+    <label>Ground floor <span><input name="ground" type="number" min="1000" max="20000" step="any" required> mm</span></label>
+    <label>Other floors <span><input name="typical" type="number" min="1000" max="20000" step="any" required> mm</span></label>
+  </fieldset>
+  <fieldset><legend>Areas, as a share of GEA (the outline drawn)</legend>
+    <label>GIA, all uses <span><input name="gia" type="number" min="0" max="100" step="any" required> %</span></label>
+    <label>NIA, residential ground floor <span><input name="niaResidentialGround" type="number" min="0" max="100" step="any" required> %</span></label>
+    <label>NIA, residential other floors <span><input name="niaResidential" type="number" min="0" max="100" step="any" required> %</span></label>
+    <label>NIA, other uses <span><input name="niaOther" type="number" min="0" max="100" step="any" required> %</span></label>
+  </fieldset>
+  <fieldset><legend>Average home, NIA</legend>
+    <label>Scenario 1 <span><input name="h0" type="number" min="10" max="1000" step="any" required> m²</span></label>
+    <label>Scenario 2 <span><input name="h1" type="number" min="10" max="1000" step="any" required> m²</span></label>
+  </fieldset>
+  <menu><button type="button" id="setdef">Restore defaults</button><span class="fill"></span>
+    <button type="button" id="setno">Cancel</button><button value="ok" class="main">Apply</button></menu>
+</form></dialog>
+
+<dialog id="dhelp"><form method="dialog">
+  <h2>How to draw</h2>
+  <ol>
+    <li>Load a DXF underlay. It stays on your computer; nothing is uploaded.</li>
+    <li>Press <kbd>D</kbd> and click the first corner.</li>
+    <li>Point in a direction, type the length in millimetres and press <kbd>Enter</kbd>. Or click.</li>
+    <li>Close the outline: click the first corner, or press <kbd>Enter</kbd> with nothing typed.</li>
+    <li>Type the number of storeys and choose the use.</li>
+  </ol>
+  <table>
+    <tr><td><kbd>Tab</kbd></td><td>from length to angle (0° is east, anticlockwise)</td></tr>
+    <tr><td><kbd>Backspace</kbd></td><td>remove the last corner while drawing</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>cancel</td></tr>
+    <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
+    <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
+    <tr><td>Selected building</td><td>drag a corner or the whole building; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>
+    <tr><td>3D</td><td>drag to orbit, right drag to pan, wheel to zoom</td></tr>
+  </table>
+  <p>Ortho follows the last side drawn, not north. Start on an underlay line and the first side follows that line.</p>
+  <p>Figures are early-stage estimates. GEA is the outline drawn times the storeys; GIA and NIA are shares of it, set in Settings. Homes come from residential NIA.</p>
+  <menu><button class="main">Close</button></menu>
+</form></dialog>
+
+<input type="file" id="fdxf" accept=".dxf" multiple hidden>
+<input type="file" id="fopt" accept=".json" hidden>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

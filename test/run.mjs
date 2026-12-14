@@ -1,0 +1,112 @@
+// node test/run.mjs [file.dxf ...]   Hand-worked cases; any DXF given is also read and summarised.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as G from '../js/geom.js';
+import * as M from '../js/model.js';
+import { parseDxf, decode } from '../js/dxf.js';
+import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
+
+let n = 0;
+const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
+const near = (a, b, t = 1e-6) => assert.ok(Math.abs(a - b) <= t, `${a} is not ${b}`);
+const E = 530000, N = 180000;
+const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+const build = (o, p, s, u) => { const b = M.newBuilding(o, p, s, u); o.buildings.push(b); return b; };
+
+test('area at real coordinates, either direction', () => {
+  near(G.area(rect(E, N, 50, 20)), 1000);
+  near(G.area(rect(E, 6251000, 50, 20).reverse()), 1000);
+  near(G.area([[E, N], [E + 30, N], [E + 30, N + 10], [E + 10, N + 10], [E + 10, N + 40], [E, N + 40]]), 600);
+});
+test('outlines that meet themselves are refused', () => {
+  assert.ok(G.outlineOk(rect(0, 0, 10, 10)));
+  assert.ok(!G.outlineOk([[0, 0], [10, 10], [10, 0], [0, 10]]));
+  assert.ok(!G.outlineOk([[0, 0], [10, 0], [5, 0], [5, 5]]));
+  assert.ok(!G.outlineOk([[0, 0], [10, 0], [10, 10], [5, 0], [0, 10]]));
+});
+test('clean drops repeated and mid-side points', () =>
+  assert.equal(G.clean([[0, 0], [5, 0], [10, 0], [10, 0], [10, 10], [0, 10], [0, 5]]).length, 4));
+test('overlap: shared side no, crossing / inside / same yes', () => {
+  const a = rect(0, 0, 10, 10);
+  assert.ok(!G.overlap(a, rect(10, 2, 10, 5)));
+  assert.ok(!G.overlap(a, rect(20, 0, 5, 5)));
+  assert.ok(G.overlap(a, rect(9, 9, 5, 5)));
+  assert.ok(G.overlap(a, rect(3, 3, 2, 2)));
+  assert.ok(G.overlap(a, rect(0, 0, 10, 10)));
+  assert.ok(G.overlap(a, rect(0, 0, 5, 10)));
+  assert.ok(G.overlap(rect(-5, 4, 20, 2), a));
+});
+test('1,000 m² x 10 residential storeys', () => {
+  const o = M.newOption(), b = build(o, rect(E, N, 50, 20), 10, 'residential');
+  const f = M.figures(o.buildings, o.project.rules);
+  near(f.footprint, 1000); near(f.total.gea, 10000); near(f.total.gia, 9500);
+  near(f.total.nia, 7250); // 1,000 x 50 % + 9,000 x 75 %
+  assert.equal(Math.round(f.homes[0].n), 81); assert.equal(Math.round(f.homes[1].n), 94);
+  near(M.heightOf(b, o.project.rules), 4.2 + 9 * 3.2);
+});
+test('other uses, and parking outside the totals', () => {
+  const o = M.newOption();
+  build(o, rect(0, 0, 20, 10), 3, 'retail'); build(o, rect(50, 0, 10, 10), 2, 'parking');
+  const f = M.figures(o.buildings, o.project.rules);
+  near(f.total.gea, 600); near(f.total.nia, 510); near(f.byUse.parking.gea, 200); near(f.footprint, 300);
+  assert.equal(f.homes[0].n, 0);
+});
+test('a tower on a podium (file only for now) stacks and has no second ground floor', () => {
+  const o = M.newOption(), b = build(o, rect(0, 0, 40, 40), 2, 'retail');
+  b.tiers.push({ id: 'x', on: b.tiers[0].id, outline: { type: 'drawn', points: rect(5, 5, 20, 20) }, storeys: 10, use: 'residential', floorHeights: null, groundZones: [] });
+  const f = M.figures(o.buildings, o.project.rules);
+  near(f.footprint, 1600); near(f.byUse.residential.nia, 3000); near(M.heightOf(b, o.project.rules), 7.4 + 32);
+  assert.deepEqual(M.readOption(JSON.stringify(o)), o);
+});
+test('damaged files are refused', () => {
+  const o = M.newOption(); build(o, rect(0, 0, 10, 10), 3, 'retail');
+  const t = f => { const c = structuredClone(o); f(c); return () => M.readOption(JSON.stringify(c)); };
+  assert.throws(() => M.readOption('{'));
+  for (const f of [c => c.version = 2, c => c.buildings[0].tiers[0].storeys = 2.5, c => c.buildings[0].tiers[0].use = 'x',
+    c => c.buildings[0].tiers[0].on = 'loop', c => c.buildings[0].tiers[0].outline.points.pop() && c.buildings[0].tiers[0].outline.points.pop(),
+    c => delete c.project.rules.rates.gia]) assert.throws(t(f));
+});
+
+const dxf = (ents, blocks = '', units = 4) => `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n${units}\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\nOFF\n70\n0\n62\n-7\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n${blocks}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${ents}0\nENDSEC\n0\nEOF\n`;
+test('DXF: lines, layers, units, closed and curved polylines', () => {
+  const d = parseDxf(dxf('0\nLINE\n8\nA\n10\n0\n20\n0\n11\n5\n21\n0\n0\nLWPOLYLINE\n8\nOFF\n90\n2\n70\n1\n10\n0\n20\n0\n42\n1\n10\n10\n20\n0\n42\n1\n0\nHATCH\n8\nA\n'));
+  assert.equal(d.units, 4); assert.equal(d.ignored.HATCH, 1);
+  assert.equal(d.layers.find(l => l.name === 'OFF').on, false);
+  for (let i = 1; i < d.segs.length / 4; i++) near(Math.hypot(d.segs[i * 4] - 5, d.segs[i * 4 + 1]), 5, 1e-9);
+});
+test('DXF: block rotated, scaled and moved', () => {
+  const d = parseDxf(dxf('0\nINSERT\n8\nB\n2\nK\n10\n100\n20\n50\n41\n2\n42\n2\n50\n90\n', '0\nBLOCK\n2\nK\n10\n1\n20\n0\n0\nLINE\n8\n0\n10\n1\n20\n0\n11\n4\n21\n0\n0\nENDBLK\n'));
+  [100, 50, 100, 56].forEach((v, i) => near(d.segs[i], v, 1e-9));
+  assert.equal(d.layers[d.segLayer[0]].name, 'B');
+});
+test('DXF: arc through 0°, text, strays at the origin', () => {
+  const d = parseDxf(dxf('0\nARC\n8\nA\n10\n0\n20\n0\n40\n10\n50\n270\n51\n90\n0\nTEXT\n8\nA\n10\n1\n20\n2\n40\n3\n1\n45%%d\n'));
+  assert.equal(d.texts[0].s, '45°');
+  assert.ok(Math.max(...d.segs.filter((_, i) => i % 2 === 0)) > 9.99);
+  let e = '0\nLINE\n8\nA\n10\n0\n20\n0\n11\n1\n21\n1\n';
+  for (let i = 0; i < 200; i++) e += `0\nLINE\n8\nA\n10\n${E + i}\n20\n${N}\n11\n${E + i}\n21\n${N + 100}\n`;
+  assert.ok(parseDxf(dxf(e)).box[0] > E - 50);
+});
+test('snap order, square directions and stops', () => {
+  const s = [[[0, 0], [10, 0]]];
+  assert.equal(snapTo([0.2, 0.1], 0.5, s).kind, 'Corner');
+  assert.equal(snapTo([5.2, 0.1], 0.5, s).kind, 'Midpoint');
+  assert.deepEqual(snapTo([3, 0.1], 0.5, s).p, [3, 0]);
+  assert.equal(snapTo([3, 2], 0.5, s), null);
+  assert.deepEqual(orthoDir([0, 0], [9, 2], [0]), [1, 0]);
+  const d = orthoDir([0, 0], [9, 2], [Math.PI / 6]); near(d[0], Math.cos(Math.PI / 6));
+  near(alongRay([0, 5], [0, -1], [0.3, 0.2], 0.5, s, null).p[1], 0);
+  near(alongRay([20, 30], [-1, 0], [0.3, 30], 0.5, [], [0, 0]).p[0], 0);
+  near(alongRay([0, 0], [1, 0], [12.3456, 1], 0.5, [], null).p[0], 12.3);
+});
+
+for (const f of process.argv.slice(2)) {
+  let t = performance.now();
+  const b = readFileSync(f), d = parseDxf(decode(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)));
+  const t1 = performance.now() - t; t = performance.now();
+  const k = d.units === 4 ? 0.001 : 1, u = new Underlay('t', d, k), t2 = performance.now() - t;
+  const c = [(u.box[0] + u.box[2]) / 2, (u.box[1] + u.box[3]) / 2]; t = performance.now();
+  for (let i = 0; i < 200; i++) u.near([c[0] + i, c[1]], 2);
+  console.log(`${f.split(/[\\/]/).pop()}: units ${d.units}, ${d.segs.length / 4} segments, ${d.texts.length} texts, ${d.layers.length} layers, read ${t1 | 0} ms, index ${t2 | 0} ms, snap ${((performance.now() - t) / 200).toFixed(2)} ms, long ${u.long.length}, left out ${JSON.stringify(d.ignored)}, box ${u.box.map(v => v.toFixed(1))}`);
+}
+console.log(`${n} tests passed`);

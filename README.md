@@ -1,1 +1,22 @@
-# kca-massing-tool
+# KCA Massing Tool
+
+Draw building footprints over a DXF, give them storeys and a use, see them in 3D and read areas and homes live.
+Phase 0: the drawing test.
+
+- A static page: no server, no install, no build step. Chrome or Edge.
+- Drawings and options stay on the user's computer. Nothing is uploaded.
+- **This repository is public. Never add project drawings, presets or options to it.**
+
+| File | What it does |
+|---|---|
+| `js/model.js` | option file, rules, figures |
+| `js/geom.js` | polygons |
+| `js/dxf.js`, `js/dxfw.js` | DXF reader and its worker |
+| `js/snap.js` | underlay index, snap, ortho |
+| `js/view.js` | plan and 3D |
+| `js/main.js` | interface |
+| `sw.js` | offline copy; add new files to its list |
+| `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js` |
+
+Run locally: `python -m http.server` in this folder, then open http://localhost:8000.
+Tests: `node test/run.mjs` (add DXF paths to read and time them).

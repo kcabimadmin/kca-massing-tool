@@ -1,0 +1,570 @@
+import { View, fmtMm } from './view.js';
+import * as M from './model.js';
+import { area, bounds, joinBounds, clean, dist, inside, outlineOk, pathOk } from './geom.js';
+import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const num = v => nf.format(Math.round(v));
+const KEY = 'kca-massing-tool';
+
+let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
+let underlays = [], handle = null, saved = '', undo = [], redo = [];
+let last = { storeys: 5, use: 'residential' };
+let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
+
+const view = new View($('gl'), $('ov'));
+const rules = () => opt.project.rules;
+const find = id => opt.buildings.find(b => b.id === id);
+const snapText = () => JSON.stringify(opt);
+
+// ---------- messages ----------
+let toastT;
+function toast(s, ms = 4500) {
+  $('toast').textContent = s; $('toast').hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { $('toast').hidden = true; }, ms);
+}
+function hint() {
+  let s;
+  if (view.mode === '3d') s = 'Drag to orbit, right drag to pan, wheel to zoom. Click a building to select it.';
+  else if (tool === 'draw') s = !pts.length ? 'Click the first corner.'
+    : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
+    : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
+  else s = sel ? 'Drag a corner or the building to move it. Delete removes it.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
+  $('hint').textContent = s;
+}
+
+// ---------- history and autosave ----------
+function commit(before) {
+  if (before === snapText()) return;
+  undo.push(before); if (undo.length > 200) undo.shift();
+  redo = [];
+  refresh();
+}
+const change = f => { const b = snapText(); f(); commit(b); };
+function step(from, to) {
+  if (drag) return;
+  document.activeElement?.blur?.();
+  if (!from.length) return;
+  stopDraw();
+  to.push(snapText()); opt = JSON.parse(from.pop());
+  if (!find(sel)) sel = null;
+  refresh();
+}
+function remember() {
+  try { localStorage.setItem(KEY, JSON.stringify({ opt: snapText(), saved })); } catch { /* storage full or blocked: Save still works */ }
+}
+
+// ---------- panels ----------
+function refresh() {
+  view.sel = sel;
+  view.setBuildings(opt.buildings, rules());
+  if (document.activeElement !== $('name')) $('name').value = opt.name;
+  $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
+  const dirty = snapText() !== saved;
+  $('save').textContent = dirty ? 'Save *' : 'Save';
+  document.title = `${opt.name} – KCA Massing Tool`;
+  $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw');
+  figs(); selPanel(); list(); hint(); remember();
+}
+function figs() {
+  const f = M.figures(opt.buildings, rules()), box = $('figs');
+  const dot = c => { const d = el('span', { className: 'dot' }); d.style.background = c; return d; };
+  const row = (c, name, v, cls = '') => el('tr', { className: cls }, el('td', {}, ...(c ? [dot(c)] : []), name), ...v.map(x => el('td', { textContent: x })));
+  const homes = el('div', { className: 'homes' }, ...f.homes.map(h => el('div', {}, el('b', { textContent: num(h.n) }), `homes at ${h.m2} m²`)));
+  const t = el('table', {}, el('tr', {}, el('th', { textContent: 'm²' }), ...['GEA', 'GIA', 'NIA'].map(x => el('th', { textContent: x }))));
+  for (const u of M.USES) {
+    const a = f.byUse[u.id];
+    if (!u.excluded && a.gea) t.append(row(u.colour, u.name, [num(a.gea), num(a.gia), num(a.nia)]));
+  }
+  t.append(row(null, 'Total', [num(f.total.gea), num(f.total.gia), num(f.total.nia)], 'total'));
+  const p = f.byUse.parking;
+  if (p.gea) t.append(row(M.useOf('parking').colour, 'Parking', [num(p.gea), num(p.gia), '–']));
+  t.append(row(null, 'Footprint', [num(f.footprint), '', '']));
+  box.replaceChildren(homes, t);
+  if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
+  const o = M.overlaps(opt.buildings);
+  if (o.length) box.append(el('p', { className: 'warn', textContent: `Overlapping: ${o.map(x => x.join(' and ')).join(', ')}. The shared area is counted twice.` }));
+}
+let selKey = '';
+function selPanel() {
+  const b = find(sel);
+  $('selbox').hidden = !b;
+  if (!b) { selKey = ''; return; }
+  const t = b.tiers[0], f = M.figures([b], rules());
+  if (selKey !== b.id) { // keep the inputs while typing in them
+    selKey = b.id;
+    const id = b.id;
+    const name = el('input', { id: 'bname', maxLength: 40 }), st = el('input', { id: 'bst', type: 'number', min: 1, max: 200, step: 1 });
+    const use = el('select', { id: 'buse' }, ...M.USES.map(u => el('option', { value: u.id, textContent: u.name })));
+    name.onchange = () => { const v = name.value.trim(), q = find(id); if (q && v) change(() => { q.name = v; }); else refresh(); };
+    let before = null; // typing 1 then 0 is one step to undo, not two
+    st.onfocus = () => { before = snapText(); };
+    st.oninput = () => {
+      const v = Number(st.value), q = find(id);
+      if (q && st.value && Number.isInteger(v) && v >= 1 && v <= 200) { last.storeys = v; q.tiers[0].storeys = v; refresh(); }
+    };
+    st.onblur = () => { const q = find(id); if (q) st.value = q.tiers[0].storeys; if (before) commit(before); before = null; };
+    use.onchange = () => { const q = find(id); if (q) { last.use = use.value; change(() => { q.tiers[0].use = use.value; }); } };
+    for (const i of [name, st]) i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
+    const line = (s, i) => el('label', { className: 'row' }, s, i);
+    const del = el('button', { textContent: 'Delete' });
+    del.onclick = remove;
+    $('sel').replaceChildren(line('Name', name), line('Storeys', st), line('Use', use), el('table', { id: 'bfig' }), el('p', {}, del));
+  }
+  if (document.activeElement !== $('bname')) $('bname').value = b.name;
+  if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
+  $('buse').value = t.use;
+  const r = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
+  const park = t.use === 'parking';
+  $('bfig').replaceChildren(r('Footprint', `${num(f.footprint)} m²`), r('Height', `${fmtMm(M.heightOf(b, rules()))} mm`),
+    r('GEA', `${num(f.byUse[t.use].gea)} m²`), r('GIA', `${num(f.byUse[t.use].gia)} m²`), ...(park ? [] : [r('NIA', `${num(f.byUse[t.use].nia)} m²`)]),
+    ...(t.use === 'residential' ? f.homes.map(h => r(`Homes at ${h.m2} m²`, num(h.n))) : []));
+}
+function list() {
+  if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
+  const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
+  for (const b of opt.buildings) {
+    const q = b.tiers[0], d = el('span', { className: 'dot' });
+    d.style.background = M.useOf(q.use).colour;
+    const r = el('tr', { className: 'pick' + (b.id === sel ? ' sel' : '') }, el('td', {}, d, b.name), el('td', { textContent: q.storeys }), el('td', { textContent: num(area(q.outline.points) * q.storeys) }));
+    r.onclick = () => select(b.id);
+    t.append(r);
+  }
+  $('list').replaceChildren(t);
+}
+function underPanel() {
+  const box = $('unders');
+  box.replaceChildren();
+  const loaded = new Set(underlays.map(u => u.name)), miss = opt.project.underlays.filter(u => !loaded.has(u.name));
+  for (const u of underlays) {
+    const on = el('input', { type: 'checkbox', checked: u.on, title: 'Show' }), col = el('input', { type: 'color', value: u.colour, title: 'Colour' });
+    on.onchange = () => { u.on = on.checked; view.showLayers(); };
+    col.oninput = () => { u.colour = col.value; view.showLayers(); };
+    const x = el('button', { textContent: 'Remove' });
+    x.onclick = () => {
+      underlays = underlays.filter(v => v !== u);
+      change(() => { opt.project.underlays = opt.project.underlays.filter(v => v.name !== u.name); });
+      view.setUnderlays(underlays); underPanel(); refresh();
+    };
+    const rows = u.layers.map((l, i) => ({ l, i })).filter(q => q.l.count).sort((a, b) => a.l.name.localeCompare(b.l.name));
+    const boxes = rows.map(({ l }) => {
+      const c = el('input', { type: 'checkbox', checked: l.on });
+      c.onchange = () => { l.on = c.checked; view.showLayers(); };
+      return { l, c, e: el('label', {}, c, l.name) };
+    });
+    const all = v => () => { for (const b of boxes) b.l.on = b.c.checked = v; view.showLayers(); };
+    const a = el('button', { textContent: 'All' }), n = el('button', { textContent: 'None' });
+    a.onclick = all(true); n.onclick = all(false);
+    const left = Object.entries(u.ignored).map(([k, v]) => `${num(v)} ${k}`).join(', ');
+    box.append(el('div', { className: 'under' }, el('div', { className: 'row' }, on, el('span', { className: 'nm', textContent: u.name, title: u.name }), col, x),
+      el('details', {}, el('summary', { textContent: `${rows.length} layer${rows.length === 1 ? "" : "s"}` }), el('div', { className: 'row' }, a, n), ...boxes.map(b => b.e)),
+      ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : [])));
+  }
+  if (!underlays.length && !miss.length) box.append(el('p', { className: 'note', textContent: 'None yet. You can also drop a DXF on the drawing.' }));
+  if (miss.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${miss.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
+}
+
+// ---------- underlays ----------
+const readDxf = file => new Promise((ok, no) => {
+  const w = new Worker(new URL('./dxfw.js', import.meta.url), { type: 'module' });
+  const end = f => v => { w.terminate(); f(v); };
+  w.onmessage = e => (e.data.ok ? end(ok)(e.data.ok) : end(no)(new Error(e.data.error)));
+  w.onerror = () => end(no)(new Error('This DXF could not be read.'));
+  file.arrayBuffer().then(b => w.postMessage(b, [b]), end(no));
+});
+function askUnits(name, d) {
+  const known = { 1: '0.0254', 2: '0.3048', 4: '0.001', 5: '0.01', 6: '1' }[d.units], b = d.box;
+  const w = Math.max(b[2] - b[0], b[3] - b[1]);
+  $('uname').textContent = name;
+  $('uunit').value = known || (w > 10000 ? '0.001' : '1');
+  const size = () => {
+    const k = Number($('uunit').value);
+    $('usize').textContent = `${known ? 'Units read from the file.' : 'The file does not say its units, so this is a guess.'} At this setting the drawing is ${num((b[2] - b[0]) * k)} m wide and ${num((b[3] - b[1]) * k)} m high.`;
+  };
+  $('uunit').onchange = size; size();
+  return new Promise(ok => {
+    const q = $('dunits');
+    q.returnValue = '';
+    q.onclose = () => ok(q.returnValue === 'ok' ? Number($('uunit').value) : null);
+    q.showModal();
+  });
+}
+let loading = false;
+async function loadDxf(files) {
+  if (loading) return;
+  loading = true;
+  for (const f of files) {
+    try {
+      toast(`Reading ${f.name}…`, 60000);
+      const d = await readDxf(f);
+      $('toast').hidden = true;
+      const k = await askUnits(f.name, d);
+      if (!k) continue;
+      const u = new Underlay(f.name, d, k), old = underlays.find(v => v.name !== f.name), c = v => [(v.box[0] + v.box[2]) / 2, (v.box[1] + v.box[3]) / 2];
+      u.colour = ['#7c8794', '#b4532a', '#3f7d58', '#7a5aa6'].find(v => !underlays.some(x => x.colour === v && x.name !== f.name)) || u.colour;
+      const work = old ? c(old) : opt.buildings.length ? opt.buildings[0].tiers[0].outline.points[0] : null;
+      underlays = [...underlays.filter(v => v.name !== f.name), u];
+      change(() => { opt.project.underlays = [...opt.project.underlays.filter(v => v.name !== f.name), { name: f.name, metresPerUnit: k }]; });
+      if (!work) view.near(c(u));
+      view.setUnderlays(underlays);
+      if (!work) view.fit(u.box);
+      underPanel(); refresh();
+      if (work && dist(work, c(u)) > 20000) toast(`${f.name} is ${num(dist(work, c(u)) / 1000)} km from the rest. Check its units and coordinates.`, 9000);
+    } catch (e) { toast(`${f.name}: ${e.message}`, 8000); }
+  }
+  loading = false;
+}
+
+// ---------- open and save ----------
+const types = [{ description: 'Massing option', accept: { 'application/json': ['.json'] } }];
+async function save() {
+  stopDraw();
+  document.activeElement?.blur?.();
+  const text = snapText(), data = JSON.stringify(opt, null, 1), name = opt.name.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Option';
+  try {
+    if (window.showSaveFilePicker) {
+      handle ||= await showSaveFilePicker({ suggestedName: `${name}.json`, types });
+      const w = await handle.createWritable();
+      await w.write(data); await w.close();
+      toast(`Saved to ${handle.name}.`);
+    } else {
+      const a = el('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: `${name}.json` });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast('Saved to your downloads folder.');
+    }
+    saved = text; refresh();
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    handle = null;
+    toast(`Not saved: ${e.message} Press Save again to choose another place.`, 9000);
+  }
+}
+const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('This option has changes that are not saved. Continue without saving?');
+function load(o, h) {
+  stopDraw();
+  opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
+  underPanel(); refresh(); view.placed = false; view.fit(box(false));
+}
+async function open() {
+  if (!leaveOk()) return;
+  if (!window.showOpenFilePicker) return $('fopt').click();
+  let h;
+  try { [h] = await showOpenFilePicker({ types }); } catch { return; }
+  try { load(M.readOption(await (await h.getFile()).text()), h); } catch (e) { toast(e.message, 8000); }
+}
+$('fopt').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  try { if (f) load(M.readOption(await f.text()), null); } catch (x) { toast(x.message, 8000); }
+};
+
+// ---------- view ----------
+function box(all) {
+  let b = null;
+  for (const q of opt.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
+  if (all || !b) for (const u of underlays) if (u.on) b = joinBounds(b, u.box);
+  return b;
+}
+const here = () => box(false) || [view.c[0] - 100, view.c[1] - 100, view.c[0] + 100, view.c[1] + 100];
+function mode(m) {
+  if (m === view.mode) return;
+  if (m === '3d') { stopDraw(); setTool('select'); }
+  view.snap = null;
+  view.setMode(m, here());
+  $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
+  $('xy').textContent = '';
+  hint();
+}
+function select(id) { if (id !== sel) { sel = id; refresh(); } }
+function remove() { if (sel) change(() => { opt.buildings = opt.buildings.filter(b => b.id !== sel); sel = null; }); }
+
+// ---------- drawing ----------
+function setTool(t) {
+  if (t === 'draw' && view.mode === '3d') mode('plan');
+  if (t !== 'draw') stopDraw();
+  tool = t;
+  if (t === 'draw') { sel = null; document.activeElement?.blur?.(); }
+  $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw');
+  $('ov').className = t === 'draw' ? 'draw' : '';
+  view.snap = null;
+  refresh(); if (over) track();
+}
+function stopDraw() {
+  pts = []; cur = null; bases = [0]; view.draft = null; view.snap = null; closeDim(); view.draw();
+}
+const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
+function nearSegs(p, r, skip) {
+  const out = [];
+  for (const u of underlays) if (u.on) out.push(...u.near(p, r));
+  for (const b of opt.buildings) if (b.id !== skip) for (const t of b.tiers) out.push(...edges(t.outline.points));
+  return out;
+}
+const ortho = () => orthoOn !== shift;
+function typed() { // what is in the length and angle boxes, or null when they are empty
+  if ($('dim').hidden) return null;
+  const n = v => { const s = v.replace(/[\s,]/g, ''); return s === '' ? null : Number(s); };
+  const l = n($('dl').value), a = n($('da').value);
+  return l === null && a === null ? null : { l, a };
+}
+// Where the next corner would go for the current mouse position and typed values
+function aim() {
+  const w = view.toWorld(...mouse), r = 11 / view.s, from = pts[pts.length - 1], first = pts[0];
+  if (from && typed()) {
+    const { l, a } = typed();
+    let u = null;
+    if (a !== null) u = Number.isFinite(a) ? [Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)] : null;
+    else if (ortho()) u = orthoDir(from, w, bases); // a typed length with ortho on is always square
+    else u = !moved && cur?.dir ? cur.dir : free(w, r, from, first).dir; // otherwise held until the mouse moves
+    moved = false;
+    if (!u) return cur;
+    const d = l === null ? Math.max(0, (w[0] - from[0]) * u[0] + (w[1] - from[1]) * u[1]) : l / 1000;
+    return { p: [from[0] + u[0] * d, from[1] + u[1] * d], dir: u, kind: null, bad: !Number.isFinite(d) };
+  }
+  return from ? free(w, r, from, first) : snapOn ? snapTo(w, r, nearSegs(w, r)) || { p: w } : { p: w };
+}
+let moved = false;
+function free(w, r, from, first) {
+  const dirTo = p => { const d = dist(from, p); return d > 1e-6 ? [(p[0] - from[0]) / d, (p[1] - from[1]) / d] : null; };
+  if (pts.length > 2 && dist(w, first) < r) return { p: first, kind: 'Close', dir: dirTo(first) };
+  const segs = snapOn ? nearSegs(w, r) : [];
+  if (snapOn) {
+    const s = snapTo(w, r, [...segs, ...pts.slice(1).map((q, i) => [pts[i], q])]);
+    // With ortho on, only corners and midpoints win over the square direction
+    if (s && dist(s.p, from) > 0.001 && (!ortho() || s.kind !== 'On line')) return { ...s, dir: dirTo(s.p) };
+  }
+  if (ortho()) {
+    const u = orthoDir(from, w, bases), on = [from[0] + u[0] * dist(from, w), from[1] + u[1] * dist(from, w)];
+    const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null);
+    return { ...a, dir: u };
+  }
+  const d = dist(from, w), k = Math.round(d * 10) / 10, u = dirTo(w);
+  return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
+}
+function track() {
+  if (view.mode !== 'plan' || tool !== 'draw') return;
+  cur = aim();
+  const n = pts.length, closing = cur.kind === 'Close';
+  const bad = n > 0 && !closing && (cur.bad || !pathOk([...pts, cur.p], false));
+  view.snap = cur.kind ? cur : null;
+  view.draft = n ? { pts, to: cur.p, bad } : null;
+  if (n) {
+    const d = $('dim');
+    d.hidden = false;
+    if (!d.contains(document.activeElement)) $('dl').focus({ preventScroll: true }); // ready to type
+    const l = dist(pts[n - 1], cur.p), a = cur.dir ? (Math.atan2(cur.dir[1], cur.dir[0]) * 180 / Math.PI + 360) % 360 : 0;
+    $('dl').placeholder = fmtMm(l); $('da').placeholder = String(Number(a.toFixed(2)) % 360);
+    d.style.left = Math.min(view.w - 290, mouse[0] + 20) + 'px'; d.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
+  }
+  coords(cur.p); hint(); view.draw();
+}
+function closeDim() { $('dl').value = ''; $('da').value = ''; $('dim').hidden = true; if ($('dim').contains(document.activeElement)) document.activeElement.blur(); }
+function place() {
+  cur = aim();
+  if (!cur) return;
+  if (cur.kind === 'Close') return finish();
+  if (!pts.length) { bases = cur.angles?.length ? cur.angles : [0]; pts = [cur.p]; }
+  else {
+    const from = pts[pts.length - 1], d = dist(from, cur.p);
+    if (typed() && !(d >= 0.1)) return toast('Lengths are in millimetres. The shortest side is 100 mm.');
+    if (d < 0.001) return;
+    if (pts.length > 2 && dist(cur.p, pts[0]) < 0.001) return finish();
+    if (!pathOk([...pts, cur.p], false)) return toast('The outline cannot cross or touch itself.');
+    pts = [...pts, cur.p];
+    bases = [Math.atan2(cur.p[1] - from[1], cur.p[0] - from[0])];
+  }
+  closeDim(); cur = null; track();
+}
+function finish() {
+  if (pts.length < 3) return toast('An outline needs at least three corners.');
+  const p = clean(pts);
+  if (!outlineOk(p)) return toast('The outline cannot cross or touch itself.');
+  const before = snapText(), b = M.newBuilding(opt, p, last.storeys, last.use);
+  opt.buildings.push(b);
+  stopDraw(); sel = b.id; commit(before); setTool('select'); sel = b.id; refresh();
+  $('bst').focus(); $('bst').select();
+}
+function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [0]; cur = null; track(); } }
+
+// ---------- editing ----------
+function hitCorner(x, y) {
+  const b = find(sel);
+  if (!b) return -1;
+  return b.tiers[0].outline.points.findIndex(q => dist(view.toScreen(q), [x, y]) < 9);
+}
+const hitBuilding = w => [...opt.buildings].reverse().find(b => b.tiers.some(t => inside(w, t.outline.points)));
+function dragTo(w) {
+  const b = find(drag.id), o = b.tiers[0].outline, r = 11 / view.s;
+  view.snap = null;
+  if (drag.i >= 0) {
+    const s = snapOn && snapTo(w, r, nearSegs(w, r, b.id));
+    if (s) view.snap = s;
+    o.points = drag.from.map((q, i) => (i === drag.i ? (s ? s.p : w) : q));
+    drag.bad = !outlineOk(o.points);
+  } else {
+    let d = [Math.round((w[0] - drag.at[0]) * 10) / 10, Math.round((w[1] - drag.at[1]) * 10) / 10];
+    const k = drag.from[drag.near], t = [k[0] + w[0] - drag.at[0], k[1] + w[1] - drag.at[1]];
+    const s = snapOn && snapTo(t, r, nearSegs(t, r, b.id));
+    if (s) { d = [s.p[0] - k[0], s.p[1] - k[1]]; view.snap = s; }
+    o.points = drag.from.map(q => [q[0] + d[0], q[1] + d[1]]);
+  }
+  coords(w); view.draw(); figs(); selPanel();
+}
+function endDrag(keep) {
+  const d = drag;
+  if (!d) return;
+  drag = null; view.snap = null;
+  if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
+  if (!keep || d.bad) {
+    if (keep) toast('The outline cannot cross or touch itself.');
+    opt = JSON.parse(d.before); return refresh();
+  }
+  const o = find(d.id).tiers[0].outline;
+  if (d.i >= 0 && d.live) o.points = clean(o.points);
+  commit(d.before); view.draw();
+}
+const coords = p => { $('xy').textContent = `E ${nf.format(Math.round(p[0] * 1000))}  N ${nf.format(Math.round(p[1] * 1000))} mm`; };
+
+const ov = $('ov');
+const at = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+ov.addEventListener('contextmenu', e => e.preventDefault());
+ov.addEventListener('pointerdown', e => {
+  mouse = at(e); ov.setPointerCapture(e.pointerId);
+  if (e.button !== 0) {
+    if (drag) return;
+    e.preventDefault(); drag = { pan: true, x: e.clientX, y: e.clientY }; ov.className = 'grab';
+    return;
+  }
+  if (drag) return;
+  if (tool === 'draw') { moved = true; e.preventDefault(); return place(); }
+  document.activeElement?.blur?.();
+  const w = view.toWorld(...mouse), i = hitCorner(...mouse), b = i >= 0 ? find(sel) : hitBuilding(w);
+  if (!b) return select(null);
+  if (b.id !== sel) return select(b.id); // first click selects, so nothing moves by accident
+  const from = b.tiers[0].outline.points.map(q => [...q]);
+  let near = 0;
+  from.forEach((q, k) => { if (dist(q, w) < dist(from[near], w)) near = k; });
+  drag = { id: b.id, i, at: w, from, near, before: snapText(), down: mouse, live: false };
+});
+ov.addEventListener('pointermove', e => {
+  mouse = at(e); over = true; shift = e.shiftKey; moved = true;
+  if (drag?.pan) {
+    view.c = [view.c[0] - (e.clientX - drag.x) / view.s, view.c[1] + (e.clientY - drag.y) / view.s];
+    drag.x = e.clientX; drag.y = e.clientY;
+    return view.draw();
+  }
+  if (drag) {
+    if (!drag.live && dist(mouse, drag.down) < 4) return;
+    drag.live = true;
+    return dragTo(view.toWorld(...mouse));
+  }
+  if (tool === 'draw') return track();
+  const w = view.toWorld(...mouse);
+  ov.className = hitCorner(...mouse) >= 0 || (sel && hitBuilding(w)?.id === sel) ? 'grab' : '';
+  coords(w);
+});
+ov.addEventListener('pointerup', () => endDrag(true));
+ov.addEventListener('pointercancel', () => endDrag(false));
+ov.addEventListener('pointerleave', () => { over = false; });
+ov.addEventListener('wheel', e => {
+  e.preventDefault(); mouse = at(e);
+  const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+  view.zoomAt(...mouse, Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0016));
+  if (tool === 'draw' && !drag) track();
+}, { passive: false });
+
+let down3 = null;
+$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 ? at(e) : null; });
+$('gl').addEventListener('pointerup', e => { if (down3 && dist(down3, at(e)) < 4) select(view.pick(...at(e))); down3 = null; });
+
+// ---------- keyboard ----------
+const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool === 'draw') track(); };
+const flipSnap = () => { snapOn = !snapOn; toggle('snap', snapOn); };
+const flipOrtho = () => { orthoOn = !orthoOn; toggle('ortho', orthoOn); };
+for (const i of [$('dl'), $('da')]) i.addEventListener('input', () => { moved = false; track(); });
+addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  const inDim = $('dim').contains(e.target), inField = !inDim && e.target.matches?.('input, select');
+  const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl) {
+    const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : step(undo, redo)), y: () => step(redo, undo) }[k];
+    if (f && !(inField && (k === 'z' || k === 'y') && e.target.id !== 'bst')) { e.preventDefault(); f(); }
+    return;
+  }
+  if (k === 'f3') { e.preventDefault(); return flipSnap(); }
+  if (k === 'f8') { e.preventDefault(); return flipOrtho(); }
+  if (k === 'shift' && !e.repeat) { shift = true; if (tool === 'draw') { moved = true; track(); } return; }
+  if (k === 'escape') {
+    if (drag) return endDrag(false);
+    if (inField) return e.target.blur();
+    if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
+    if (pts.length) { stopDraw(); return hint(); }
+    if (tool === 'draw') return setTool('select');
+    return select(null);
+  }
+  if (inField || e.altKey) return;
+  if (tool === 'draw' && pts.length) {
+    if (k === 'enter') { e.preventDefault(); return typed() ? place() : finish(); }
+    if (k === 'tab') { e.preventDefault(); const i = document.activeElement === $('dl') ? $('da') : $('dl'); i.focus(); return i.select(); }
+    if (k === 'backspace' && !(inDim && e.target.value)) { e.preventDefault(); return back(); }
+    if (inDim && k.length === 1 && !/[0-9.,-]/.test(k)) e.preventDefault();
+  }
+  if (inDim) return;
+  const f = { d: () => setTool('draw'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: remove, backspace: remove }[k];
+  if (f && !drag) { e.preventDefault(); f(); }
+});
+addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (tool === 'draw') { moved = true; track(); } } });
+addEventListener('blur', () => { shift = false; });
+
+// ---------- buttons ----------
+$('name').onchange = () => { const v = $('name').value.trim(); if (v) change(() => { opt.name = v; }); else refresh(); };
+$('name').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('new').onclick = () => { if (leaveOk()) { const o = M.newOption(); o.project = structuredClone(opt.project); load(o, null); view.fit(box(true)); } };
+$('open').onclick = open; $('save').onclick = save;
+$('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo, undo);
+$('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
+$('select').onclick = () => setTool('select'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
+$('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
+$('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
+$('under').onclick = $('under2').onclick = () => $('fdxf').click();
+$('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadDxf(f); };
+$('help').onclick = () => $('dhelp').showModal();
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  const f = [...e.dataTransfer.files], d = f.filter(x => /\.dxf$/i.test(x.name));
+  if (d.length) loadDxf(d); else if (f.length) toast('Only DXF files can be dropped here. Use Open for an option.');
+});
+
+const form = $('fset');
+function fill(r) {
+  const v = { ground: r.floorHeights.ground * 1000, typical: r.floorHeights.typical * 1000, h0: r.homeSizes[0], h1: r.homeSizes[1] ?? r.homeSizes[0] };
+  for (const k in r.rates) v[k] = r.rates[k] * 100;
+  for (const k in v) form.elements[k].value = Number(v[k].toFixed(4));
+}
+$('settings').onclick = () => { fill(rules()); $('dset').returnValue = ''; $('dset').showModal(); };
+$('setdef').onclick = () => fill(M.defaultRules());
+$('setno').onclick = () => $('dset').close('');
+$('dset').onclose = () => {
+  if ($('dset').returnValue !== 'ok') return;
+  const v = k => Number(form.elements[k].value);
+  change(() => {
+    opt.project.rules = {
+      floorHeights: { ground: v('ground') / 1000, typical: v('typical') / 1000 },
+      rates: { gia: v('gia') / 100, niaResidential: v('niaResidential') / 100, niaResidentialGround: v('niaResidentialGround') / 100, niaOther: v('niaOther') / 100 },
+      homeSizes: [v('h0'), v('h1')],
+    };
+  });
+};
+
+// ---------- start ----------
+saved = snapText();
+try {
+  const k = JSON.parse(localStorage.getItem(KEY));
+  if (k) {
+    opt = M.readOption(k.opt); saved = k.saved;
+    if (opt.buildings.length) toast('Your last option is back. Underlays need loading again.');
+  }
+} catch { opt = M.newOption(); saved = snapText(); }
+underPanel(); refresh(); view.fit(box(false));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
