@@ -1,6 +1,6 @@
 import { View, fmtMm, axesAt, hex, ARROW } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 
 const $ = id => document.getElementById(id);
@@ -34,7 +34,7 @@ function hint() {
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
-  else if (more.length) s = 'Join makes these one building. Shift+click adds or takes away a building.';
+  else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
@@ -102,7 +102,8 @@ function selPanel() {
   if (more.length) {
     const join = el('button', { textContent: 'Join', className: 'main' }), del = el('button', { textContent: 'Delete' });
     join.onclick = askJoin; del.onclick = remove; selKey = '';
-    return $('sel').replaceChildren(el('p', { textContent: [sel, ...more].map(i => find(i).name).join(', ') }), el('p', {}, join, ' ', del));
+    const list = [sel, ...more].map(find);
+    return $('sel').replaceChildren(el('p', { textContent: list.map(q => q.name).join(', ') }), el('table', { id: 'bfig' }, ...figRows(M.figures(list, rules()))), el('p', {}, join, ' ', del));
   }
   const t = act(b), f = M.figures([b], rules()), many = b.tiers.length > 1;
   const key = [b.id, t.id, ...b.tiers.map(x => x.id)].join();
@@ -134,7 +135,6 @@ function selPanel() {
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
   $('buse').value = t.use;
-  const r = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
   if (many) {
     $('vols').replaceChildren(el('tr', {}, ...['Volume', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))), ...b.tiers.map((v, i) => {
       const d = el('span', { className: 'dot' }); d.style.background = M.useOf(v.use).colour;
@@ -143,11 +143,14 @@ function selPanel() {
       return q;
     }));
   }
-  // Whole building; parking stays apart unless it is all there is
-  const pk = f.byUse.parking, park = !f.total.gea, a = park ? pk : f.total;
-  $('bfig').replaceChildren(...(many ? [r('Total storeys', M.storeysOf(b))] : []), r('Footprint', `${num(f.footprint)} m²`), r('Height', `${fmtMm(M.heightOf(b, rules()))} mm`),
-    r('GEA', `${num(a.gea)} m²`), r('GIA', `${num(a.gia)} m²`), ...(park ? [] : [r('NIA', `${num(a.nia)} m²`)]), ...(!park && pk.gea ? [r('Parking GEA', `${num(pk.gea)} m²`)] : []),
-    ...(f.byUse.residential.gea ? f.homes.map(h => r(`Homes at ${h.m2} m²`, num(h.n))) : []));
+  $('bfig').replaceChildren(...(many ? [line2('Total storeys', M.storeysOf(b))] : []), line2('Height', `${fmtMm(M.heightOf(b, rules()))} mm`), ...figRows(f));
+}
+const line2 = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
+// Figures of the whole selection; parking stays apart unless it is all there is
+function figRows(f) {
+  const r = line2, pk = f.byUse.parking, park = !f.total.gea, a = park ? pk : f.total;
+  return [r('Footprint', `${num(f.footprint)} m²`), r('GEA', `${num(a.gea)} m²`), r('GIA', `${num(a.gia)} m²`), ...(park ? [] : [r('NIA', `${num(a.nia)} m²`)]), ...(!park && pk.gea ? [r('Parking GEA', `${num(pk.gea)} m²`)] : []),
+    ...(f.byUse.residential.gea ? f.homes.map(h => r(`Homes at ${h.m2} m²`, num(h.n))) : [])];
 }
 function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
@@ -584,6 +587,27 @@ function hitVolume(w) {
   for (const b of [...opt.buildings].reverse()) { const t = [...b.tiers].reverse().find(q => inside(w, q.outline.points)); if (t) return { b, t }; }
   return null;
 }
+// ---------- selection box ----------
+// Pressing the left button on anything that is not being edited: a click selects, a drag draws the box
+function startBox(e, hit) {
+  mouse = at(e);
+  drag = { box: true, down: mouse, hit, add: e.shiftKey || e.ctrlKey || e.metaKey, touch: e.pointerType === 'touch', live: false };
+}
+function moveBox() {
+  if (!drag.live && dist(mouse, drag.down) < 4) return;
+  drag.live = true;
+  if (!drag.touch) { view.marquee = [drag.down, mouse]; view.draw(); }
+}
+function endBox(d, keep) {
+  view.marquee = null; view.draw();
+  if (!keep || (d.live && d.touch)) return;
+  if (!d.live) return d.add ? d.hit && toggleSel(d.hit.id) : select(d.hit?.id ?? null, d.hit?.tier);
+  const got = opt.buildings.filter(b => boxTakes(view.shapes(b), d.down, mouse)).map(b => b.id);
+  const ids = [...new Set([...(d.add && sel ? [sel, ...more] : []), ...got])];
+  if (ids.length < 2) return ids.length || !d.add ? select(ids[0] ?? null) : undefined;
+  [sel, ...more] = ids; tier = null; view.part = null; view.hot = -1; refresh();
+}
+
 function dragTo(w) {
   const b = find(drag.id), o = act(b).outline, r = 11 / view.s, was = b.tiers.map(t => t.outline.points);
   view.snap = null; view.guide = null; view.squares = [];
@@ -617,7 +641,7 @@ function dragTo(w) {
     const k = drag.from[drag.near], t = [k[0] + w[0] - drag.at[0], k[1] + w[1] - drag.at[1]];
     const s = snapOn && snapTo(t, r, nearSegs(t, r, drag.skip));
     if (s) { d = [s.p[0] - k[0], s.p[1] - k[1]]; view.snap = s; }
-    for (const [q, from] of drag.all) find(drag.id).tiers.find(x => x.id === q).outline.points = from.map(v => [v[0] + d[0], v[1] + d[1]]);
+    for (const [i, q, from] of drag.all) find(i).tiers.find(x => x.id === q).outline.points = from.map(v => [v[0] + d[0], v[1] + d[1]]);
   }
   const no = !drag.wrong && M.stackError(b);
   if (no) { // stop at the last position that works
@@ -644,11 +668,13 @@ function endDrag(keep) {
   const d = drag;
   if (!d) return;
   drag = null; view.snap = null; view.guide = null; view.squares = [];
+  if (d.box) return endBox(d, keep);
   if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
   if (!keep || d.bad) {
     if (keep) toast('The outline cannot cross or touch itself.');
     opt = JSON.parse(d.before); return refresh();
   }
+  if (d.k === 'body' && more.length && !d.live) return select(d.id, d.hit.t.id); // a click in a group leaves only that one
   const o = act(find(d.id)).outline;
   if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
   else if (d.k !== 'body') {
@@ -672,22 +698,22 @@ ov.addEventListener('pointerdown', e => {
   if (drag) return;
   if (tool === 'draw') { moved = true; e.preventDefault(); return place(); }
   document.activeElement?.blur?.();
-  if (e.shiftKey) { const h = hitVolume(view.toWorld(...mouse)); e.preventDefault(); return h && toggleSel(h.b.id); }
+  const h = hitVolume(view.toWorld(...mouse)), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
+  if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); return box(); }
   const l = hitLabel(...mouse);
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
-  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', h = k === 'body' ? hitVolume(w) : null;
-  if (k === 'body') {
-    if (!h) return select(null);
-    if (h.b.id !== sel || h.t.id !== tier || more.length) return select(h.b.id, h.t.id); // first click selects, so nothing moves by accident
-  }
-  const b = find(sel), from = outline().map(q => [...q]);
-  const skip = k === 'body' ? M.above(b, tier) : new Set([tier]); // a volume takes what stands on it
-  const all = b.tiers.filter(t => skip.has(t.id)).map(t => [t.id, t.outline.points.map(q => [...q])]);
+  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null;
+  // The first click selects, so nothing moves by accident
+  if (k === 'body' && !(h && (group ? group.includes(h.b.id) : h.b.id === sel && h.t.id === tier))) return box();
+  const b = group ? h.b : find(sel), from = (group ? h.t.outline.points : outline()).map(q => [...q]);
+  // A volume takes what stands on it; a group moves whole buildings
+  const skip = group ? new Set(group.flatMap(i => find(i).tiers.map(t => t.id))) : k === 'body' ? M.above(b, tier) : new Set([tier]);
+  const all = (group || [sel]).flatMap(i => find(i).tiers.filter(t => skip.has(t.id)).map(t => [i, t.id, t.outline.points.map(q => [...q])]));
   let near = 0;
   from.forEach((q, k) => { if (dist(q, w) < dist(from[near], w)) near = k; });
   view.hot = -1;
-  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, all, skip, wrong: !!M.stackError(b), near, before: snapText(), down: mouse, live: false };
+  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, all, skip, hit: h, wrong: !!M.stackError(b), near, before: snapText(), down: mouse, live: false };
 });
 ov.addEventListener('pointermove', e => {
   mouse = at(e); over = true; shift = e.shiftKey; moved = true;
@@ -696,6 +722,7 @@ ov.addEventListener('pointermove', e => {
     drag.x = e.clientX; drag.y = e.clientY;
     return view.draw();
   }
+  if (drag?.box) return moveBox();
   if (drag) {
     if (!drag.live && dist(mouse, drag.down) < 4) return;
     drag.live = true;
@@ -705,10 +732,10 @@ ov.addEventListener('pointermove', e => {
   const w = view.toWorld(...mouse), on = hitVolume(w);
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
-  ov.className = label || side >= 0 ? 'side' : grip || (sel && !more.length && on?.b.id === sel && on.t.id === tier) ? 'grab' : '';
+  ov.className = label || side >= 0 ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && on.t.id === tier)) ? 'grab' : '';
   coords(w);
 });
-ov.addEventListener('pointerup', () => endDrag(true));
+ov.addEventListener('pointerup', e => { if (drag?.pan || e.button === 0) endDrag(true); });
 ov.addEventListener('pointercancel', () => endDrag(false));
 ov.addEventListener('dblclick', e => { // a new corner on a side
   mouse = at(e);
@@ -733,26 +760,23 @@ ov.addEventListener('wheel', e => {
 
 // 3D mouse: left selects, as in Revit. Shift + middle (Revit) or right (Rhino) orbits; the
 // middle button alone, or Shift + right, pans and is left to the orbit controls.
-let down3 = null, turn3 = null;
-const endTurn = () => { down3 = turn3 = null; view.turning = false; view.draw(); };
+let turn3 = null;
+const endTurn = () => { turn3 = null; view.turning = false; view.draw(); };
 $('gl').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // no browser autoscroll
 $('gl').addEventListener('pointerdown', e => {
   const mod = e.shiftKey || e.ctrlKey || e.metaKey;
-  down3 = e.button === 0 ? at(e) : null;
+  if (e.button === 0 && !drag) { const v = view.pick(...at(e)); startBox(e, v && { id: v.id, tier: v.tier }); }
   turn3 = (e.button === 2 && !mod) || (e.button === 1 && e.shiftKey) || e.pointerType === 'touch' ? at(e) : null;
 });
 $('gl').addEventListener('pointermove', e => {
   const p = at(e);
-  if (down3 && dist(down3, p) >= 4) down3 = null; // a drag is not a click
+  if (drag?.box) { mouse = p; moveBox(); }
   if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
 });
-$('gl').addEventListener('pointerup', e => {
-  if (down3) { const v = view.pick(...at(e)); if (!e.shiftKey) select(v?.id ?? null, v?.tier); else if (v) toggleSel(v.id); }
-  endTurn();
-});
-$('gl').addEventListener('pointercancel', endTurn);
+$('gl').addEventListener('pointerup', e => { if (e.button === 0) endDrag(true); endTurn(); });
+$('gl').addEventListener('pointercancel', () => { endDrag(false); endTurn(); });
 
 // ---------- keyboard ----------
 const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool === 'draw') track(); };
@@ -765,7 +789,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl) {
     const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : step(undo, redo)), y: () => step(redo, undo) }[k];
-    if (!inField && !inDim && !pts.length && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
+    if (!inField && !inDim && !pts.length && !drag && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
       e.preventDefault();
       if (k === 'c') return copy();
       return clip ? paste(clip, over && view.mode === 'plan' ? view.toWorld(...mouse) : null) : toast('Nothing to paste yet. Select a building and press Ctrl+C.');

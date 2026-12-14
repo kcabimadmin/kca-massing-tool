@@ -186,6 +186,15 @@ export function clearPoint(p, tops) {
   return best ? best.q : c;
 }
 
+// Selection box from corner a to corner b, on shapes already on screen. Left to right takes only
+// what is fully inside; right to left takes anything it touches.
+export function boxTakes(shapes, a, b) {
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  const on = q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1, box = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  if (b[0] >= a[0]) return shapes.length > 0 && shapes.every(p => p.every(on));
+  return shapes.some(p => p.some(on) || inside(box[0], p) || edges(p).some(([c, d]) => edges(box).some(([e, f]) => crosses(c, d, e, f))));
+}
+
 // A point well inside the outline: the centroid, or the middle of the widest span on a horizontal cut
 export function innerPoint(p) {
   const [ox, oy] = p[0];

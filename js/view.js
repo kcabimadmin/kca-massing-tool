@@ -34,7 +34,7 @@ export class View {
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
     this.places = new Map(); // label positions already worked out
-    this.draft = null; this.snap = null;
+    this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true });
     this.r.setPixelRatio(devicePixelRatio);
@@ -255,7 +255,8 @@ export class View {
       this.lens();
       this.masses.visible = true;
       this.r.render(this.scene, this.cam);
-      return this.labels3d();
+      this.labels3d();
+      return this.selecting();
     }
     const c = this.flat, hw = this.w / 2 / this.s, hh = this.h / 2 / this.s;
     c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
@@ -279,6 +280,28 @@ export class View {
     }
     if (this.draft) this.drawing(this.draft);
     if (this.snap) this.marker(this.snap);
+    this.selecting();
+  }
+  selecting() {
+    if (!this.marquee) return;
+    const g = this.g, [a, b] = this.marquee, all = b[0] >= a[0], r = [a[0], a[1], b[0] - a[0], b[1] - a[1]];
+    g.fillStyle = all ? 'rgba(29,78,216,.10)' : 'rgba(21,128,61,.10)'; g.fillRect(...r);
+    g.strokeStyle = all ? '#1d4ed8' : '#15803d'; g.lineWidth = 1.5; g.setLineDash(all ? [] : [6, 4]); g.strokeRect(...r); g.setLineDash([]);
+  }
+  // A building as outlines on screen: its footprints in plan, every face in 3D
+  shapes(b) {
+    if (this.mode === 'plan') return b.tiers.map(t => t.outline.points.map(q => this.toScreen(q)));
+    const lv = tierLevels(b, this.rules), out = [];
+    this.cam.updateMatrixWorld();
+    for (const t of b.tiers) {
+      const p = t.outline.points, l = lv.get(t.id), put = z => p.map(q => {
+        const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], z).project(this.cam);
+        return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h];
+      });
+      const lo = put(l.from), hi = put(l.to);
+      out.push(lo, hi, ...lo.map((q, i) => { const k = (i + 1) % lo.length; return [q, lo[k], hi[k], hi[i]]; }));
+    }
+    return out;
   }
 
   text(s, x, y, o = {}) {

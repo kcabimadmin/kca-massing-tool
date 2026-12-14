@@ -105,6 +105,13 @@ test('outline within another', () => {
   assert.ok(!G.within([[0, 30], [0, 0], [30, 0]], l)); // ends on the outline but cuts across the notch
   const c = G.clearPoint(rect(0, 0, 40, 40), [rect(10, 10, 20, 20)]); assert.ok(!G.inside(c, rect(10, 10, 20, 20)));
 });
+test('selection box: inside left to right, touching right to left', () => {
+  const s = [rect(10, 10, 20, 10)], t = (a, b) => G.boxTakes(s, a, b);
+  assert.ok(t([0, 0], [40, 40])); assert.ok(t([40, 40], [0, 0])); assert.ok(t([0, 40], [40, 0]));
+  assert.ok(!t([0, 0], [20, 40])); assert.ok(t([20, 40], [0, 0]));
+  assert.ok(t([18, 18], [15, 15])); assert.ok(t([40, 18], [0, 14])); // box inside the shape; band across it
+  assert.ok(!t([9, 40], [0, 0])); assert.ok(!t([40, 40], [0, 21]));
+});
 test('join and split: no storey counted twice', () => {
   const o = M.newOption(), r = o.project.rules, gea = l => M.figures(l, r).total.gea;
   const a = build(o, rect(E + 5, N + 5, 10, 10), 5, 'residential'), p = build(o, rect(E, N, 100, 40), 3, 'retail'), c = build(o, rect(E + 60, N + 5, 20, 20), 8, 'residential');
