@@ -31,6 +31,7 @@
   <nav aria-label="Tools">
     <button id="select" aria-pressed="true" title="Select and edit (V)">Select</button>
     <button id="draw" aria-pressed="false" title="Draw a footprint (D)">Draw</button>
+    <button id="move" aria-pressed="false" title="Move the selection from one point to another (M)">Move</button>
     <hr>
     <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
     <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
@@ -121,6 +122,7 @@
     <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td><b>Move</b> or <kbd>M</kbd></td><td>moves the selection exactly, in plan or 3D: click the point to move from, such as a corner, and the point to move to. It always catches corners, midpoints and lines, also with Snap off. Or point and type the distance. Hold <kbd>Shift</kbd> to move square, also level with a point</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
     <tr><td>Drag a box</td><td>from left to right it selects the buildings fully inside; from right to left, all it touches. With <kbd>Shift</kbd> or <kbd>Ctrl</kbd> it adds to the selection</td></tr>
     <tr><td><kbd>Shift</kbd> + click</td><td>select several buildings. Drag one to move them all. <b>Join</b> makes them one: the largest is the base and the others stand on it</td></tr>

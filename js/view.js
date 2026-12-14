@@ -38,6 +38,7 @@ export class View {
     this.foot = null; this.footZ = 0; this.after = null; // 3D: id of the volume whose footprint is being edited, and its level; called after each drawing
     this.dots = []; this.gripOn = null; this.pulling = false; // 3D dots: id of the volume whose dot is pointed at; being dragged
     this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
+    this.ghost = null; this.path = null; // Move: ids of the volumes being moved, and its line { a, za, b, zb, bad }
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
@@ -79,14 +80,14 @@ export class View {
     this.draw();
   }
   // In 3D these two work on the level of the footprint being edited, so editing is the same as in plan
-  toScreen(p) {
-    if (this.mode === '3d') { const v = new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], this.footZ).project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; }
+  toScreen(p, z = this.footZ) {
+    if (this.mode === '3d') { const v = new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], z).project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; }
     return [(p[0] - this.c[0]) * this.s + this.w / 2, this.h / 2 - (p[1] - this.c[1]) * this.s];
   }
-  toWorld(x, y) {
+  toWorld(x, y, z = this.footZ) {
     if (this.mode === '3d') {
       const { origin: o, direction: d } = this.ray(x, y);
-      if (d.z < -0.02) { const k = (this.footZ - o.z) / d.z; this.lastW = [o.x + d.x * k + this.o[0], o.y + d.y * k + this.o[1]]; }
+      if (d.z < -0.02) { const k = (z - o.z) / d.z; this.lastW = [o.x + d.x * k + this.o[0], o.y + d.y * k + this.o[1]]; }
       return this.lastW || [...this.o]; // at or above the horizon: the last good point
     }
     return [(x - this.w / 2) / this.s + this.c[0], (this.h / 2 - y) / this.s + this.c[1]];
@@ -283,6 +284,7 @@ export class View {
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && t.id === this.tier && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
+        if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
         m.position.z = l.from;
         m.userData = { id: b.id, tier: t.id };
         const e = [];
@@ -304,7 +306,7 @@ export class View {
   // storeys. None when looking almost straight down, as up and down cannot be told apart there,
   // and none where another volume is in front, except on the selected volume.
   grips() {
-    const b = this.mode === '3d' && !this.foot && !this.also.length && this.buildings.find(x => x.id === this.sel), out = [];
+    const b = this.mode === '3d' && !this.foot && !this.ghost && !this.also.length && this.buildings.find(x => x.id === this.sel), out = [];
     if (!b) return out;
     const lv = tierLevels(b, this.rules);
     this.cam.updateMatrixWorld(); this.masses.updateMatrixWorld();
@@ -354,8 +356,9 @@ export class View {
       if (t) {
         this.trace(t.outline.points, true);
         g.fillStyle = 'rgba(29,78,216,.10)'; g.fill(); g.strokeStyle = '#111827'; g.lineWidth = 2; g.stroke();
-        this.edits(t.outline.points); this.aids();
+        this.edits(t.outline.points);
       }
+      this.aids();
       this.selecting();
       return this.after?.();
     }
@@ -388,6 +391,15 @@ export class View {
       const o = this.toScreen(q), [s, e] = [a, b].map(v => { const z = this.toScreen(v), l = dist(o, z) || 1; return [(z[0] - o[0]) / l * 13, (z[1] - o[1]) / l * 13]; });
       g.strokeStyle = '#c2410c'; g.lineWidth = 2;
       g.beginPath(); g.moveTo(o[0] + s[0], o[1] + s[1]); g.lineTo(o[0] + s[0] + e[0], o[1] + s[1] + e[1]); g.lineTo(o[0] + e[0], o[1] + e[1]); g.stroke();
+    }
+    if (this.path) {
+      const { a, za, b, zb, bad } = this.path, p = this.toScreen(a, za), q = this.toScreen(b, zb);
+      for (const [w, c] of [[4, 'rgba(255,255,255,.85)'], [1.5, bad ? '#c02626' : '#1d4ed8']]) {
+        g.strokeStyle = c; g.lineWidth = w; g.setLineDash(w > 2 ? [] : [6, 4]);
+        g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke();
+      }
+      g.setLineDash([]);
+      g.beginPath(); g.arc(...p, 3.5, 0, 2 * Math.PI); g.fillStyle = '#1d4ed8'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke();
     }
     if (this.snap) this.marker(this.snap);
   }
@@ -456,7 +468,7 @@ export class View {
     }
   }
   names(b) { // with the handles of the selected volume
-    if (b.id === this.sel && !this.also.length) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
+    if (b.id === this.sel && !this.also.length && !this.ghost) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
     for (const t of b.tiers) {
       const p = t.outline.points, xs = p.map(q => q[0]);
       if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
@@ -523,8 +535,8 @@ export class View {
     this.dims(pts, false);
     for (const q of pts) { const [x, y] = this.toScreen(q); g.fillStyle = '#1d4ed8'; g.fillRect(x - 3, y - 3, 6, 6); }
   }
-  marker({ p, kind }) {
-    const g = this.g, [x, y] = this.toScreen(p);
+  marker({ p, kind, z }) {
+    const g = this.g, [x, y] = this.toScreen(p, z);
     g.strokeStyle = '#c2410c'; g.lineWidth = 2;
     g.beginPath();
     if (kind === 'Midpoint') { g.moveTo(x, y - 7); g.lineTo(x + 7, y + 5); g.lineTo(x - 7, y + 5); g.closePath(); }

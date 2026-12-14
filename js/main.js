@@ -13,6 +13,7 @@ let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = t
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential' }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
+let mv = null; // Move, once its first point is clicked: { p, z, angles }
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
@@ -29,7 +30,9 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d' && !view.foot) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
+  if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
+    : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
+  else if (view.mode === '3d' && !view.foot) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -66,6 +69,8 @@ function refresh() {
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
   view.sel = sel; view.tier = tier; view.also = more;
+  if (mv) { mv = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
+  view.path = null; view.ghost = tool === 'move' && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
   if (document.activeElement !== $('name')) $('name').value = opt.name;
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
@@ -330,7 +335,7 @@ function mode(m) {
   if (m === view.mode) return;
   if (view.foot) setFoot(null);
   endLen(false); endTag(false); view.part = null; view.hot = -1;
-  if (m === '3d') { stopDraw(); setTool('select'); }
+  if (m === '3d' || tool === 'move') { stopDraw(); setTool('select'); }
   view.snap = null;
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
@@ -417,14 +422,14 @@ function copy() {
 }
 // Centred on w if it is free there, else in the next free place to the right of the original
 function paste(src, w = null) {
-  if (!src || drag || pts.length) return;
+  if (!src || drag || pts.length || mv) return;
   const b = bounds(src.tiers.flatMap(t => t.outline.points)), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = v => Math.round(v * 10) / 10;
   const make = (dx, dy) => { const n = M.copyBuilding(opt, src, r(dx), r(dy)); return opt.buildings.some(q => M.overlaps([q, n]).length) ? null : n; };
   let n = w && make(w[0] - c[0], w[1] - c[1]);
   const here = !!n;
   for (let i = 1; !n && i < 500; i++) n = make(i * (b[2] - b[0] + 10), 0);
   if (!n) return toast('There is no free place for the copy here.');
-  if (tool === 'draw') setTool('select');
+  if (tool !== 'select') setTool('select');
   view.part = null; view.hot = -1;
   change(() => { opt.buildings.push(n); sel = n.id; tier = null; more = []; });
   if (!here && view.mode === 'plan') {
@@ -440,9 +445,10 @@ function setTool(t, id = null) { // id: the building a new volume goes on
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
   tool = t; onto = t === 'draw' ? id : null;
+  if (t === 'move') { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
-  $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw');
-  $('ov').className = t === 'draw' ? 'draw' : '';
+  $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move');
+  $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = t === 'move' ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
 }
@@ -498,6 +504,7 @@ function free(w, r, from, first) {
   return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
 }
 function track() {
+  if (tool === 'move') return trackMove();
   if (view.mode !== 'plan' || tool !== 'draw') return;
   cur = aim();
   const n = pts.length, closing = cur.kind === 'Close';
@@ -505,14 +512,16 @@ function track() {
   view.snap = cur.kind ? cur : null;
   view.draft = n ? { pts, to: cur.p, bad } : null;
   if (n) {
-    const d = $('dim');
-    d.hidden = false;
-    if (!d.contains(document.activeElement)) $('dl').focus({ preventScroll: true }); // ready to type
-    const l = dist(pts[n - 1], cur.p), a = cur.dir ? (Math.atan2(cur.dir[1], cur.dir[0]) * 180 / Math.PI + 360) % 360 : 0;
-    $('dl').placeholder = fmtMm(l); $('da').placeholder = String(Number(a.toFixed(2)) % 360);
-    d.style.left = Math.min(view.w - 290, mouse[0] + 20) + 'px'; d.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
+    showDim(dist(pts[n - 1], cur.p), cur.dir);
   }
   coords(cur.p); hint(); view.draw();
+}
+function showDim(l, dir) { // length and angle beside the cursor, ready to type
+  const d = $('dim'), a = dir ? (Math.atan2(dir[1], dir[0]) * 180 / Math.PI + 360) % 360 : 0;
+  d.hidden = false;
+  if (!d.contains(document.activeElement)) $('dl').focus({ preventScroll: true });
+  $('dl').placeholder = fmtMm(l); $('da').placeholder = String(Number(a.toFixed(2)) % 360);
+  d.style.left = Math.min(view.w - 290, mouse[0] + 20) + 'px'; d.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
 }
 function closeDim() { $('dl').value = ''; $('da').value = ''; $('dim').hidden = true; if ($('dim').contains(document.activeElement)) document.activeElement.blur(); }
 function place() {
@@ -549,6 +558,94 @@ function finish() {
   $('bst').focus(); $('bst').select();
 }
 function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [0]; cur = null; track(); } }
+
+// ---------- move from one point to another ----------
+// Always snaps, also with Snap off: it is the tool for exact moves. The option does not change until
+// the second click; until then the view shows a moved copy.
+// What moves: whole buildings of a group, else the selected volume with what stands on it
+const movers = () => (more.length ? new Set([sel, ...more].flatMap(i => find(i).tiers.map(t => t.id))) : M.above(find(sel), act(find(sel)).id));
+// Sides of the volumes that move, or of everything else, with their height in 3D, near the mouse
+function sides(own) {
+  const ids = movers(), d3 = view.mode === '3d', out = [];
+  for (const b of opt.buildings) {
+    const lv = M.tierLevels(b, rules());
+    for (const t of b.tiers) if (ids.has(t.id) === own) for (const z of d3 ? [lv.get(t.id).from, lv.get(t.id).to] : [0]) out.push({ z, segs: edges(t.outline.points) });
+  }
+  if (!own) for (const u of underlays) if (u.on) out.push({ z: 0, segs: u.near(view.toWorld(...mouse, 0), (d3 ? 44 : 11) / view.px()) });
+  return out;
+}
+// Nearest corner on screen, else midpoint, else point on a line
+function catchPoint(groups) {
+  const best = [null, null, null], kinds = ['Corner', 'Midpoint', 'On line'];
+  const take = (k, p, z) => { const d = dist(view.toScreen(p, z), mouse); if (d < (best[k]?.d ?? 11)) best[k] = { d, p, z, kind: kinds[k] }; };
+  for (const { z, segs } of groups) {
+    const w = view.toWorld(...mouse, z);
+    for (const [a, b] of segs) { take(0, a, z); take(0, b, z); take(1, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], z); take(2, nearestOnSeg(w, a, b), z); }
+  }
+  return best.find(Boolean) || null;
+}
+function aimMove() {
+  const others = sides(false);
+  if (!mv) {
+    const s = catchPoint(sides(true)) || catchPoint(others), z = more.length ? 0 : M.tierLevels(find(sel), rules()).get(act(find(sel)).id).from;
+    return s || { p: view.toWorld(...mouse, z), z, kind: null };
+  }
+  const o = mv.p, w = view.toWorld(...mouse, mv.z), go = (u, l) => [o[0] + u[0] * l, o[1] + u[1] * l], dir = p => (dist(o, p) > 1e-6 ? unit(o, p) : null);
+  const s = catchPoint(others), square = shift && orthoDir(o, s && s.kind !== 'On line' ? s.p : w, [0, ...mv.angles]), v = typed();
+  if (v) {
+    const u = v.a !== null ? (Number.isFinite(v.a) ? [Math.cos(v.a * Math.PI / 180), Math.sin(v.a * Math.PI / 180)] : null) : square || (!moved && cur?.dir) || dir(s ? s.p : w);
+    moved = false;
+    const l = v.l === null ? u && Math.max(0, (w[0] - o[0]) * u[0] + (w[1] - o[1]) * u[1]) : v.l / 1000;
+    return u && Number.isFinite(l) ? { p: go(u, l), z: mv.z, dir: u, kind: null } : { p: o, z: mv.z, dir: null, kind: null, bad: true };
+  }
+  if (square) { // level with a corner or midpoint, or up to a line
+    if (s && s.kind !== 'On line') return { p: go(square, (s.p[0] - o[0]) * square[0] + (s.p[1] - o[1]) * square[1]), z: mv.z, dir: square, kind: 'Level', at: s };
+    const a = alongRay(o, square, w, 11 / view.px(), others.flatMap(g => g.segs), null);
+    return { ...a, z: mv.z, dir: square };
+  }
+  if (s) return { ...s, dir: dir(s.p) };
+  const u = dir(w);
+  return { p: u ? go(u, Math.round(dist(o, w) * 10) / 10) : w, z: mv.z, dir: u, kind: null };
+}
+// All buildings with the chosen volumes moved
+function movedBy(d) {
+  const ids = movers();
+  return opt.buildings.map(b => (b.tiers.some(t => ids.has(t.id)) ? { ...b, tiers: b.tiers.map(t => (ids.has(t.id) ? { ...t, outline: { ...t.outline, points: t.outline.points.map(q => [q[0] + d[0], q[1] + d[1]]) } } : t)) } : b));
+}
+const moveError = list => (more.length || M.stackError(find(sel)) ? null : M.stackError(list.find(b => b.id === sel)));
+function trackMove() {
+  if (!sel) return view.draw();
+  cur = aimMove();
+  view.snap = cur.at || (cur.kind ? cur : null);
+  if (mv) {
+    const list = movedBy([cur.p[0] - mv.p[0], cur.p[1] - mv.p[1]]);
+    view.path = { a: mv.p, za: mv.z, b: cur.p, zb: cur.z, bad: cur.bad || !!moveError(list) };
+    view.setBuildings(list, rules());
+    showDim(dist(mv.p, cur.p), cur.dir);
+  }
+  coords(cur.p); hint(); view.draw();
+}
+function placeMove(e) {
+  if (!sel || (e && !mv && (e.shiftKey || e.ctrlKey || e.metaKey))) { // what to move
+    const h = view.mode === '3d' ? view.pick(...mouse) : hitVolume(view.toWorld(...mouse)), id = h && (h.id || h.b.id);
+    if (id) { if (sel) toggleSel(id); else select(id, h.t ? h.t.id : h.tier); }
+    return;
+  }
+  cur = aimMove();
+  if (!cur.kind && !typed() && view.mode === '3d' && view.flatOn) return toast('Look from higher up, or click a corner.');
+  if (!mv) {
+    mv = { p: cur.p, z: cur.z, angles: sides(true).flatMap(g => g.segs).filter(([a, b]) => segDist(cur.p, a, b) < 0.002).map(([a, b]) => Math.atan2(b[1] - a[1], b[0] - a[0])) };
+    cur = null; moved = true;
+    return trackMove();
+  }
+  if (cur.bad) return toast('Type the distance in millimetres.');
+  if (dist(cur.p, mv.p) < 1e-6) return;
+  const list = movedBy([cur.p[0] - mv.p[0], cur.p[1] - mv.p[1]]), no = moveError(list);
+  if (no) return toast(no);
+  const before = snapText();
+  opt.buildings = list; tool = 'select';
+  commit(before); setTool('select');
+}
 
 // ---------- editing ----------
 const outline = () => (more.length ? undefined : act(find(sel))?.outline.points);
@@ -668,7 +765,7 @@ function endBox(d, keep) {
 const kept = () => keepTop !== (!!drag?.pull && shift); // Shift turns it round while dragging
 function placeKeep() {
   const e = $('keep'), b = find(sel), l = b && view.tags.find(q => q.id === sel && q.tier === tier), d = view.mode === '3d' && view.dots.find(q => q.t.id === tier);
-  e.hidden = !l || tool === 'draw' || more.length > 0 || !!view.foot || !b.tiers.some(t => t.on === tier);
+  e.hidden = !l || tool !== 'select' || more.length > 0 || !!view.foot || !b.tiers.some(t => t.on === tier);
   if (e.hidden) return;
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
@@ -771,7 +868,7 @@ function endDrag(keep) {
     if (d.before !== snapText()) last.storeys = act(find(d.id)).storeys;
     return commit(d.before);
   }
-  if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
+  if (d.pan) { $('ov').className = tool === 'select' ? '' : 'draw'; return; }
   if (!keep || d.bad) {
     if (keep) toast('The outline cannot cross or touch itself.');
     opt = JSON.parse(d.before); return refresh();
@@ -801,7 +898,7 @@ function down(e) {
     return;
   }
   if (drag) return;
-  if (tool === 'draw') { moved = true; e.preventDefault(); return place(); }
+  if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : place(); }
   document.activeElement?.blur?.();
   const h = under(), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
   if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); return box(); }
@@ -834,7 +931,7 @@ function hover(e) {
     drag.live = true;
     return dragTo(view.toWorld(...mouse));
   }
-  if (tool === 'draw') return track();
+  if (tool !== 'select') return track();
   const w = view.toWorld(...mouse), on = under();
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
@@ -862,7 +959,7 @@ ov.addEventListener('wheel', e => {
   e.preventDefault(); mouse = at(e); endLen(true);
   const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
   view.zoomAt(...mouse, Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0016));
-  if (tool === 'draw' && !drag) track();
+  if (tool !== 'select' && !drag) track();
 }, { passive: false });
 
 // 3D mouse: left selects, as in Revit. Shift + middle (Revit) or right (Rhino) orbits; the
@@ -873,6 +970,7 @@ $('gl').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefaul
 $('gl').addEventListener('pointerdown', e => {
   const mod = e.shiftKey || e.ctrlKey || e.metaKey;
   turn3 = null;
+  if (tool === 'move' && e.button === 0 && e.pointerType !== 'touch') return down(e);
   if (view.foot && e.button !== 0) endLen(true);
   if (view.foot && e.button === 0 && !drag) {
     mouse = at(e); document.activeElement?.blur?.();
@@ -889,10 +987,10 @@ $('gl').addEventListener('pointerdown', e => {
 $('gl').addEventListener('pointermove', e => {
   const p = at(e);
   shift = e.shiftKey;
-  if (view.foot && !turn3 && !(e.buttons & ~1)) return hover(e);
+  if ((view.foot || tool === 'move') && !turn3 && !(e.buttons & ~1)) return hover(e);
   if (drag?.box) { mouse = p; moveBox(); }
   else if (drag?.pull) { mouse = p; pull(); }
-  else { const on = (!view.turning && view.onGrip(...p)?.t.id) || null; $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
+  else if (tool === 'select') { const on = (!view.turning && view.onGrip(...p)?.t.id) || null; $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
   if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
@@ -902,14 +1000,14 @@ $('gl').addEventListener('pointercancel', () => { endDrag(false); endTurn(); });
 $('gl').addEventListener('wheel', () => { if (len) endLen(true); }, { capture: true, passive: true });
 $('gl').addEventListener('dblclick', e => {
   if (view.foot) return addCorner(e);
-  const v = !tagged && !drag && !e.shiftKey && view.pick(...at(e));
+  const v = tool === 'select' && !tagged && !drag && !e.shiftKey && view.pick(...at(e));
   if (!v) return;
   select(v.id, v.tier); setFoot(v.tier);
 });
 $('gl').addEventListener('pointerleave', () => { if (view.gripOn) { view.gripOn = null; view.draw(); } });
 
 // ---------- keyboard ----------
-const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool === 'draw') track(); };
+const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool !== 'select') track(); };
 const flipSnap = () => { snapOn = !snapOn; toggle('snap', snapOn); };
 const flipOrtho = () => { orthoOn = !orthoOn; toggle('ortho', orthoOn); };
 for (const i of [$('dl'), $('da')]) i.addEventListener('input', () => { moved = false; track(); });
@@ -918,8 +1016,8 @@ addEventListener('keydown', e => {
   const inDim = $('dim').contains(e.target), inField = !inDim && e.target.matches?.('input, select');
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl) {
-    const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : step(undo, redo)), y: () => step(redo, undo) }[k];
-    if (!inField && !inDim && !pts.length && !drag && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
+    const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : mv ? refresh() : step(undo, redo)), y: () => step(redo, undo) }[k];
+    if (!inField && !inDim && !pts.length && !mv && !drag && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
       e.preventDefault();
       if (k === 'c') return copy();
       return clip ? paste(clip, over && view.mode === 'plan' ? view.toWorld(...mouse) : null) : toast('Nothing to paste yet. Select a building and press Ctrl+C.');
@@ -929,28 +1027,29 @@ addEventListener('keydown', e => {
   }
   if (k === 'f3') { e.preventDefault(); return flipSnap(); }
   if (k === 'f8') { e.preventDefault(); return flipOrtho(); }
-  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw') { moved = true; track(); } return; }
+  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw' || mv) { moved = true; track(); } return; }
   if (k === 'escape') {
     if (drag) return endDrag(false);
     if (inField) return e.target.blur();
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
-    if (tool === 'draw') return setTool('select');
+    if (mv) return refresh();
+    if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
     return view.foot ? setFoot(null) : select(null);
   }
   if (inField || e.altKey) return;
-  if (tool === 'draw' && pts.length) {
-    if (k === 'enter') { e.preventDefault(); return typed() ? place() : finish(); }
+  if (pts.length || mv) {
+    if (k === 'enter') { e.preventDefault(); return mv ? typed() && placeMove() : typed() ? place() : finish(); }
     if (k === 'tab') { e.preventDefault(); const i = document.activeElement === $('dl') ? $('da') : $('dl'); i.focus(); return i.select(); }
-    if (k === 'backspace' && !(inDim && e.target.value)) { e.preventDefault(); return back(); }
+    if (k === 'backspace' && !(inDim && e.target.value)) { e.preventDefault(); return mv ? refresh() : back(); }
     if (inDim && k.length === 1 && !/[0-9.,-]/.test(k)) e.preventDefault();
   }
   if (inDim) return;
-  const f = { d: () => setTool('draw'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  const f = { d: () => setTool('draw'), m: () => setTool('move'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
-addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw') { moved = true; track(); } } });
+addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || mv) { moved = true; track(); } } });
 addEventListener('blur', () => { shift = false; });
 
 // ---------- buttons ----------
@@ -962,7 +1061,7 @@ $('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo,
 $('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
 const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
-$('select').onclick = () => setTool('select'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
+$('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
