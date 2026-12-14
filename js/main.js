@@ -282,7 +282,7 @@ function mode(m) {
   view.snap = null;
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
-  $('xy').textContent = '';
+  $('xy').textContent = ''; $('lens').hidden = m !== '3d';
   hint();
 }
 function select(id) { if (id !== sel) { sel = id; view.part = null; view.hot = -1; refresh(); } }
@@ -624,6 +624,8 @@ $('new').onclick = () => { if (leaveOk()) { const o = M.newOption(); o.project =
 $('open').onclick = open; $('save').onclick = save;
 $('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo, undo);
 $('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
+const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
+$('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 $('select').onclick = () => setTool('select'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));

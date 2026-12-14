@@ -20,6 +20,9 @@ export function axesAt(p, i) {
 export const hex = c => '#' + c.toString(16).padStart(6, '0');
 export const ARROW = [12, 54]; // pixels from the corner
 
+const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, 20°
+const FAR = 8000; // the axonometric camera stands this far back; distance does not change its scale
+
 export class View {
   constructor(gl, ov) {
     this.gl = gl; this.ov = ov; this.g = ov.getContext('2d');
@@ -42,7 +45,11 @@ export class View {
     this.flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 4000);
     this.persp = new T.PerspectiveCamera(40, 1, 1, 60000);
     this.persp.up.set(0, 0, 1);
-    this.orbit = new OrbitControls(this.persp, gl);
+    this.axo = new T.OrthographicCamera(-1, 1, 1, -1, 1, 4 * FAR);
+    this.axo.up.set(0, 0, 1);
+    this.half = 100; // metres from the centre to the top of the axonometric view
+    this.cam = this.axo;
+    this.orbit = new OrbitControls(this.cam, gl);
     this.orbit.maxPolarAngle = Math.PI / 2 - 0.01;
     this.orbit.zoomToCursor = true;
     this.orbit.addEventListener('change', () => this.draw());
@@ -84,14 +91,34 @@ export class View {
     else {
       let top = 0;
       if (this.rules) for (const q of this.buildings) for (const l of tierLevels(q, this.rules).values()) top = Math.max(top, l.to);
-      const r = Math.hypot(w, h, top) / 2, d = r / Math.sin(T.MathUtils.degToRad(20)) / Math.min(1, this.w / this.h);
+      const r = Math.hypot(w, h, top) / 2 / Math.min(1, this.w / this.h), iso = this.cam === this.axo;
+      this.half = r; this.axo.zoom = 1;
       const t = new T.Vector3(c[0] - this.o[0], c[1] - this.o[1], top / 2);
       this.orbit.target.copy(t);
-      this.persp.position.copy(t).add(new T.Vector3(-0.55, -0.75, 0.6).normalize().multiplyScalar(d));
+      this.cam.position.copy(t).add((iso ? new T.Vector3(-1, -1, 1) : new T.Vector3(-0.55, -0.75, 0.6)).normalize()
+        .multiplyScalar(iso ? FAR : r / Math.sin(Math.PI / 9)));
+      this.lens();
       this.orbit.update();
       this.placed = true;
     }
     this.draw();
+  }
+
+  lens() {
+    const a = this.w / this.h, c = this.axo;
+    c.top = this.half; c.bottom = -this.half; c.left = -this.half * a; c.right = this.half * a;
+    c.updateProjectionMatrix();
+    this.persp.aspect = a; this.persp.updateProjectionMatrix();
+  }
+  // Switches between axonometric and perspective, keeping direction, centre and apparent size
+  setAxo(on) {
+    const from = this.cam, to = on ? this.axo : this.persp;
+    if (from === to) return;
+    const t = this.orbit.target, v = from.position.clone().sub(t), d = v.length() || 1;
+    if (on) { this.half = d * TAN; this.axo.zoom = 1; }
+    to.position.copy(t).addScaledVector(v, (on ? FAR : this.half / this.axo.zoom / TAN) / d);
+    this.cam = this.orbit.object = to;
+    this.lens(); this.orbit.update(); this.draw();
   }
 
   static wipe(group) {
@@ -174,7 +201,7 @@ export class View {
   }
   pick(x, y) {
     const r = new T.Raycaster();
-    r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.persp);
+    r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);
     return r.intersectObjects(this.masses.children.filter(m => m.isMesh))[0]?.object.userData.id ?? null;
   }
 
@@ -195,9 +222,9 @@ export class View {
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
     if (this.mode === '3d') {
-      this.persp.aspect = this.w / this.h; this.persp.updateProjectionMatrix();
+      this.lens();
       this.masses.visible = true;
-      this.r.render(this.scene, this.persp);
+      this.r.render(this.scene, this.cam);
       return this.labels3d();
     }
     const c = this.flat, hw = this.w / 2 / this.s, hh = this.h / 2 / this.s;
@@ -317,10 +344,10 @@ export class View {
     this.text(kind, x, y + 20, { size: 11, colour: '#c2410c' });
   }
   labels3d() {
-    this.persp.updateMatrixWorld();
+    this.cam.updateMatrixWorld();
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules), t = b.tiers[b.tiers.length - 1], q = innerPoint(t.outline.points);
-      const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.persp);
+      const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
       if (v.z < 1) this.text(`${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h - 10, { bold: true });
     }
   }
