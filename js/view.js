@@ -2,8 +2,8 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { clearPoint, signedArea, dist, unit, isFlat } from './geom.js';
-import { tierLevels, topStoreys, useOf } from './model.js';
+import { clearPoint, signedArea, dist, unit, isFlat, segDist } from './geom.js';
+import { tierLevels, topStoreys, heightOf, useOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -33,6 +33,7 @@ export class View {
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
+    this.gripOn = false; this.pulling = false; // the 3D arrow: pointed at, being dragged
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
@@ -235,6 +236,28 @@ export class View {
     return r.intersectObjects(this.masses.children.filter(m => m.isMesh))[0]?.object.userData ?? null;
   }
 
+  // The arrow on top of the selected volume that adds and takes away storeys. Hidden when
+  // looking almost straight down, as up and down cannot be told apart there.
+  grip() {
+    const b = this.mode === '3d' && !this.also.length && this.buildings.find(x => x.id === this.sel), t = b && b.tiers.find(x => x.id === this.tier);
+    if (!t) return null;
+    const q = this.place(b, t), c = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], tierLevels(b, this.rules).get(t.id).to);
+    this.cam.updateMatrixWorld();
+    const look = this.cam === this.axo ? this.cam.getWorldDirection(new T.Vector3()) : c.clone().sub(this.cam.position).normalize();
+    const put = v => { v.project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h, v.z]; };
+    const p = put(c.clone()), u = unit(p, put(c.clone().setZ(c.z + 1)));
+    return Math.abs(look.z) > 0.98 || p[2] >= 1 ? null : { b, t, c, p, u, tip: [p[0] + u[0] * 52, p[1] + u[1] * 52] };
+  }
+  onGrip(x, y) { const g = this.grip(); return g && segDist([x, y], g.p, g.tip) < 11 ? g : null; }
+  // Height of the point on the vertical line through c that is nearest to what is under the mouse
+  heightAt(x, y, c) {
+    const r = new T.Raycaster();
+    this.cam.updateMatrixWorld();
+    r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);
+    const d = r.ray.direction, w = c.clone().sub(r.ray.origin);
+    return c.z + (d.z * d.dot(w) - w.z) / (1 - d.z * d.z);
+  }
+
   setMode(m, box) {
     this.mode = m;
     this.ov.style.pointerEvents = m === 'plan' ? 'auto' : 'none';
@@ -419,12 +442,24 @@ export class View {
       g.beginPath(); g.arc((v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h, 5, 0, 2 * Math.PI);
       g.fillStyle = '#c2410c'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
     }
+    const grip = this.grip();
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
         const q = this.place(b, t), v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
-        if (v.z < 1) this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h - 10, { bold: true });
+        if (v.z < 1) this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h + (t === grip?.t ? 19 : -10), { bold: true });
       }
     }
+    if (!grip) return;
+    const { p, u, tip, b, t } = grip, g = this.g, on = this.gripOn || this.pulling;
+    const arrow = (w, c) => {
+      g.strokeStyle = g.fillStyle = c; g.lineWidth = 3 + w; g.lineJoin = 'round';
+      g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(...tip); g.stroke();
+      g.beginPath(); g.moveTo(tip[0] + u[0] * 11, tip[1] + u[1] * 11); g.lineTo(tip[0] - u[1] * 7, tip[1] + u[0] * 7); g.lineTo(tip[0] + u[1] * 7, tip[1] - u[0] * 7); g.closePath();
+      g.lineWidth = w; if (w) g.stroke(); g.fill();
+      g.beginPath(); g.arc(p[0], p[1], 7 + w / 2, 0, 2 * Math.PI); g.fill();
+    };
+    arrow(3, '#fff'); arrow(0, on ? '#7c2d12' : '#c2410c');
+    if (this.pulling) this.text(`${t.on ? '+' : ''}${t.storeys} storey${t.storeys === 1 ? '' : 's'} · building ${fmtMm(heightOf(b, this.rules))} mm`, tip[0], tip[1] - 26, { bold: true, size: 14 });
   }
 }

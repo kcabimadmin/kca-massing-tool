@@ -29,7 +29,7 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = `${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
+  if (view.mode === '3d') s = `${sel && !more.length ? 'Drag the arrow to add or take away storeys. ' : ''}${sel ? 'Right drag orbits around the selected building' : 'Click a building to select it. Right drag orbits'} (or Shift + middle drag). Middle drag pans, wheel zooms.`;
   else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -622,6 +622,27 @@ function endBox(d, keep) {
   [sel, ...more] = ids; tier = null; view.part = null; view.hot = -1; refresh();
 }
 
+// ---------- storeys by dragging the arrow in 3D ----------
+function startPull(e, g) {
+  document.activeElement?.blur?.();
+  const b = find(sel);
+  mouse = at(e); view.pulling = true; view.draw();
+  drag = { pull: true, id: sel, t: act(b).id, c: g.c, z: view.heightAt(...mouse, g.c), was: structuredClone(b), wrong: !!M.stackError(b), before: snapText() };
+}
+function pull() {
+  const d = drag, b = find(d.id), t = b.tiers.find(x => x.id === d.t), from = d.was.tiers.find(x => x.id === d.t).storeys, old = t.storeys;
+  const to = Math.max(1, Math.min(200, from + Math.round((view.heightAt(...mouse, d.c) - d.z) / (t.floorHeights || rules().floorHeights).typical)));
+  const set = n => M.setStoreys(b, d.t, n, keepTop ? d.was : null);
+  while (t.storeys !== to) { // one storey at a time, up to the last one that works
+    const n = t.storeys, no = set(n + Math.sign(to - n)) || (!d.wrong && M.stackError(b));
+    if (!no) continue;
+    set(n);
+    if (!d.told) { d.told = true; toast(no); }
+    break;
+  }
+  if (t.storeys !== old) refresh();
+}
+
 function dragTo(w) {
   const b = find(drag.id), o = act(b).outline, r = 11 / view.s, was = b.tiers.map(t => t.outline.points);
   view.snap = null; view.guide = null; view.squares = [];
@@ -683,6 +704,12 @@ function endDrag(keep) {
   if (!d) return;
   drag = null; view.snap = null; view.guide = null; view.squares = [];
   if (d.box) return endBox(d, keep);
+  if (d.pull) {
+    view.pulling = false; view.draw();
+    if (!keep) { opt = JSON.parse(d.before); return refresh(); }
+    if (d.before !== snapText()) last.storeys = act(find(d.id)).storeys;
+    return commit(d.before);
+  }
   if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
   if (!keep || d.bad) {
     if (keep) toast('The outline cannot cross or touch itself.');
@@ -779,12 +806,16 @@ const endTurn = () => { turn3 = null; view.turning = false; view.draw(); };
 $('gl').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // no browser autoscroll
 $('gl').addEventListener('pointerdown', e => {
   const mod = e.shiftKey || e.ctrlKey || e.metaKey;
-  if (e.button === 0 && !drag) { const v = view.pick(...at(e)); startBox(e, v && { id: v.id, tier: v.tier }); }
-  turn3 = (e.button === 2 && !mod) || (e.button === 1 && e.shiftKey) || e.pointerType === 'touch' ? at(e) : null;
+  const g = e.button === 0 && !drag ? view.onGrip(...at(e)) : null;
+  if (g) startPull(e, g);
+  else if (e.button === 0 && !drag) { const v = view.pick(...at(e)); startBox(e, v && { id: v.id, tier: v.tier }); }
+  turn3 = (e.button === 2 && !mod) || (e.button === 1 && e.shiftKey) || (e.pointerType === 'touch' && !g) ? at(e) : null;
 });
 $('gl').addEventListener('pointermove', e => {
   const p = at(e);
   if (drag?.box) { mouse = p; moveBox(); }
+  else if (drag?.pull) { mouse = p; pull(); }
+  else { const on = !view.turning && !!view.onGrip(...p); if (on !== view.gripOn) { view.gripOn = on; $('gl').style.cursor = on ? 'ns-resize' : ''; view.draw(); } }
   if (!turn3 || (!view.turning && dist(turn3, p) < 4)) return;
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
