@@ -74,6 +74,34 @@ export function clean(pts) {
   return p;
 }
 
+export const unit = (a, b) => { const d = dist(a, b) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; };
+function lineMeet(p, u, q, v) {
+  const den = u[0] * v[1] - u[1] * v[0];
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den;
+  return [p[0] + u[0] * t, p[1] + u[1] * t];
+}
+// Moves side j so that it passes through q. It stays parallel, and the sides next to it
+// keep their direction and only get longer or shorter. Null if the outline would break.
+export function moveSide(p, j, q) {
+  const n = p.length, at = k => p[(k + n) % n], a = at(j), b = at(j + 1), u = unit(a, b);
+  const s = lineMeet(q, u, at(j - 1), unit(at(j - 1), a)), t = lineMeet(q, u, at(j + 2), unit(b, at(j + 2)));
+  if (!s || !t) return null;
+  const r = p.map(v => [v[0], v[1]]);
+  r[(j + n) % n] = s; r[(j + 1) % n] = t;
+  for (const k of [j - 1, j, j + 1]) {
+    const v = unit(at(k), at(k + 1)), c = r[(k + n) % n], d = r[(k + 1 + n) % n];
+    if ((d[0] - c[0]) * v[0] + (d[1] - c[1]) * v[1] < TOL) return null;
+  }
+  return outlineOk(r) ? r : null;
+}
+// Gives side i a length by moving the side at its far end, or at its near end
+export function setLength(p, i, len, far = true) {
+  const n = p.length, a = p[i], b = p[(i + 1) % n], u = unit(a, b);
+  return far ? moveSide(p, (i + 1) % n, [a[0] + u[0] * len, a[1] + u[1] * len])
+    : moveSide(p, (i + n - 1) % n, [b[0] - u[0] * len, b[1] - u[1] * len]);
+}
+
 const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 export const onEdge = (q, p) => edges(p).some(([a, b]) => segDist(q, a, b) < TOL);
 export function inside(q, p) {

@@ -12,6 +12,8 @@ export class Underlay {
     this.colour = '#7c8794';
     this.segs = d.segs;
     this.segLayer = d.segLayer;
+    this.segColour = d.segColour;
+    this.own = true; // colours of the drawing, rather than one colour for all of it
     if (k !== 1) for (let i = 0; i < this.segs.length; i++) this.segs[i] *= k;
     this.texts = d.texts.map(t => ({ ...t, x: t.x * k, y: t.y * k, h: t.h * k }));
     this.box = d.box.map(v => v * k);

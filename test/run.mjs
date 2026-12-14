@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as G from '../js/geom.js';
 import * as M from '../js/model.js';
-import { parseDxf, decode } from '../js/dxf.js';
+import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
 
 let n = 0;
@@ -26,6 +26,18 @@ test('outlines that meet themselves are refused', () => {
 });
 test('clean drops repeated and mid-side points', () =>
   assert.equal(G.clean([[0, 0], [5, 0], [10, 0], [10, 0], [10, 10], [0, 10], [0, 5]]).length, 4));
+test('moving a side keeps directions; typed lengths move one end', () => {
+  const r = rect(E, N, 50, 20), m = G.moveSide(r, 1, [E + 60, N]);
+  near(G.area(m), 1200); near(G.dist(m[0], m[1]), 60);
+  near(G.dist(...G.setLength(r, 0, 32.5).slice(0, 2)), 32.5);
+  const k = G.setLength(r, 0, 30, false); near(k[1][0], E + 50); near(k[0][0], E + 20); near(G.area(k), 600);
+  assert.equal(G.moveSide(r, 1, [E - 5, N]), null);
+  const c = Math.cos(0.5), s = Math.sin(0.5), t = r.map(([x, y]) => [E + (x - E) * c - (y - N) * s, N + (x - E) * s + (y - N) * c]);
+  near(G.area(G.setLength(t, 2, 40)), 800, 1e-5);
+  const l = [[0, 0], [50, 0], [50, 20], [20, 20], [20, 30], [0, 30]]; // pushing the step past the end is refused
+  near(G.area(G.setLength(l, 2, 10)), 1400); assert.equal(G.setLength(l, 2, 60), null);
+  const q = G.setLength([[0, 0], [10, 0], [12, 8], [0, 8]], 0, 20); near(q[2][0], 22); near(q[2][1], 8); // slanted side stays parallel
+});
 test('overlap: shared side no, crossing / inside / same yes', () => {
   const a = rect(0, 0, 10, 10);
   assert.ok(!G.overlap(a, rect(10, 2, 10, 5)));
@@ -86,6 +98,14 @@ test('DXF: arc through 0°, text, strays at the origin', () => {
   let e = '0\nLINE\n8\nA\n10\n0\n20\n0\n11\n1\n21\n1\n';
   for (let i = 0; i < 200; i++) e += `0\nLINE\n8\nA\n10\n${E + i}\n20\n${N}\n11\n${E + i}\n21\n${N + 100}\n`;
   assert.ok(parseDxf(dxf(e)).box[0] > E - 50);
+});
+test('DXF colours: layer, true colour, entity, block', () => {
+  assert.deepEqual([1, 5, 30, 90, 140, 12, 11].map(aci), [0xff0000, 0x0000ff, 0xff8000, 0x00ff00, 0x00bfff, 0xa50000, 0xff8080]);
+  assert.equal(onPaper(0xffffff), 0x4b5563); assert.equal(onPaper(0xff0000), 0xff0000); assert.notEqual(onPaper(0xffff00), 0xffff00);
+  const ln = c => `0\nLINE\n8\nRED\n${c}10\n0\n20\n0\n11\n5\n21\n0\n`;
+  const t = dxf(ln('') + ln('62\n5\n') + ln('62\n1\n420\n16127\n') + '0\nINSERT\n8\nRED\n62\n5\n2\nK\n10\n0\n20\n0\n', '0\nBLOCK\n2\nK\n10\n0\n20\n0\n' + ln('62\n0\n') + '0\nENDBLK\n')
+    .replace('0\nLAYER\n2\nOFF', '0\nLAYER\n2\nRED\n70\n0\n62\n1\n0\nLAYER\n2\nOFF');
+  assert.deepEqual([...parseDxf(t).segColour], [0xff0000, 0x0000ff, 16127, 0x0000ff]);
 });
 test('snap order, square directions and stops', () => {
   const s = [[[0, 0], [10, 0]]];

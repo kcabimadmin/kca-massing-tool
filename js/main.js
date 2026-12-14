@@ -1,6 +1,6 @@
-import { View, fmtMm } from './view.js';
+import { View, fmtMm, axesAt, hex, ARROW } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, outlineOk, pathOk } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, moveSide, outlineOk, pathOk, segDist, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 
 const $ = id => document.getElementById(id);
@@ -31,7 +31,8 @@ function hint() {
   else if (tool === 'draw') s = !pts.length ? 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
-  else s = sel ? 'Drag a corner or the building to move it. Delete removes it.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
+  else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
+  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely.' : 'Drag a side, a corner or the building. Click a dimension to type its length.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
 
@@ -47,7 +48,7 @@ function step(from, to) {
   if (drag) return;
   document.activeElement?.blur?.();
   if (!from.length) return;
-  stopDraw();
+  stopDraw(); view.part = null;
   to.push(snapText()); opt = JSON.parse(from.pop());
   if (!find(sel)) sel = null;
   refresh();
@@ -139,9 +140,13 @@ function underPanel() {
   box.replaceChildren();
   const loaded = new Set(underlays.map(u => u.name)), miss = opt.project.underlays.filter(u => !loaded.has(u.name));
   for (const u of underlays) {
-    const on = el('input', { type: 'checkbox', checked: u.on, title: 'Show' }), col = el('input', { type: 'color', value: u.colour, title: 'Colour' });
+    const on = el('input', { type: 'checkbox', checked: u.on, title: 'Show' }), col = el('input', { type: 'color', value: u.colour, title: 'Colour', hidden: u.own });
+    const own = el('select', { title: 'Colours' }, el('option', { value: '1', textContent: 'Layer colours' }), el('option', { value: '', textContent: 'One colour' }));
+    own.value = u.own ? '1' : '';
+    own.onchange = () => { u.own = !!own.value; col.hidden = u.own; for (const b of boxes) paint(b); view.showLayers(); };
+    const paint = b => { b.d.style.background = u.own ? hex(b.l.colour) : u.colour; };
     on.onchange = () => { u.on = on.checked; view.showLayers(); };
-    col.oninput = () => { u.colour = col.value; view.showLayers(); };
+    col.oninput = () => { u.colour = col.value; for (const b of boxes) paint(b); view.showLayers(); };
     const x = el('button', { textContent: 'Remove' });
     x.onclick = () => {
       underlays = underlays.filter(v => v !== u);
@@ -152,13 +157,16 @@ function underPanel() {
     const boxes = rows.map(({ l }) => {
       const c = el('input', { type: 'checkbox', checked: l.on });
       c.onchange = () => { l.on = c.checked; view.showLayers(); };
-      return { l, c, e: el('label', {}, c, l.name) };
+      const d = el('span', { className: 'dot' });
+      return { l, c, d, e: el('label', {}, c, d, l.name) };
     });
+    boxes.forEach(paint);
     const all = v => () => { for (const b of boxes) b.l.on = b.c.checked = v; view.showLayers(); };
     const a = el('button', { textContent: 'All' }), n = el('button', { textContent: 'None' });
     a.onclick = all(true); n.onclick = all(false);
     const left = Object.entries(u.ignored).map(([k, v]) => `${num(v)} ${k}`).join(', ');
-    box.append(el('div', { className: 'under' }, el('div', { className: 'row' }, on, el('span', { className: 'nm', textContent: u.name, title: u.name }), col, x),
+    box.append(el('div', { className: 'under' }, el('div', { className: 'row' }, on, el('span', { className: 'nm', textContent: u.name, title: u.name }), x),
+      el('div', { className: 'row cols' }, own, col),
       el('details', {}, el('summary', { textContent: `${rows.length} layer${rows.length === 1 ? "" : "s"}` }), el('div', { className: 'row' }, a, n), ...boxes.map(b => b.e)),
       ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : [])));
   }
@@ -243,7 +251,7 @@ async function save() {
 }
 const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('This option has changes that are not saved. Continue without saving?');
 function load(o, h) {
-  stopDraw();
+  stopDraw(); endLen(false); view.part = null;
   opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
   underPanel(); refresh(); view.placed = false; view.fit(box(false));
 }
@@ -269,6 +277,7 @@ function box(all) {
 const here = () => box(false) || [view.c[0] - 100, view.c[1] - 100, view.c[0] + 100, view.c[1] + 100];
 function mode(m) {
   if (m === view.mode) return;
+  endLen(false); view.part = null; view.hot = -1;
   if (m === '3d') { stopDraw(); setTool('select'); }
   view.snap = null;
   view.setMode(m, here());
@@ -276,15 +285,15 @@ function mode(m) {
   $('xy').textContent = '';
   hint();
 }
-function select(id) { if (id !== sel) { sel = id; refresh(); } }
-function remove() { if (sel) change(() => { opt.buildings = opt.buildings.filter(b => b.id !== sel); sel = null; }); }
+function select(id) { if (id !== sel) { sel = id; view.part = null; view.hot = -1; refresh(); } }
+function remove() { view.part = null; if (sel) change(() => { opt.buildings = opt.buildings.filter(b => b.id !== sel); sel = null; }); }
 
 // ---------- drawing ----------
 function setTool(t) {
   if (t === 'draw' && view.mode === '3d') mode('plan');
   if (t !== 'draw') stopDraw();
   tool = t;
-  if (t === 'draw') { sel = null; document.activeElement?.blur?.(); }
+  if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw');
   $('ov').className = t === 'draw' ? 'draw' : '';
   view.snap = null;
@@ -392,14 +401,80 @@ function hitCorner(x, y) {
   if (!b) return -1;
   return b.tiers[0].outline.points.findIndex(q => dist(view.toScreen(q), [x, y]) < 9);
 }
+const outline = () => find(sel)?.tiers[0].outline.points;
+const segPx = (a, b, p) => segDist(p, view.toScreen(a), view.toScreen(b));
+function hitSide(x, y) {
+  const p = outline();
+  let best = -1, d = 7;
+  if (p) edges(p).forEach(([a, b], i) => { const e = segPx(a, b, [x, y]); if (e < d) { d = e; best = i; } });
+  return best;
+}
+function hitArrow(x, y) {
+  const p = outline();
+  if (!p || view.part?.k !== 'corner') return null;
+  const c = view.toScreen(p[view.part.i]), on = (u, k) => [c[0] + u[0] * k, c[1] - u[1] * k];
+  return axesAt(p, view.part.i).find(({ u }) => segDist([x, y], on(u, ARROW[0]), on(u, ARROW[1] + 8)) < 8) || null;
+}
+const hitLabel = (x, y) => (sel ? view.labels.find(l => Math.abs(l.x - x) < 25 && Math.abs(l.y - y) < 10) : null);
+
+// Typing over a dimension: the side at one end of it moves, as with Revit's temporary dimensions
+let len = null;
+function startLen(i) {
+  const n = outline().length, s = view.part?.k === 'side' ? view.part.i : -1;
+  len = { id: sel, i, far: s !== (i + n - 1) % n || n < 3 };
+  const l = view.labels.find(v => v.i === i), e = $('len'), p = outline();
+  e.hidden = false;
+  e.style.left = l.x + 'px'; e.style.top = l.y + 'px';
+  e.value = len.was = String(Math.round(dist(p[i], p[(i + 1) % n]) * 1000));
+  e.focus(); e.select();
+  showLen();
+}
+function showLen() { const n = outline().length; view.hot = (len.i + (len.far ? 1 : n - 1)) % n; hint(); view.draw(); }
+function endLen(keep) {
+  const l = len;
+  if (!l) return;
+  len = null;
+  const e = $('len'), v = Number(e.value.replace(/[\s,]/g, ''));
+  e.hidden = true; view.hot = -1;
+  const b = find(l.id);
+  if (keep && b && e.value.trim() !== l.was) {
+    const o = b.tiers[0].outline, p = v >= 100 ? setLength(o.points, l.i, v / 1000, l.far) : null;
+    if (p) change(() => { o.points = p; });
+    else toast(v >= 100 ? 'That length does not fit this outline.' : 'Lengths are in millimetres. The shortest side is 100 mm.');
+  }
+  hint(); view.draw();
+}
+$('len').onkeydown = e => {
+  if (e.key === 'Enter') { e.preventDefault(); endLen(true); }
+  else if (e.key === 'Escape') endLen(false);
+  else if (e.key === 'Tab') { e.preventDefault(); len.far = !len.far; showLen(); }
+  else return;
+  e.stopPropagation();
+};
+$('len').onblur = () => endLen(true);
+
 const hitBuilding = w => [...opt.buildings].reverse().find(b => b.tiers.some(t => inside(w, t.outline.points)));
 function dragTo(w) {
   const b = find(drag.id), o = b.tiers[0].outline, r = 11 / view.s;
-  view.snap = null;
-  if (drag.i >= 0) {
-    const s = snapOn && snapTo(w, r, nearSegs(w, r, b.id));
+  view.snap = null; view.guide = null;
+  if (drag.k === 'side') dragSide(w, r, b, o);
+  else if (drag.k === 'corner') {
+    const c = drag.from[drag.i];
+    if (drag.axis) w = [w[0] - drag.at[0] + c[0], w[1] - drag.at[1] + c[1]]; // the arrow was picked away from the corner
+    const along = ({ u }) => (w[0] - c[0]) * u[0] + (w[1] - c[1]) * u[1];
+    const off = ({ u }) => Math.abs((w[0] - c[0]) * u[1] - (w[1] - c[1]) * u[0]);
+    let s = !drag.axis && snapOn && snapTo(w, r, nearSegs(w, r, b.id)), q = w;
+    // Held to an arrow, or close enough to one of the directions to follow it
+    const ax = drag.axis || (!s && axesAt(drag.from, drag.i).filter(a => off(a) < 8 / view.s).sort((a, b2) => off(a) - off(b2))[0]);
+    if (s) q = s.p;
+    else if (ax) {
+      const t = along(ax), on = [c[0] + ax.u[0] * t, c[1] + ax.u[1] * t], dir = t < 0 ? [-ax.u[0], -ax.u[1]] : ax.u;
+      const h = alongRay(c, dir, on, r, snapOn ? nearSegs(on, r, b.id) : [], null);
+      q = h.p; s = { p: q, kind: h.kind || ax.kind };
+      view.guide = { p: c, u: ax.u, colour: ax.colour };
+    }
     if (s) view.snap = s;
-    o.points = drag.from.map((q, i) => (i === drag.i ? (s ? s.p : w) : q));
+    o.points = drag.from.map((v, i) => (i === drag.i ? q : v));
     drag.bad = !outlineOk(o.points);
   } else {
     let d = [Math.round((w[0] - drag.at[0]) * 10) / 10, Math.round((w[1] - drag.at[1]) * 10) / 10];
@@ -410,17 +485,36 @@ function dragTo(w) {
   }
   coords(w); view.draw(); figs(); selPanel();
 }
+function dragSide(w, r, b, o) {
+  const p = drag.from, n = p.length, a = p[drag.i], u = unit(a, p[(drag.i + 1) % n]), nrm = [-u[1], u[0]];
+  const s = snapOn && snapTo(w, r, nearSegs(w, r, b.id));
+  let d = (w[0] - drag.at[0]) * nrm[0] + (w[1] - drag.at[1]) * nrm[1];
+  if (s) { d = (s.p[0] - a[0]) * nrm[0] + (s.p[1] - a[1]) * nrm[1]; view.snap = s; }
+  else {
+    // Round the length of the side being stretched when it is square to this one, else the move itself
+    const z = p[(drag.i + n - 1) % n], h = (a[0] - z[0]) * nrm[0] + (a[1] - z[1]) * nrm[1], sq = Math.abs(Math.abs(h) - dist(a, z)) < 0.001;
+    d = sq ? Math.round((h + d) * 10) / 10 - h : Math.round(d * 10) / 10;
+  }
+  const q = moveSide(p, drag.i, [a[0] + nrm[0] * d, a[1] + nrm[1] * d]);
+  if (q) o.points = q; else view.snap = null; // stop at the last position that works
+}
 function endDrag(keep) {
   const d = drag;
   if (!d) return;
-  drag = null; view.snap = null;
+  drag = null; view.snap = null; view.guide = null;
   if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
   if (!keep || d.bad) {
     if (keep) toast('The outline cannot cross or touch itself.');
     opt = JSON.parse(d.before); return refresh();
   }
   const o = find(d.id).tiers[0].outline;
-  if (d.i >= 0 && d.live) o.points = clean(o.points);
+  if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
+  else if (d.k !== 'body') {
+    const n = o.points.length;
+    o.points = clean(o.points);
+    view.part = o.points.length === n ? { k: d.k, i: d.i } : null;
+  }
+  hint();
   commit(d.before); view.draw();
 }
 const coords = p => { $('xy').textContent = `E ${nf.format(Math.round(p[0] * 1000))}  N ${nf.format(Math.round(p[1] * 1000))} mm`; };
@@ -432,19 +526,23 @@ ov.addEventListener('pointerdown', e => {
   mouse = at(e); ov.setPointerCapture(e.pointerId);
   if (e.button !== 0) {
     if (drag) return;
-    e.preventDefault(); drag = { pan: true, x: e.clientX, y: e.clientY }; ov.className = 'grab';
+    e.preventDefault(); endLen(true); drag = { pan: true, x: e.clientX, y: e.clientY }; ov.className = 'grab';
     return;
   }
   if (drag) return;
   if (tool === 'draw') { moved = true; e.preventDefault(); return place(); }
   document.activeElement?.blur?.();
-  const w = view.toWorld(...mouse), i = hitCorner(...mouse), b = i >= 0 ? find(sel) : hitBuilding(w);
+  const l = hitLabel(...mouse);
+  if (l) { e.preventDefault(); return startLen(l.i); }
+  const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
+  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', b = k === 'body' ? hitBuilding(w) : find(sel);
   if (!b) return select(null);
   if (b.id !== sel) return select(b.id); // first click selects, so nothing moves by accident
   const from = b.tiers[0].outline.points.map(q => [...q]);
   let near = 0;
   from.forEach((q, k) => { if (dist(q, w) < dist(from[near], w)) near = k; });
-  drag = { id: b.id, i, at: w, from, near, before: snapText(), down: mouse, live: false };
+  view.hot = -1;
+  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, near, before: snapText(), down: mouse, live: false };
 });
 ov.addEventListener('pointermove', e => {
   mouse = at(e); over = true; shift = e.shiftKey; moved = true;
@@ -460,14 +558,16 @@ ov.addEventListener('pointermove', e => {
   }
   if (tool === 'draw') return track();
   const w = view.toWorld(...mouse);
-  ov.className = hitCorner(...mouse) >= 0 || (sel && hitBuilding(w)?.id === sel) ? 'grab' : '';
+  const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
+  if (!len && side !== view.hot) { view.hot = side; view.draw(); }
+  ov.className = label || side >= 0 ? 'side' : grip || (sel && hitBuilding(w)?.id === sel) ? 'grab' : '';
   coords(w);
 });
 ov.addEventListener('pointerup', () => endDrag(true));
 ov.addEventListener('pointercancel', () => endDrag(false));
 ov.addEventListener('pointerleave', () => { over = false; });
 ov.addEventListener('wheel', e => {
-  e.preventDefault(); mouse = at(e);
+  e.preventDefault(); mouse = at(e); endLen(true);
   const d = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
   view.zoomAt(...mouse, Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0016));
   if (tool === 'draw' && !drag) track();
@@ -500,6 +600,7 @@ addEventListener('keydown', e => {
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
     if (tool === 'draw') return setTool('select');
+    if (view.part) { view.part = null; view.draw(); return hint(); }
     return select(null);
   }
   if (inField || e.altKey) return;

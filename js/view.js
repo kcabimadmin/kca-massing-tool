@@ -2,11 +2,23 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { innerPoint, signedArea, dist } from './geom.js';
+import { innerPoint, signedArea, dist, unit } from './geom.js';
 import { tierLevels, useOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
+
+// Directions a corner can be moved in: X, Y, and along each of its two sides
+export function axesAt(p, i) {
+  const n = p.length, out = [{ u: [1, 0], kind: 'X axis', colour: '#c02626' }, { u: [0, 1], kind: 'Y axis', colour: '#15803d' }];
+  for (const q of [p[(i + n - 1) % n], p[(i + 1) % n]]) {
+    const u = unit(q, p[i]); // away from the side, so the arrow is not drawn on top of it
+    if (!out.some(o => Math.abs(o.u[0] * u[1] - o.u[1] * u[0]) < 0.02)) out.push({ u, kind: 'Along side', colour: '#1d4ed8' });
+  }
+  return out;
+}
+export const hex = c => '#' + c.toString(16).padStart(6, '0');
+export const ARROW = [12, 54]; // pixels from the corner
 
 export class View {
   constructor(gl, ov) {
@@ -16,6 +28,7 @@ export class View {
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.draft = null; this.snap = null;
+    this.part = null; this.hot = -1; this.guide = null; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true });
     this.r.setPixelRatio(devicePixelRatio);
     this.scene = new T.Scene();
@@ -99,11 +112,21 @@ export class View {
         a[k + 3] = s[i * 4 + 2] - this.o[0]; a[k + 4] = s[i * 4 + 3] - this.o[1];
         at[l] = k + 6;
       }
+      const cols = pos.map(a => new Float32Array(a.length)), known = new Map();
+      at.fill(0);
+      for (let i = 0; i < u.segLayer.length; i++) {
+        const l = u.segLayer[i], h = u.segColour[i];
+        let c = known.get(h);
+        if (!c) known.set(h, c = new T.Color(h).toArray());
+        cols[l].set(c, at[l]); cols[l].set(c, at[l] + 3);
+        at[l] += 6;
+      }
       u.meshes = pos.map((a, l) => {
         if (!a.length) return null;
         const g = new T.BufferGeometry();
         g.setAttribute('position', new T.BufferAttribute(a, 3));
-        const m = new T.LineSegments(g, new T.LineBasicMaterial({ color: u.colour }));
+        g.setAttribute('color', new T.BufferAttribute(cols[l], 3));
+        const m = new T.LineSegments(g, new T.LineBasicMaterial({ vertexColors: true }));
         m.frustumCulled = false;
         this.lines.add(m);
         return m;
@@ -113,7 +136,10 @@ export class View {
   }
   showLayers() {
     for (const u of this.underlays) u.meshes.forEach((m, l) => {
-      if (m) { m.visible = u.on && u.layers[l].on; m.material.color.set(u.colour); }
+      if (!m) return;
+      m.visible = u.on && u.layers[l].on;
+      m.material.color.set(u.own ? '#ffffff' : u.colour);
+      if (m.material.vertexColors !== u.own) { m.material.vertexColors = u.own; m.material.needsUpdate = true; }
     });
     this.draw();
   }
@@ -181,7 +207,14 @@ export class View {
     this.masses.visible = false;
     this.r.render(this.scene, c);
     this.texts();
+    this.labels = [];
     for (const b of this.buildings) this.building(b);
+    if (this.guide) {
+      const { p, u, colour } = this.guide, [x, y] = this.toScreen(p);
+      g.setLineDash([6, 5]); g.strokeStyle = colour; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x - u[0] * 4000, y + u[1] * 4000); g.lineTo(x + u[0] * 4000, y - u[1] * 4000); g.stroke();
+      g.setLineDash([]);
+    }
     if (this.draft) this.drawing(this.draft);
     if (this.snap) this.marker(this.snap);
   }
@@ -197,8 +230,8 @@ export class View {
   texts() {
     const g = this.g;
     for (const u of this.underlays) if (u.on) {
-      g.fillStyle = u.colour;
       for (const t of u.texts) {
+        g.fillStyle = u.own ? hex(t.c) : u.colour;
         const px = t.h * this.s;
         if (px < 6 || px > 300 || !u.layers[t.l].on) continue;
         const [x, y] = this.toScreen([t.x, t.y]);
@@ -224,11 +257,15 @@ export class View {
       this.trace(p, true);
       g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill();
       g.globalAlpha = 1; g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5; g.stroke();
-      if (sel) {
-        this.dims(p, true);
-        for (const q of p) {
+      if (sel && t === b.tiers[0]) {
+        const side = this.hot >= 0 ? this.hot : this.part?.k === 'side' ? this.part.i : -1;
+        if (side >= 0 && side < p.length) { this.trace([p[side], p[(side + 1) % p.length]]); g.strokeStyle = '#1d4ed8'; g.lineWidth = 5; g.stroke(); }
+        const corner = this.part?.k === 'corner' && this.part.i < p.length ? this.part.i : -1;
+        if (corner >= 0) this.arrows(p, corner);
+        this.dims(p, true, true);
+        for (const [i, q] of p.entries()) {
           const [x, y] = this.toScreen(q);
-          g.fillStyle = '#fff'; g.strokeStyle = '#111827'; g.lineWidth = 1.5;
+          g.fillStyle = i === corner ? '#1d4ed8' : '#fff'; g.strokeStyle = '#111827'; g.lineWidth = 1.5;
           g.fillRect(x - 4, y - 4, 8, 8); g.strokeRect(x - 4, y - 4, 8, 8);
         }
       }
@@ -239,13 +276,27 @@ export class View {
     this.text(b.name, x, y - 8, { bold: true, size: 13 });
     this.text(`${t.storeys} st`, x, y + 8);
   }
-  dims(p, closed) {
+  arrows(p, i) {
+    const g = this.g, [x, y] = this.toScreen(p[i]);
+    for (const { u, colour } of axesAt(p, i)) {
+      const a = [x + u[0] * ARROW[0], y - u[1] * ARROW[0]], b = [x + u[0] * ARROW[1], y - u[1] * ARROW[1]];
+      g.strokeStyle = g.fillStyle = colour; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      g.beginPath(); g.moveTo(b[0] + u[0] * 8, b[1] - u[1] * 8);
+      g.lineTo(b[0] - u[1] * 5, b[1] - u[0] * 5); g.lineTo(b[0] + u[1] * 5, b[1] + u[0] * 5); g.closePath(); g.fill();
+      if (colour !== '#1d4ed8') this.text(u[0] ? 'X' : 'Y', b[0] + u[0] * 17, b[1] - u[1] * 17, { bold: true, colour });
+    }
+  }
+  dims(p, closed, live) {
     const s = closed ? Math.sign(signedArea(p)) || 1 : 1, n = closed ? p.length : p.length - 1;
     for (let i = 0; i < n; i++) {
       const a = this.toScreen(p[i]), b = this.toScreen(p[(i + 1) % p.length]), l = dist(a, b);
       if (l < 44) continue;
       const nx = -(b[1] - a[1]) / l * s, ny = (b[0] - a[0]) / l * s; // outwards
-      this.text(fmtMm(dist(p[i], p[(i + 1) % p.length])), (a[0] + b[0]) / 2 + nx * 24, (a[1] + b[1]) / 2 + ny * 14, { size: 12 });
+      const off = Math.abs(nx) * 24 + Math.abs(ny) * 9 + 9; // clear of the side at any angle
+      const x = (a[0] + b[0]) / 2 + nx * off, y = (a[1] + b[1]) / 2 + ny * off;
+      this.text(fmtMm(dist(p[i], p[(i + 1) % p.length])), x, y, live ? { size: 13, colour: '#1d4ed8' } : { size: 12 });
+      if (live) this.labels.push({ i, x, y });
     }
   }
   drawing({ pts, to, bad }) {

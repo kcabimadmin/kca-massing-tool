@@ -45,6 +45,7 @@
       <label>Length <input id="dl" inputmode="decimal" autocomplete="off"> mm</label>
       <label>Angle <input id="da" inputmode="decimal" autocomplete="off"> °</label>
     </div>
+    <input id="len" inputmode="decimal" autocomplete="off" aria-label="Side length in millimetres" hidden>
     <div id="empty">
       <p>Load a DXF underlay, or start drawing.</p>
       <button id="under2">Load underlay</button> <button id="draw2">Draw a footprint</button>
@@ -106,7 +107,10 @@
     <tr><td><kbd>Esc</kbd></td><td>cancel</td></tr>
     <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
-    <tr><td>Selected building</td><td>drag a corner or the whole building; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td>Side</td><td>drag it; it stays parallel</td></tr>
+    <tr><td>Blue dimension</td><td>click it and type the length. The highlighted side moves; <kbd>Tab</kbd> moves the other end instead</td></tr>
+    <tr><td>Corner</td><td>drag it, or click it and drag an arrow to move it only along X, Y or one of its sides</td></tr>
     <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>
     <tr><td>3D</td><td>drag to orbit, right drag to pan, wheel to zoom</td></tr>
   </table>

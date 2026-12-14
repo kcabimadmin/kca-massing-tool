@@ -11,6 +11,24 @@ export function decode(buf) {
   return new TextDecoder(ver && +ver[1] < 1021 ? 'windows-1252' : 'utf-8').decode(u8);
 }
 
+// AutoCAD colour number to RGB
+const BASE = [0, 0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffffff, 0x808080, 0xc0c0c0];
+export function aci(n) {
+  if (n < 10) return BASE[n] ?? 0xffffff;
+  if (n > 249) return [0x333333, 0x5b5b5b, 0x848484, 0xadadad, 0xd6d6d6, 0xffffff][n - 250] ?? 0xffffff;
+  const v = [255, 165, 127, 76, 38][(n % 10) >> 1], lo = n % 2 ? v / 2 : 0, h = (Math.floor(n / 10) - 1) / 4;
+  const f = k => { const d = Math.abs(((h - k + 9) % 6) - 3); return Math.round(lo + (v - lo) * Math.max(0, Math.min(1, 2 - d))); };
+  return (f(0) << 16) | (f(2) << 8) | f(4);
+}
+// CAD colours are chosen for a black screen: white becomes dark grey, and pale ones are darkened
+export function onPaper(c) {
+  let r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+  if (Math.min(r, g, b) > 245) return 0x4b5563;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  if (lum > 0.68) { const k = 0.68 / lum; r *= k; g *= k; b *= k; }
+  return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b);
+}
+
 const mul = (m, n) => [ // m after n
   m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
   m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
@@ -29,7 +47,7 @@ export function parseDxf(text) {
   const layers = [], layerId = new Map(), blocks = new Map(), ignored = {};
   const layer = name => {
     const key = name.toUpperCase();
-    if (!layerId.has(key)) { layerId.set(key, layers.length); layers.push({ name, on: true, count: 0 }); }
+    if (!layerId.has(key)) { layerId.set(key, layers.length); layers.push({ name, on: true, count: 0, colour: 0x4b5563 }); }
     return layerId.get(key);
   };
 
@@ -45,6 +63,13 @@ export function parseDxf(text) {
   }
   const get = (e, c, d = 0) => { const k = e.c.indexOf(c); return k < 0 ? d : parseFloat(e.v[k]); };
   const str = (e, c, d = '') => { const k = e.c.indexOf(c); return k < 0 ? d : e.v[k].trim(); };
+
+  // True colour first, then colour number; none or 256 follows the layer, 0 follows the block
+  function colourOf(e, byLayer, byBlock) {
+    const t = e.c.lastIndexOf(420), n = Math.abs(get(e, 62, 256));
+    if (t >= 0) return onPaper(parseInt(e.v[t], 10) & 0xffffff);
+    return n === 256 ? onPaper(byLayer) : n === 0 ? onPaper(byBlock) : onPaper(aci(n));
+  }
 
   function readEnts(end) {
     const out = [];
@@ -74,6 +99,7 @@ export function parseDxf(text) {
       else if (name === 'TABLES' && code() === 0 && val() === 'LAYER') {
         const e = readEnt();
         const l = layers[layer(str(e, 2))];
+        l.colour = colourOf(e, 0xffffff, 0xffffff);
         if (get(e, 70) & 1 || get(e, 62, 7) < 0) l.on = false; // frozen or off in the drawing
         continue;
       } else if (name === 'BLOCKS' && code() === 0 && val() === 'BLOCK') {
@@ -86,12 +112,13 @@ export function parseDxf(text) {
   }
 
   let seg = new Float64Array(1 << 16), ns = 0;
-  const segLayer = [], texts = [];
+  const segLayer = [], segColour = [], texts = [];
+  let col = 0; // colour of the entity being drawn
   function line(a, b, l) {
     if (!(Number.isFinite(a[0] + a[1] + b[0] + b[1])) || (a[0] === b[0] && a[1] === b[1])) return;
     if (ns * 4 + 4 > seg.length) { const s = new Float64Array(seg.length * 2); s.set(seg); seg = s; }
     seg.set([a[0], a[1], b[0], b[1]], ns * 4);
-    ns++; segLayer.push(l); layers[l].count++;
+    ns++; segLayer.push(l); segColour.push(col); layers[l].count++;
   }
   function path(p, m, l, closed) {
     const q = p.map(v => ap(m, v[0], v[1]));
@@ -147,15 +174,16 @@ export function parseDxf(text) {
     const [x, y] = ap(m, get(e, alt ? 11 : 10), get(e, alt ? 21 : 20));
     if (!s || !Number.isFinite(x + y)) return;
     const k = Math.hypot(m[2], m[3]);
-    texts.push({ x, y, h: h * k, rot: rot + Math.atan2(m[1], m[0]), s: s.slice(0, 200), l });
+    texts.push({ x, y, h: h * k, rot: rot + Math.atan2(m[1], m[0]), s: s.slice(0, 200), l, c: col });
     layers[l].count++;
   }
 
-  function emit(list, m0, parent, depth) {
+  function emit(list, m0, parent, depth, block = 0x4b5563) {
     for (const e of list) {
       if (get(e, 67) === 1 || get(e, 60) === 1) continue; // paper space, invisible
       const name = str(e, 8, '0');
       const l = name === '0' && parent !== null ? parent : layer(name);
+      const own = col = colourOf(e, layers[l].colour, block);
       const ocs = ['LWPOLYLINE', 'POLYLINE', 'ARC', 'CIRCLE', 'TEXT', 'ATTRIB', 'INSERT'].includes(e.t);
       const m = ocs && get(e, 230, 1) < 0 ? mul(m0, FLIP) : m0;
       switch (e.t) {
@@ -208,14 +236,14 @@ export function parseDxf(text) {
         case 'INSERT': case 'DIMENSION': {
           const b = blocks.get(str(e, 2).toUpperCase());
           if (!b || depth > 12) { ignored[e.t] = (ignored[e.t] || 0) + 1; break; }
-          if (e.t === 'DIMENSION') { emit(b.ents, m, l, depth + 1); break; }
+          if (e.t === 'DIMENSION') { emit(b.ents, m, l, depth + 1, own); break; }
           const a = get(e, 50) * RAD, sx = get(e, 41, 1), sy = get(e, 42, 1), c = Math.cos(a), s = Math.sin(a);
           const cols = Math.max(1, get(e, 70, 1)), rows = Math.max(1, get(e, 71, 1));
           if (cols * rows > 10000) { ignored.INSERT = (ignored.INSERT || 0) + 1; break; }
           for (let q = 0; q < cols; q++) for (let w = 0; w < rows; w++) {
             const dx = q * get(e, 44), dy = w * get(e, 45);
             const put = [c * sx, s * sx, -s * sy, c * sy, get(e, 10) + c * dx - s * dy, get(e, 20) + s * dx + c * dy];
-            emit(b.ents, mul(mul(m, put), [1, 0, 0, 1, -b.x, -b.y]), l, depth + 1);
+            emit(b.ents, mul(mul(m, put), [1, 0, 0, 1, -b.x, -b.y]), l, depth + 1, own);
           }
           break;
         }
@@ -226,7 +254,7 @@ export function parseDxf(text) {
   }
   emit(ents, ID, null, 0);
   if (!ns && !texts.length) throw new Error('No lines were found in this DXF.');
-  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), texts, ignored, box: mainBox(seg, ns, texts) };
+  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), segColour: Uint32Array.from(segColour), texts, ignored, box: mainBox(seg, ns, texts) };
 }
 
 // Extent of the drawing. Strays (often something left at 0,0) are dropped when they dwarf the rest.
