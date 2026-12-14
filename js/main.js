@@ -27,7 +27,7 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (view.mode === '3d') s = 'Drag to orbit, right drag to pan, wheel to zoom. Click a building to select it.';
+  if (view.mode === '3d') s = sel ? 'Drag to orbit around the selected building, right drag to pan, wheel to zoom.' : 'Drag to orbit, right drag to pan, wheel to zoom. Click a building to select it and orbit around it.';
   else if (tool === 'draw') s = !pts.length ? 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -574,8 +574,18 @@ ov.addEventListener('wheel', e => {
 }, { passive: false });
 
 let down3 = null;
-$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 ? at(e) : null; });
-$('gl').addEventListener('pointerup', e => { if (down3 && dist(down3, at(e)) < 4) select(view.pick(...at(e))); down3 = null; });
+let turn3 = null;
+const endTurn = () => { down3 = turn3 = null; view.turning = false; view.draw(); };
+$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey ? at(e) : null; turn3 = null; });
+$('gl').addEventListener('pointermove', e => {
+  if (!down3) return;
+  const p = at(e);
+  if (!turn3) { if (dist(down3, p) < 4) return; turn3 = down3; }
+  view.turn(p[0] - turn3[0], p[1] - turn3[1]);
+  turn3 = p;
+});
+$('gl').addEventListener('pointerup', e => { if (down3 && !turn3) select(view.pick(...at(e))); endTurn(); });
+$('gl').addEventListener('pointercancel', endTurn);
 
 // ---------- keyboard ----------
 const toggle = (id, v) => { $(id).setAttribute('aria-pressed', v); if (tool === 'draw') track(); };

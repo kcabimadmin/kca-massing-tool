@@ -52,6 +52,8 @@ export class View {
     this.orbit = new OrbitControls(this.cam, gl);
     this.orbit.maxPolarAngle = Math.PI / 2 - 0.01;
     this.orbit.zoomToCursor = true;
+    this.orbit.enableRotate = false; // turn() does it, around the selected building
+    this.turning = false;
     this.orbit.addEventListener('change', () => this.draw());
     this.placed = false;
     new ResizeObserver(() => this.resize()).observe(ov.parentElement);
@@ -119,6 +121,29 @@ export class View {
     to.position.copy(t).addScaledVector(v, (on ? FAR : this.half / this.axo.zoom / TAN) / d);
     this.cam = this.orbit.object = to;
     this.lens(); this.orbit.update(); this.draw();
+  }
+
+  // What the 3D view turns around: the selected building, else the middle of all of them
+  pivot() {
+    const list = this.buildings.filter(b => b.id === this.sel), all = list.length ? list : this.buildings;
+    if (!all.length) return this.orbit.target.clone();
+    const b = new T.Box3();
+    for (const q of all) {
+      const lv = tierLevels(q, this.rules);
+      for (const t of q.tiers) for (const p of t.outline.points) for (const z of [lv.get(t.id).from, lv.get(t.id).to])
+        b.expandByPoint(new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], z));
+    }
+    return b.getCenter(new T.Vector3());
+  }
+  // Turns camera and target together around the pivot, so the pivot stays where it is on screen
+  turn(dx, dy) {
+    const c = this.pivot(), k = 2 * Math.PI / this.h, v = this.cam.position.clone().sub(this.orbit.target);
+    const tilt = v.angleTo(this.cam.up), to = Math.max(0.01, Math.min(this.orbit.maxPolarAngle, tilt - dy * k));
+    const q = new T.Quaternion().setFromAxisAngle(this.cam.up, -dx * k)
+      .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3().crossVectors(this.cam.up, v).normalize(), to - tilt));
+    for (const p of [this.cam.position, this.orbit.target]) p.sub(c).applyQuaternion(q).add(c);
+    this.turning = true;
+    this.orbit.update(); this.draw();
   }
 
   static wipe(group) {
@@ -345,6 +370,11 @@ export class View {
   }
   labels3d() {
     this.cam.updateMatrixWorld();
+    if (this.turning) {
+      const v = this.pivot().project(this.cam), g = this.g;
+      g.beginPath(); g.arc((v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h, 5, 0, 2 * Math.PI);
+      g.fillStyle = '#c2410c'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+    }
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules), t = b.tiers[b.tiers.length - 1], q = innerPoint(t.outline.points);
       const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
