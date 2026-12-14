@@ -4,7 +4,7 @@
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
 //              floorHeights (null = project heights), groundZones (phase 2)
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
-import { outlineOk, area, overlap } from './geom.js';
+import { outlineOk, area, overlap, within } from './geom.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -33,25 +33,84 @@ export const newOption = () => ({
 let seq = 0;
 const uid = p => p + Date.now().toString(36) + (seq++).toString(36);
 
+export const newTier = (points, storeys, use, on = null) =>
+  ({ id: uid('t'), on, outline: { type: 'drawn', points }, storeys, use, floorHeights: null, groundZones: [] });
 export function newBuilding(opt, points, storeys, use) {
   const used = new Set(opt.buildings.map(b => b.name));
   let n = 1;
   while (used.has('B' + String(n).padStart(2, '0'))) n++;
   return {
     id: uid('b'), name: 'B' + String(n).padStart(2, '0'), base: 0,
-    tiers: [{ id: uid('t'), on: null, outline: { type: 'drawn', points }, storeys, use, floorHeights: null, groundZones: [] }],
+    tiers: [newTier(points, storeys, use)],
   };
 }
 
 // The same building again, moved, with its own ids and the next free name
 export function copyBuilding(opt, src, dx, dy) {
-  const b = newBuilding(opt, [], 1, 'residential'), ids = new Map(src.tiers.map(t => [t.id, uid('t')]));
-  const tiers = structuredClone(src.tiers);
-  for (const t of tiers) {
-    t.id = ids.get(t.id); if (t.on) t.on = ids.get(t.on);
-    t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
-  }
+  const b = newBuilding(opt, [], 1, 'residential'), tiers = freshTiers(src);
+  for (const t of tiers) t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
   return { ...structuredClone(src), id: b.id, name: b.name, tiers };
+}
+function freshTiers(src) {
+  const ids = new Map(src.tiers.map(t => [t.id, uid('t')]));
+  return structuredClone(src.tiers).map(t => ({ ...t, id: ids.get(t.id), on: t.on ? ids.get(t.on) : null }));
+}
+
+// ---------- volumes on top of each other ----------
+// Storeys from the ground to the top of each tier
+export function topStoreys(b) {
+  const m = new Map();
+  for (const t of b.tiers) m.set(t.id, (t.on ? m.get(t.on) : 0) + t.storeys);
+  return m;
+}
+export const storeysOf = b => Math.max(...topStoreys(b).values());
+// A tier and everything standing on it
+export function above(b, id) {
+  const s = new Set([id]);
+  for (const t of b.tiers) if (s.has(t.on)) s.add(t.id);
+  return s;
+}
+export function stackError(b) {
+  for (const t of b.tiers) if (t.on) {
+    if (!within(t.outline.points, b.tiers.find(x => x.id === t.on).outline.points)) return 'A volume has to stay fully on the one below.';
+    if (b.tiers.some(x => x !== t && x.on === t.on && overlap(x.outline.points, t.outline.points))) return 'Two volumes on the same level cannot overlap.';
+  }
+  return null;
+}
+// The highest tier an outline would stand on
+export function holder(b, points) {
+  return b.tiers.filter(t => within(points, t.outline.points))
+    .reduce((m, t) => (!m || area(t.outline.points) <= area(m.outline.points) + 1e-6 ? t : m), null);
+}
+// Several buildings into one: the largest is the base, the others stand on it. Their storeys
+// count from the ground (the part inside the base is taken off) or, with onTop, are all above it.
+export function joinBuildings(list, onTop) {
+  const foot = b => b.tiers.reduce((s, t) => s + (t.on ? 0 : area(t.outline.points)), 0);
+  const [base, ...rest] = [...list].sort((a, b) => foot(b) - foot(a)), b = structuredClone(base), changes = [];
+  for (const u of rest) {
+    const tiers = freshTiers(u), top = topStoreys(b);
+    for (const t of tiers) if (!t.on) {
+      const h = holder(b, t.outline.points);
+      if (!h) return { error: `${u.name} is not fully inside ${base.name}. Each volume has to stand on a larger one.` };
+      const n = onTop ? t.storeys : t.storeys - top.get(h.id);
+      if (n < 1) return { error: `${u.name} is not taller than what it stands on.` };
+      changes.push({ name: u.name, was: t.storeys, now: n });
+      t.on = h.id; t.storeys = n;
+    }
+    b.tiers.push(...tiers);
+  }
+  const error = stackError(b);
+  return error ? { error } : { building: b, changes };
+}
+// Back to one building per volume, with storeys counted from the ground again
+export function splitBuilding(opt, b) {
+  const top = topStoreys(b), all = { buildings: [...opt.buildings] }, out = [];
+  for (const t of structuredClone(b.tiers)) {
+    if (!t.on) { out.push({ ...structuredClone(b), tiers: [t] }); continue; }
+    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
+    all.buildings.push(n); out.push(n);
+  }
+  return out;
 }
 
 // Levels are always worked out, never stored

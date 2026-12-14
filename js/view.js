@@ -2,7 +2,7 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { innerPoint, signedArea, dist, unit } from './geom.js';
+import { clearPoint, signedArea, dist, unit } from './geom.js';
 import { tierLevels, useOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
@@ -30,6 +30,8 @@ export class View {
     this.c = [0, 0]; this.s = 4; // plan centre (metres) and pixels per metre
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
+    this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
+    this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null;
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true });
@@ -207,14 +209,14 @@ export class View {
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
-        const l = lv.get(t.id), sel = b.id === this.sel;
+        const l = lv.get(t.id), sel = b.id === this.sel || this.also.includes(b.id);
         let p = t.outline.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]);
         if (signedArea(p) < 0) p = p.reverse();
         const g = new T.ExtrudeGeometry(new T.Shape(p.map(q => new T.Vector2(q[0], q[1]))), { depth: l.to - l.from, bevelEnabled: false });
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-        if (sel) m.material.emissive.set('#333333');
+        if (sel) m.material.emissive.set(b.tiers.length > 1 && t.id === this.tier && !this.also.length ? '#555555' : '#333333');
         m.position.z = l.from;
-        m.userData.id = b.id;
+        m.userData = { id: b.id, tier: t.id };
         const e = [];
         for (const z of l.floors) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
         for (const q of p) e.push(q[0], q[1], l.from, q[0], q[1], l.to);
@@ -227,7 +229,7 @@ export class View {
   pick(x, y) {
     const r = new T.Raycaster();
     r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);
-    return r.intersectObjects(this.masses.children.filter(m => m.isMesh))[0]?.object.userData.id ?? null;
+    return r.intersectObjects(this.masses.children.filter(m => m.isMesh))[0]?.object.userData ?? null;
   }
 
   setMode(m, box) {
@@ -308,13 +310,16 @@ export class View {
     if (close) g.closePath();
   }
   building(b) {
-    const g = this.g, sel = b.id === this.sel;
+    const g = this.g, sel = b.id === this.sel || this.also.includes(b.id);
     for (const t of b.tiers) {
       const p = t.outline.points, col = useOf(t.use).colour;
       this.trace(p, true);
       g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill();
       g.globalAlpha = 1; g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5; g.stroke();
-      if (sel && t === b.tiers[0]) {
+    }
+    for (const t of b.tiers) {
+      const p = t.outline.points;
+      if (b.id === this.sel && !this.also.length && t.id === this.tier) {
         const side = this.hot >= 0 ? this.hot : this.part?.k === 'side' ? this.part.i : -1;
         if (side >= 0 && side < p.length) { this.trace([p[side], p[(side + 1) % p.length]]); g.strokeStyle = '#1d4ed8'; g.lineWidth = 5; g.stroke(); }
         const corner = this.part?.k === 'corner' && this.part.i < p.length ? this.part.i : -1;
@@ -327,11 +332,19 @@ export class View {
         }
       }
     }
-    const t = b.tiers[0], p = t.outline.points, xs = p.map(q => q[0]);
-    if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) return;
-    const [x, y] = this.toScreen(innerPoint(p));
-    this.text(b.name, x, y - 8, { bold: true, size: 13 });
-    this.text(`${t.storeys} st`, x, y + 8);
+    for (const t of b.tiers) {
+      const p = t.outline.points, xs = p.map(q => q[0]);
+      if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
+      const [x, y] = this.toScreen(this.place(b, t));
+      if (t.on) { this.text(`+${t.storeys} st`, x, y, { bold: true }); continue; }
+      this.text(b.name, x, y - 8, { bold: true, size: 13 });
+      this.text(`${t.storeys} st`, x, y + 8);
+    }
+  }
+  place(b, t) {
+    const p = t.outline.points, tops = b.tiers.filter(x => x.on === t.id).map(x => x.outline.points), k = JSON.stringify([p, tops]);
+    if (!this.places.has(k)) { if (this.places.size > 500) this.places.clear(); this.places.set(k, clearPoint(p, tops)); }
+    return this.places.get(k);
   }
   arrows(p, i) {
     const g = this.g, [x, y] = this.toScreen(p[i]);
@@ -381,9 +394,11 @@ export class View {
       g.fillStyle = '#c2410c'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
     }
     for (const b of this.buildings) {
-      const lv = tierLevels(b, this.rules), t = b.tiers[b.tiers.length - 1], q = innerPoint(t.outline.points);
-      const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
-      if (v.z < 1) this.text(`${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h - 10, { bold: true });
+      const lv = tierLevels(b, this.rules);
+      for (const t of b.tiers) {
+        const q = this.place(b, t), v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
+        if (v.z < 1) this.text(t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`, (v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h - 10, { bold: true });
+      }
     }
   }
 }

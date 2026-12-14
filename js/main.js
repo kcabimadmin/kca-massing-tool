@@ -12,11 +12,13 @@ const KEY = 'kca-massing-tool';
 let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential' };
+let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
 const rules = () => opt.project.rules;
 const find = id => opt.buildings.find(b => b.id === id);
+const act = b => b && (b.tiers.find(t => t.id === tier) || b.tiers[0]); // the selected volume of a building
 const snapText = () => JSON.stringify(opt);
 
 // ---------- messages ----------
@@ -28,10 +30,11 @@ function toast(s, ms = 4500) {
 function hint() {
   let s;
   if (view.mode === '3d') s = sel ? 'Drag to orbit around the selected building, right drag to pan, wheel to zoom.' : 'Drag to orbit, right drag to pan, wheel to zoom. Click a building to select it and orbit around it.';
-  else if (tool === 'draw') s = !pts.length ? 'Click the first corner.'
+  else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume, inside ${find(onto)?.name}.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
+  else if (more.length) s = 'Join makes these one building. Shift+click adds or takes away a building.';
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
@@ -59,7 +62,9 @@ function remember() {
 
 // ---------- panels ----------
 function refresh() {
-  view.sel = sel;
+  more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
+  tier = act(find(sel))?.id ?? null;
+  view.sel = sel; view.tier = tier; view.also = more;
   view.setBuildings(opt.buildings, rules());
   if (document.activeElement !== $('name')) $('name').value = opt.name;
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
@@ -86,53 +91,72 @@ function figs() {
   box.replaceChildren(homes, t);
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
   const o = M.overlaps(opt.buildings);
-  if (o.length) box.append(el('p', { className: 'warn', textContent: `Overlapping: ${o.map(x => x.join(' and ')).join(', ')}. The shared area is counted twice.` }));
+  if (o.length) box.append(el('p', { className: 'warn', textContent: `Overlapping: ${o.map(x => x.join(' and ')).join(', ')}. The shared area is counted twice. If they are one building, Shift+click them and press Join.` }));
 }
 let selKey = '';
 function selPanel() {
   const b = find(sel);
   $('selbox').hidden = !b;
   if (!b) { selKey = ''; return; }
-  const t = b.tiers[0], f = M.figures([b], rules());
-  if (selKey !== b.id) { // keep the inputs while typing in them
-    selKey = b.id;
-    const id = b.id;
+  $('selh').textContent = more.length ? `${more.length + 1} buildings selected` : 'Selected building';
+  if (more.length) {
+    const join = el('button', { textContent: 'Join', className: 'main' }), del = el('button', { textContent: 'Delete' });
+    join.onclick = askJoin; del.onclick = remove; selKey = '';
+    return $('sel').replaceChildren(el('p', { textContent: [sel, ...more].map(i => find(i).name).join(', ') }), el('p', {}, join, ' ', del));
+  }
+  const t = act(b), f = M.figures([b], rules()), many = b.tiers.length > 1;
+  const key = [b.id, t.id, ...b.tiers.map(x => x.id)].join();
+  if (selKey !== key) { // keep the inputs while typing in them
+    selKey = key;
+    const id = b.id, vol = q => q?.tiers.find(x => x.id === t.id);
     const name = el('input', { id: 'bname', maxLength: 40 }), st = el('input', { id: 'bst', type: 'number', min: 1, max: 200, step: 1 });
     const use = el('select', { id: 'buse' }, ...M.USES.map(u => el('option', { value: u.id, textContent: u.name })));
     name.onchange = () => { const v = name.value.trim(), q = find(id); if (q && v) change(() => { q.name = v; }); else refresh(); };
     let before = null; // typing 1 then 0 is one step to undo, not two
     st.onfocus = () => { before = snapText(); };
     st.oninput = () => {
-      const v = Number(st.value), q = find(id);
-      if (q && st.value && Number.isInteger(v) && v >= 1 && v <= 200) { last.storeys = v; q.tiers[0].storeys = v; refresh(); }
+      const v = Number(st.value), q = vol(find(id));
+      if (q && st.value && Number.isInteger(v) && v >= 1 && v <= 200) { last.storeys = v; q.storeys = v; refresh(); }
     };
-    st.onblur = () => { const q = find(id); if (q) st.value = q.tiers[0].storeys; if (before) commit(before); before = null; };
-    use.onchange = () => { const q = find(id); if (q) { last.use = use.value; change(() => { q.tiers[0].use = use.value; }); } };
+    st.onblur = () => { const q = vol(find(id)); if (q) st.value = q.storeys; if (before) commit(before); before = null; };
+    use.onchange = () => { const q = vol(find(id)); if (q) { last.use = use.value; change(() => { q.use = use.value; }); } };
     for (const i of [name, st]) i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
     const line = (s, i) => el('label', { className: 'row' }, s, i);
-    const del = el('button', { textContent: 'Delete' });
+    const del = el('button', { textContent: t.on ? 'Delete volume' : 'Delete' });
     del.onclick = remove;
+    const add = el('button', { textContent: 'Add volume', title: 'Draw another volume on top of this building' }), cut = el('button', { textContent: 'Split', title: 'Make each volume a building again' });
+    add.onclick = () => setTool('draw', id); cut.onclick = split;
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), line('Storeys', st), line('Use', use), el('table', { id: 'bfig' }), el('p', {}, dup, ' ', del));
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), el('table', { id: 'bfig' }),
+      el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
   $('buse').value = t.use;
   const r = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
-  const park = t.use === 'parking';
-  $('bfig').replaceChildren(r('Footprint', `${num(f.footprint)} m²`), r('Height', `${fmtMm(M.heightOf(b, rules()))} mm`),
-    r('GEA', `${num(f.byUse[t.use].gea)} m²`), r('GIA', `${num(f.byUse[t.use].gia)} m²`), ...(park ? [] : [r('NIA', `${num(f.byUse[t.use].nia)} m²`)]),
-    ...(t.use === 'residential' ? f.homes.map(h => r(`Homes at ${h.m2} m²`, num(h.n))) : []));
+  if (many) {
+    $('vols').replaceChildren(el('tr', {}, ...['Volume', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))), ...b.tiers.map((v, i) => {
+      const d = el('span', { className: 'dot' }); d.style.background = M.useOf(v.use).colour;
+      const q = el('tr', { className: 'pick' + (v.id === t.id ? ' sel' : '') }, el('td', {}, d, v.on ? `Upper ${i}` : 'Base'), el('td', { textContent: (v.on ? '+' : '') + v.storeys }), el('td', { textContent: num(area(v.outline.points) * v.storeys) }));
+      q.onclick = () => select(b.id, v.id);
+      return q;
+    }));
+  }
+  // Whole building; parking stays apart unless it is all there is
+  const pk = f.byUse.parking, park = !f.total.gea, a = park ? pk : f.total;
+  $('bfig').replaceChildren(...(many ? [r('Total storeys', M.storeysOf(b))] : []), r('Footprint', `${num(f.footprint)} m²`), r('Height', `${fmtMm(M.heightOf(b, rules()))} mm`),
+    r('GEA', `${num(a.gea)} m²`), r('GIA', `${num(a.gia)} m²`), ...(park ? [] : [r('NIA', `${num(a.nia)} m²`)]), ...(!park && pk.gea ? [r('Parking GEA', `${num(pk.gea)} m²`)] : []),
+    ...(f.byUse.residential.gea ? f.homes.map(h => r(`Homes at ${h.m2} m²`, num(h.n))) : []));
 }
 function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
   const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
   for (const b of opt.buildings) {
-    const q = b.tiers[0], d = el('span', { className: 'dot' });
-    d.style.background = M.useOf(q.use).colour;
-    const r = el('tr', { className: 'pick' + (b.id === sel ? ' sel' : '') }, el('td', {}, d, b.name), el('td', { textContent: q.storeys }), el('td', { textContent: num(area(q.outline.points) * q.storeys) }));
-    r.onclick = () => select(b.id);
+    const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
+    const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name), el('td', { textContent: M.storeysOf(b) }),
+      el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }));
+    r.onclick = e => (e.shiftKey ? toggleSel(b.id) : select(b.id));
     t.append(r);
   }
   $('list').replaceChildren(t);
@@ -287,8 +311,62 @@ function mode(m) {
   $('xy').textContent = ''; $('lens').hidden = m !== '3d';
   hint();
 }
-function select(id) { if (id !== sel) { sel = id; view.part = null; view.hot = -1; refresh(); } }
-function remove() { view.part = null; if (sel) change(() => { opt.buildings = opt.buildings.filter(b => b.id !== sel); sel = null; }); }
+function select(id, tid = null) {
+  if (id === sel && !more.length && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
+  sel = id; tier = tid; more = []; view.part = null; view.hot = -1; refresh();
+}
+function toggleSel(id) { // Shift+click
+  if (!sel) return select(id);
+  if (id === sel) { sel = more.shift() ?? null; tier = null; }
+  else more = more.includes(id) ? more.filter(i => i !== id) : [...more, id];
+  view.part = null; view.hot = -1; refresh();
+}
+function remove() {
+  const b = find(sel), t = act(b);
+  view.part = null;
+  if (!b) return;
+  if (t.on && !more.length) return change(() => { const gone = M.above(b, t.id); b.tiers = b.tiers.filter(x => !gone.has(x.id)); tier = t.on; });
+  const gone = [sel, ...more];
+  change(() => { opt.buildings = opt.buildings.filter(x => !gone.includes(x.id)); sel = null; });
+}
+// Why a volume cannot take this outline, or null. Not asked of a building that was already wrong.
+function misfit(b, t, points) {
+  const was = t.outline.points;
+  if (M.stackError(b)) return null;
+  t.outline.points = points;
+  const e = M.stackError(b);
+  t.outline.points = was;
+  return e;
+}
+
+// ---------- several volumes in one building ----------
+function askJoin() {
+  const list = [sel, ...more].map(find), ways = [M.joinBuildings(list, false), M.joinBuildings(list, true)];
+  if (ways.every(w => w.error)) return toast(ways[1].error, 7000);
+  const d = $('djoin'), radio = [$('jground'), $('jtop')];
+  ways.forEach((w, i) => {
+    radio[i].disabled = !!w.error;
+    $(i ? 'jtops' : 'jgrounds').textContent = w.error || w.changes.map(c => `${c.name}: ${c.now} storey${c.now === 1 ? '' : 's'} above`).join(', ');
+  });
+  radio[ways[0].error ? 1 : 0].checked = true;
+  d.returnValue = '';
+  d.onclose = () => {
+    if (d.returnValue !== 'ok') return;
+    const b = ways[radio[1].checked ? 1 : 0].building, gone = list.map(x => x.id);
+    view.part = null;
+    change(() => { opt.buildings = opt.buildings.flatMap(x => (x.id === b.id ? [b] : gone.includes(x.id) ? [] : [x])); sel = b.id; tier = null; more = []; });
+    toast(`${list.map(x => x.name).join(', ')} are now one building, ${b.name}.`);
+  };
+  d.showModal();
+}
+function split() {
+  const b = find(sel);
+  if (!b || b.tiers.length < 2) return;
+  const list = M.splitBuilding(opt, b);
+  view.part = null;
+  change(() => { opt.buildings = opt.buildings.flatMap(x => (x === b ? list : [x])); tier = null; });
+  toast(`Now ${list.map(x => x.name).join(', ')}. Their storeys count from the ground again.`, 7000);
+}
 // Delete key: the selected corner if there is one, else the building
 function removeKey() {
   const p = outline(), i = view.mode === 'plan' && view.part?.k === 'corner' ? view.part.i : -1;
@@ -296,8 +374,10 @@ function removeKey() {
   if (p.length < 4) return toast('An outline needs at least three corners.');
   const q = clean(p.filter((_, k) => k !== i));
   if (!outlineOk(q)) return toast('Without this corner the outline would cross or touch itself.');
+  const b = find(sel), t = act(b), e = misfit(b, t, q);
+  if (e) return toast(e);
   view.part = null; view.hot = -1;
-  change(() => { find(sel).tiers[0].outline.points = q; });
+  change(() => { t.outline.points = q; });
   hint();
 }
 
@@ -305,7 +385,7 @@ function removeKey() {
 let clip = null;
 function copy() {
   const b = find(sel);
-  if (!b) return toast('Select a building to copy it.');
+  if (!b || more.length) return toast(b ? 'Select only one building to copy it.' : 'Select a building to copy it.');
   clip = structuredClone(b);
   toast(`${b.name} copied. Ctrl+V pastes it at the cursor.`);
 }
@@ -320,7 +400,7 @@ function paste(src, w = null) {
   if (!n) return toast('There is no free place for the copy here.');
   if (tool === 'draw') setTool('select');
   view.part = null; view.hot = -1;
-  change(() => { opt.buildings.push(n); sel = n.id; });
+  change(() => { opt.buildings.push(n); sel = n.id; tier = null; more = []; });
   if (!here && view.mode === 'plan') {
     const m = n.tiers[0].outline.points[0], [x, y] = view.toScreen(m);
     if (x < 0 || y < 0 || x > view.w || y > view.h) { view.c = [...m]; view.draw(); }
@@ -329,10 +409,11 @@ function paste(src, w = null) {
 }
 
 // ---------- drawing ----------
-function setTool(t) {
+function setTool(t, id = null) { // id: the building a new volume goes on
   if (t === 'draw' && view.mode === '3d') mode('plan');
-  if (t !== 'draw') stopDraw();
-  tool = t;
+  if (t !== 'draw' || id !== onto) stopDraw();
+  if (t === 'select' && onto && !sel) sel = onto;
+  tool = t; onto = t === 'draw' ? id : null;
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw');
   $('ov').className = t === 'draw' ? 'draw' : '';
@@ -346,7 +427,7 @@ const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 function nearSegs(p, r, skip) {
   const out = [];
   for (const u of underlays) if (u.on) out.push(...u.near(p, r));
-  for (const b of opt.buildings) if (b.id !== skip) for (const t of b.tiers) out.push(...edges(t.outline.points));
+  for (const b of opt.buildings) for (const t of b.tiers) if (!skip?.has(t.id)) out.push(...edges(t.outline.points));
   return out;
 }
 const ortho = () => orthoOn !== shift;
@@ -428,20 +509,24 @@ function finish() {
   if (pts.length < 3) return toast('An outline needs at least three corners.');
   const p = clean(pts);
   if (!outlineOk(p)) return toast('The outline cannot cross or touch itself.');
-  const before = snapText(), b = M.newBuilding(opt, p, last.storeys, last.use);
-  opt.buildings.push(b);
-  stopDraw(); sel = b.id; commit(before); setTool('select'); sel = b.id; refresh();
+  const before = snapText(), host = find(onto);
+  let b, t = null;
+  if (host) {
+    const h = M.holder(host, p);
+    if (!h) return toast(`The new volume has to be fully inside ${host.name}.`);
+    b = host; t = M.newTier(p, last.storeys, last.use, h.id);
+    b.tiers.push(t);
+    const e = M.stackError(b);
+    if (e) { b.tiers.pop(); return toast(e); }
+  } else { b = M.newBuilding(opt, p, last.storeys, last.use); opt.buildings.push(b); }
+  stopDraw(); commit(before); setTool('select'); sel = b.id; tier = t?.id ?? null; refresh();
   $('bst').focus(); $('bst').select();
 }
 function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [0]; cur = null; track(); } }
 
 // ---------- editing ----------
-function hitCorner(x, y) {
-  const b = find(sel);
-  if (!b) return -1;
-  return b.tiers[0].outline.points.findIndex(q => dist(view.toScreen(q), [x, y]) < 9);
-}
-const outline = () => find(sel)?.tiers[0].outline.points;
+const outline = () => (more.length ? undefined : act(find(sel))?.outline.points);
+const hitCorner = (x, y) => outline()?.findIndex(q => dist(view.toScreen(q), [x, y]) < 9) ?? -1;
 const segPx = (a, b, p) => segDist(p, view.toScreen(a), view.toScreen(b));
 function hitSide(x, y) {
   const p = outline();
@@ -478,8 +563,9 @@ function endLen(keep) {
   e.hidden = true; view.hot = -1;
   const b = find(l.id);
   if (keep && b && e.value.trim() !== l.was) {
-    const o = b.tiers[0].outline, p = v >= 100 ? setLength(o.points, l.i, v / 1000, l.far) : null;
-    if (p) change(() => { o.points = p; });
+    const t = act(b), o = t.outline, p = v >= 100 ? setLength(o.points, l.i, v / 1000, l.far) : null, no = p && misfit(b, t, p);
+    if (no) toast(no);
+    else if (p) change(() => { o.points = p; });
     else toast(v >= 100 ? 'That length does not fit this outline.' : 'Lengths are in millimetres. The shortest side is 100 mm.');
   }
   hint(); view.draw();
@@ -493,9 +579,13 @@ $('len').onkeydown = e => {
 };
 $('len').onblur = () => endLen(true);
 
-const hitBuilding = w => [...opt.buildings].reverse().find(b => b.tiers.some(t => inside(w, t.outline.points)));
+// The building and volume under a point, the highest volume first
+function hitVolume(w) {
+  for (const b of [...opt.buildings].reverse()) { const t = [...b.tiers].reverse().find(q => inside(w, q.outline.points)); if (t) return { b, t }; }
+  return null;
+}
 function dragTo(w) {
-  const b = find(drag.id), o = b.tiers[0].outline, r = 11 / view.s;
+  const b = find(drag.id), o = act(b).outline, r = 11 / view.s, was = b.tiers.map(t => t.outline.points);
   view.snap = null; view.guide = null; view.squares = [];
   if (drag.k === 'side') dragSide(w, r, b, o);
   else if (drag.k === 'corner') {
@@ -503,7 +593,7 @@ function dragTo(w) {
     if (drag.axis) w = [w[0] - drag.at[0] + c[0], w[1] - drag.at[1] + c[1]]; // the arrow was picked away from the corner
     const along = ({ u }) => (w[0] - c[0]) * u[0] + (w[1] - c[1]) * u[1];
     const off = ({ u }) => Math.abs((w[0] - c[0]) * u[1] - (w[1] - c[1]) * u[0]);
-    let s = !drag.axis && snapOn && snapTo(w, r, nearSegs(w, r, b.id)), q = w;
+    let s = !drag.axis && snapOn && snapTo(w, r, nearSegs(w, r, drag.skip)), q = w;
     // A corner or midpoint of the drawing wins; then right angles; then anything else
     const sq = !drag.axis && snapOn && (!s || s.kind === 'On line') && squareSnap(drag.from, drag.i, w, 8 / view.s);
     if (sq) s = { p: sq, kind: 'Perpendicular' };
@@ -512,7 +602,7 @@ function dragTo(w) {
     if (s) q = s.p;
     else if (ax) {
       const t = along(ax), on = [c[0] + ax.u[0] * t, c[1] + ax.u[1] * t], dir = t < 0 ? [-ax.u[0], -ax.u[1]] : ax.u;
-      const h = alongRay(c, dir, on, r, snapOn ? nearSegs(on, r, b.id) : [], null);
+      const h = alongRay(c, dir, on, r, snapOn ? nearSegs(on, r, drag.skip) : [], null);
       const k = drag.axis && snapOn && squareSnap(drag.from, drag.i, on, 8 / view.s, { o: c, u: ax.u });
       q = k || h.p; s = { p: q, kind: k ? 'Perpendicular' : h.kind || ax.kind };
       view.guide = { p: c, u: ax.u, colour: ax.colour };
@@ -525,15 +615,21 @@ function dragTo(w) {
   } else {
     let d = [Math.round((w[0] - drag.at[0]) * 10) / 10, Math.round((w[1] - drag.at[1]) * 10) / 10];
     const k = drag.from[drag.near], t = [k[0] + w[0] - drag.at[0], k[1] + w[1] - drag.at[1]];
-    const s = snapOn && snapTo(t, r, nearSegs(t, r, b.id));
+    const s = snapOn && snapTo(t, r, nearSegs(t, r, drag.skip));
     if (s) { d = [s.p[0] - k[0], s.p[1] - k[1]]; view.snap = s; }
-    o.points = drag.from.map(q => [q[0] + d[0], q[1] + d[1]]);
+    for (const [q, from] of drag.all) find(drag.id).tiers.find(x => x.id === q).outline.points = from.map(v => [v[0] + d[0], v[1] + d[1]]);
   }
-  coords(w); view.draw(); figs(); selPanel();
+  const no = !drag.wrong && M.stackError(b);
+  if (no) { // stop at the last position that works
+    b.tiers.forEach((t, i) => { t.outline.points = was[i]; });
+    view.snap = null; view.guide = null; view.squares = []; drag.bad = false;
+    if (!drag.told) { drag.told = true; toast(no); }
+  }
+  coords(w); view.draw(); figs(); selPanel(); list();
 }
 function dragSide(w, r, b, o) {
   const p = drag.from, n = p.length, a = p[drag.i], u = unit(a, p[(drag.i + 1) % n]), nrm = [-u[1], u[0]];
-  const s = snapOn && snapTo(w, r, nearSegs(w, r, b.id));
+  const s = snapOn && snapTo(w, r, nearSegs(w, r, drag.skip));
   let d = (w[0] - drag.at[0]) * nrm[0] + (w[1] - drag.at[1]) * nrm[1];
   if (s) { d = (s.p[0] - a[0]) * nrm[0] + (s.p[1] - a[1]) * nrm[1]; view.snap = s; }
   else {
@@ -553,7 +649,7 @@ function endDrag(keep) {
     if (keep) toast('The outline cannot cross or touch itself.');
     opt = JSON.parse(d.before); return refresh();
   }
-  const o = find(d.id).tiers[0].outline;
+  const o = act(find(d.id)).outline;
   if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
   else if (d.k !== 'body') {
     const n = o.points.length;
@@ -578,17 +674,22 @@ ov.addEventListener('pointerdown', e => {
   if (drag) return;
   if (tool === 'draw') { moved = true; e.preventDefault(); return place(); }
   document.activeElement?.blur?.();
+  if (e.shiftKey) { const h = hitVolume(view.toWorld(...mouse)); e.preventDefault(); return h && toggleSel(h.b.id); }
   const l = hitLabel(...mouse);
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
-  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', b = k === 'body' ? hitBuilding(w) : find(sel);
-  if (!b) return select(null);
-  if (b.id !== sel) return select(b.id); // first click selects, so nothing moves by accident
-  const from = b.tiers[0].outline.points.map(q => [...q]);
+  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', h = k === 'body' ? hitVolume(w) : null;
+  if (k === 'body') {
+    if (!h) return select(null);
+    if (h.b.id !== sel || h.t.id !== tier || more.length) return select(h.b.id, h.t.id); // first click selects, so nothing moves by accident
+  }
+  const b = find(sel), from = outline().map(q => [...q]);
+  const skip = k === 'body' ? M.above(b, tier) : new Set([tier]); // a volume takes what stands on it
+  const all = b.tiers.filter(t => skip.has(t.id)).map(t => [t.id, t.outline.points.map(q => [...q])]);
   let near = 0;
   from.forEach((q, k) => { if (dist(q, w) < dist(from[near], w)) near = k; });
   view.hot = -1;
-  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, near, before: snapText(), down: mouse, live: false };
+  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, all, skip, wrong: !!M.stackError(b), near, before: snapText(), down: mouse, live: false };
 });
 ov.addEventListener('pointermove', e => {
   mouse = at(e); over = true; shift = e.shiftKey; moved = true;
@@ -603,10 +704,10 @@ ov.addEventListener('pointermove', e => {
     return dragTo(view.toWorld(...mouse));
   }
   if (tool === 'draw') return track();
-  const w = view.toWorld(...mouse);
+  const w = view.toWorld(...mouse), on = hitVolume(w);
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
-  ov.className = label || side >= 0 ? 'side' : grip || (sel && hitBuilding(w)?.id === sel) ? 'grab' : '';
+  ov.className = label || side >= 0 ? 'side' : grip || (sel && !more.length && on?.b.id === sel && on.t.id === tier) ? 'grab' : '';
   coords(w);
 });
 ov.addEventListener('pointerup', () => endDrag(true));
@@ -619,10 +720,9 @@ ov.addEventListener('wheel', e => {
   if (tool === 'draw' && !drag) track();
 }, { passive: false });
 
-let down3 = null;
-let turn3 = null;
+let down3 = null, turn3 = null, shift3 = null;
 const endTurn = () => { down3 = turn3 = null; view.turning = false; view.draw(); };
-$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey ? at(e) : null; turn3 = null; });
+$('gl').addEventListener('pointerdown', e => { down3 = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey ? at(e) : null; turn3 = null; shift3 = e.button === 0 && e.shiftKey ? at(e) : null; });
 $('gl').addEventListener('pointermove', e => {
   if (!down3) return;
   const p = at(e);
@@ -630,7 +730,11 @@ $('gl').addEventListener('pointermove', e => {
   view.turn(p[0] - turn3[0], p[1] - turn3[1]);
   turn3 = p;
 });
-$('gl').addEventListener('pointerup', e => { if (down3 && !turn3) select(view.pick(...at(e))); endTurn(); });
+$('gl').addEventListener('pointerup', e => {
+  const v = (down3 && !turn3) || (shift3 && dist(shift3, at(e)) < 4) ? view.pick(...at(e)) : undefined;
+  if (v !== undefined) { if (!shift3) select(v?.id ?? null, v?.tier); else if (v) toggleSel(v.id); }
+  shift3 = null; endTurn();
+});
 $('gl').addEventListener('pointercancel', endTurn);
 
 // ---------- keyboard ----------

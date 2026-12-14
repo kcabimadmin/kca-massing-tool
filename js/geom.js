@@ -154,6 +154,27 @@ export function bounds(list) {
 export const joinBounds = (a, b) => !a ? b : !b ? a :
   [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
+// Does outline p lie fully within q? Sharing part of a side is fine.
+export function within(p, q) {
+  const on = v => onEdge(v, q) || inside(v, q), ep = edges(p), eq = edges(q);
+  return p.every(on) && ep.every(([a, b]) => on([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) &&
+    !ep.some(([a, b]) => eq.some(([c, d]) => crosses(a, b, c, d))) && !q.some(v => strictIn(v, p));
+}
+// A place for a label: inside the outline and clear of the outlines standing on it
+export function clearPoint(p, tops) {
+  const c = innerPoint(p);
+  if (!tops.some(t => inside(c, t))) return c;
+  const b = bounds(p), sides = [p, ...tops].flatMap(edges), n = 20;
+  let best = null;
+  for (let i = 1; i < n; i++) for (let j = 1; j < n; j++) {
+    const q = [b[0] + (b[2] - b[0]) * i / n, b[1] + (b[3] - b[1]) * j / n];
+    if (!inside(q, p) || tops.some(t => inside(q, t))) continue;
+    const d = Math.min(...sides.map(([s, e]) => segDist(q, s, e)));
+    if (!best || d > best.d) best = { d, q };
+  }
+  return best ? best.q : c;
+}
+
 // A point well inside the outline: the centroid, or the middle of the widest span on a horizontal cut
 export function innerPoint(p) {
   const [ox, oy] = p[0];

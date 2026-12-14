@@ -58,7 +58,7 @@
   </section>
   <aside>
     <section><h2>Figures</h2><div id="figs"></div></section>
-    <section id="selbox"><h2>Selected building</h2><div id="sel"></div></section>
+    <section id="selbox"><h2 id="selh">Selected building</h2><div id="sel"></div></section>
     <section><h2>Buildings</h2><div id="list"></div></section>
     <section><h2>Underlays</h2><div id="unders"></div></section>
   </aside>
@@ -72,6 +72,14 @@
     <option value="0.0254">Inches</option><option value="0.3048">Feet</option></select></label>
   <p id="usize"></p>
   <menu><button value="">Cancel</button><button value="ok" class="main">Load</button></menu>
+</form></dialog>
+
+<dialog id="djoin"><form method="dialog">
+  <h2>Join into one building</h2>
+  <p>The largest outline becomes the base and the others stand on it. How are their storeys counted now?</p>
+  <label class="way"><input type="radio" name="way" id="jground"><span>From the ground, so part of them is inside the base<small id="jgrounds"></small></span></label>
+  <label class="way"><input type="radio" name="way" id="jtop"><span>Only the storeys above the base<small id="jtops"></small></span></label>
+  <menu><button value="">Cancel</button><button value="ok" class="main">Join</button></menu>
 </form></dialog>
 
 <dialog id="dset"><form method="dialog" id="fset">
@@ -112,6 +120,9 @@
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
+    <tr><td><kbd>Shift</kbd> + click</td><td>select several buildings. <b>Join</b> makes them one: the largest is the base and the others stand on it</td></tr>
+    <tr><td>Add volume</td><td>draws a volume on top of the selected building. It has to fit on the one below</td></tr>
+    <tr><td>Building with several volumes</td><td>click a volume to edit it. Drag the base to move the whole building, or an upper volume to move it on the base. <b>Split</b> makes each one a building again</td></tr>
     <tr><td>Side</td><td>drag it; it stays parallel</td></tr>
     <tr><td>Blue dimension</td><td>click it and type the length. The highlighted side moves; <kbd>Tab</kbd> moves the other end instead</td></tr>
     <tr><td>Corner</td><td>drag it, or click it and drag an arrow to move it only along X, Y or one of its sides. With Snap on it catches right angles. <kbd>Delete</kbd> removes the corner you clicked</td></tr>

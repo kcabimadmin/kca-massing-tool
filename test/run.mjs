@@ -89,6 +89,30 @@ test('a copy is the same building elsewhere, with its own ids', () => {
   assert.deepEqual(c.tiers[0].outline.points[0], [E + 60, N - 10]); near(M.figures([c], o.project.rules).total.gea, M.figures([b], o.project.rules).total.gea);
   assert.deepEqual(M.readOption(JSON.stringify(o)), o);
 });
+test('outline within another', () => {
+  const l = [[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]];
+  assert.ok(G.within(rect(2, 2, 5, 5), l)); assert.ok(G.within(rect(0, 0, 10, 30), l)); assert.ok(G.within(l, l));
+  assert.ok(!G.within(rect(5, 5, 10, 10), l)); assert.ok(!G.within(rect(12, 12, 5, 5), l)); assert.ok(!G.within(rect(-1, 2, 5, 5), l));
+  assert.ok(!G.within([[0, 30], [0, 0], [30, 0]], l)); // ends on the outline but cuts across the notch
+  const c = G.clearPoint(rect(0, 0, 40, 40), [rect(10, 10, 20, 20)]); assert.ok(!G.inside(c, rect(10, 10, 20, 20)));
+});
+test('join and split: no storey counted twice', () => {
+  const o = M.newOption(), r = o.project.rules, gea = l => M.figures(l, r).total.gea;
+  const a = build(o, rect(E + 5, N + 5, 10, 10), 5, 'residential'), p = build(o, rect(E, N, 100, 40), 3, 'retail'), c = build(o, rect(E + 60, N + 5, 20, 20), 8, 'residential');
+  near(gea(o.buildings), 12000 + 500 + 3200);
+  const j = M.joinBuildings([a, p, c], false).building, h = M.heightOf(c, r);
+  assert.equal(j.name, 'B02'); assert.deepEqual(j.tiers.map(t => t.storeys), [3, 5, 2]); near(gea([j]), 12000 + 200 + 2000); // larger first
+  near(M.figures([j], r).footprint, 4000); near(M.heightOf(j, r), h); assert.equal(M.storeysOf(j), 8);
+  near(M.figures([j], r).byUse.residential.nia, 2200 * 0.75); // no ground floor in the towers
+  assert.deepEqual(M.joinBuildings([a, p, c], true).building.tiers.map(t => t.storeys), [3, 8, 5]);
+  o.buildings = [j]; assert.deepEqual(M.readOption(JSON.stringify(o)), o);
+  const s = M.splitBuilding(o, j); assert.deepEqual(s.map(b => [b.name, b.tiers[0].storeys]), [['B02', 3], ['B01', 8], ['B03', 5]]); near(gea(s), 15700);
+  const low = build(o, rect(E + 30, N + 5, 10, 10), 2, 'retail'); assert.ok(M.joinBuildings([j, low], false).error); assert.ok(M.joinBuildings([j, low], true).building);
+  const off = build(o, rect(E + 95, N + 5, 10, 10), 9, 'retail'); assert.ok(M.joinBuildings([j, off], true).error);
+  const clash = build(o, rect(E + 10, N + 10, 10, 10), 9, 'retail'); assert.ok(M.joinBuildings([j, clash], true).error);
+  const onTower = build(o, rect(E + 62, N + 7, 5, 5), 10, 'retail'), k = M.joinBuildings([j, onTower], false).building; // stands on the taller tower
+  assert.equal(k.tiers[3].on, k.tiers[1].id); assert.equal(k.tiers[3].storeys, 2); assert.equal(M.above(k, k.tiers[1].id).size, 2);
+});
 test('damaged files are refused', () => {
   const o = M.newOption(); build(o, rect(0, 0, 10, 10), 3, 'retail');
   const t = f => { const c = structuredClone(o); f(c); return () => M.readOption(JSON.stringify(c)); };

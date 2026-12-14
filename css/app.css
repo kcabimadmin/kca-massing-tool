@@ -34,6 +34,10 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #len { position: absolute; width: 84px; text-align: center; transform: translate(-50%, -50%); border-color: var(--on); }
 #lens { position: absolute; right: 12px; top: 12px; }
 #lens button { padding: 4px 12px; }
+.way { display: flex; gap: 8px; align-items: flex-start; justify-content: flex-start; margin: 10px 0; }
+.way input { width: auto; margin-top: 3px; }
+.way small { display: block; color: #5b6472; }
+#vols { margin: 6px 0; }
 #empty { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; color: var(--soft); }
 #empty button { color: var(--ink); }
 #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
