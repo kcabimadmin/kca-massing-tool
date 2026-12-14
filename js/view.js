@@ -31,7 +31,7 @@ export class View {
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.draft = null; this.snap = null;
-    this.part = null; this.hot = -1; this.guide = null; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
+    this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true });
     this.r.setPixelRatio(devicePixelRatio);
     this.scene = new T.Scene();
@@ -266,6 +266,11 @@ export class View {
       g.setLineDash([6, 5]); g.strokeStyle = colour; g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(x - u[0] * 4000, y + u[1] * 4000); g.lineTo(x + u[0] * 4000, y - u[1] * 4000); g.stroke();
       g.setLineDash([]);
+    }
+    for (const [q, a, b] of this.squares) { // right-angle marks
+      const o = this.toScreen(q), [s, e] = [a, b].map(v => { const z = this.toScreen(v), l = dist(o, z) || 1; return [(z[0] - o[0]) / l * 13, (z[1] - o[1]) / l * 13]; });
+      g.strokeStyle = '#c2410c'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(o[0] + s[0], o[1] + s[1]); g.lineTo(o[0] + s[0] + e[0], o[1] + s[1] + e[1]); g.lineTo(o[0] + e[0], o[1] + e[1]); g.stroke();
     }
     if (this.draft) this.drawing(this.draft);
     if (this.snap) this.marker(this.snap);

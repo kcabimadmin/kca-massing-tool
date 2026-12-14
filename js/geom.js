@@ -102,6 +102,37 @@ export function setLength(p, i, len, far = true) {
     : moveSide(p, (i + n - 1) % n, [b[0] - u[0] * len, b[1] - u[1] * len]);
 }
 
+// Is corner i a right angle?
+export function isSquare(p, i) {
+  const n = p.length, u = unit(p[i], p[(i + n - 1) % n]), v = unit(p[i], p[(i + 1) % n]);
+  return Math.abs(u[0] * v[0] + u[1] * v[1]) < 1e-6;
+}
+// Where corner i can go, within r of w, to make a right angle at itself or at the corner on
+// either side of it. Two right angles at once win over one. With axis { o, u } it stays on that line.
+export function squareSnap(p, i, w, r, axis = null) {
+  const n = p.length, at = k => p[(k + n) % n], a = at(i - 1), b = at(i + 1), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], R = dist(a, b) / 2;
+  const go = (o, u, t) => [o[0] + u[0] * t, o[1] + u[1] * t], dot = (q, o, u) => (q[0] - o[0]) * u[0] + (q[1] - o[1]) * u[1];
+  // Right angle at a neighbour: a line through it. Right angle at the corner: the circle across both neighbours.
+  const lines = [[a, at(i - 2)], [b, at(i + 2)]].map(([o, z]) => { const u = unit(z, o); return { o, u: [-u[1], u[0]] }; });
+  const onCircle = ({ o, u }) => {
+    const k = dot(o, c, u), d = k * k - dist(o, c) ** 2 + R * R;
+    return d < 0 ? [] : [go(o, u, -k - Math.sqrt(d)), go(o, u, -k + Math.sqrt(d))];
+  };
+  const best = (list, reach) => list.filter(q => q && dist(q, w) < reach && dist(q, a) > 0.1 && dist(q, b) > 0.1 &&
+    outlineOk(p.map((v, k) => (k === i ? q : v)))).sort((s, t) => dist(s, w) - dist(t, w))[0] || null;
+  if (axis) return best([...lines.map(l => lineMeet(axis.o, axis.u, l.o, l.u)), ...onCircle(axis)], r);
+  const two = best([lineMeet(lines[0].o, lines[0].u, lines[1].o, lines[1].u), ...lines.flatMap(onCircle)], r);
+  if (two) return two;
+  // One right angle: slide along, with one side rounded to 100 mm
+  const one = lines.map(({ o, u }) => { const t = dot(w, o, u); return dist(go(o, u, t), w) < r ? go(o, u, Math.round(t * 10) / 10) : null; });
+  const f = go(c, unit(c, w), R);
+  if (dist(f, w) < r) {
+    const e = unit(a, b), m = [-e[1], e[0]], l = Math.min(2 * R, Math.round(dist(a, f) * 10) / 10), x = l * l / (2 * R);
+    one.push(go(go(a, e, x), m, Math.sign(dot(f, a, m)) * Math.sqrt(l * l - x * x)));
+  }
+  return best(one, r + 0.1);
+}
+
 const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 export const onEdge = (q, p) => edges(p).some(([a, b]) => segDist(q, a, b) < TOL);
 export function inside(q, p) {

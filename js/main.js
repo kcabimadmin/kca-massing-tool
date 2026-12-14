@@ -1,6 +1,6 @@
 import { View, fmtMm, axesAt, hex, ARROW } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, moveSide, outlineOk, pathOk, segDist, setLength, unit } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, outlineOk, pathOk, segDist, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 
 const $ = id => document.getElementById(id);
@@ -456,7 +456,7 @@ $('len').onblur = () => endLen(true);
 const hitBuilding = w => [...opt.buildings].reverse().find(b => b.tiers.some(t => inside(w, t.outline.points)));
 function dragTo(w) {
   const b = find(drag.id), o = b.tiers[0].outline, r = 11 / view.s;
-  view.snap = null; view.guide = null;
+  view.snap = null; view.guide = null; view.squares = [];
   if (drag.k === 'side') dragSide(w, r, b, o);
   else if (drag.k === 'corner') {
     const c = drag.from[drag.i];
@@ -464,17 +464,23 @@ function dragTo(w) {
     const along = ({ u }) => (w[0] - c[0]) * u[0] + (w[1] - c[1]) * u[1];
     const off = ({ u }) => Math.abs((w[0] - c[0]) * u[1] - (w[1] - c[1]) * u[0]);
     let s = !drag.axis && snapOn && snapTo(w, r, nearSegs(w, r, b.id)), q = w;
+    // A corner or midpoint of the drawing wins; then right angles; then anything else
+    const sq = !drag.axis && snapOn && (!s || s.kind === 'On line') && squareSnap(drag.from, drag.i, w, 8 / view.s);
+    if (sq) s = { p: sq, kind: 'Perpendicular' };
     // Held to an arrow, or close enough to one of the directions to follow it
     const ax = drag.axis || (!s && axesAt(drag.from, drag.i).filter(a => off(a) < 8 / view.s).sort((a, b2) => off(a) - off(b2))[0]);
     if (s) q = s.p;
     else if (ax) {
       const t = along(ax), on = [c[0] + ax.u[0] * t, c[1] + ax.u[1] * t], dir = t < 0 ? [-ax.u[0], -ax.u[1]] : ax.u;
       const h = alongRay(c, dir, on, r, snapOn ? nearSegs(on, r, b.id) : [], null);
-      q = h.p; s = { p: q, kind: h.kind || ax.kind };
+      const k = drag.axis && snapOn && squareSnap(drag.from, drag.i, on, 8 / view.s, { o: c, u: ax.u });
+      q = k || h.p; s = { p: q, kind: k ? 'Perpendicular' : h.kind || ax.kind };
       view.guide = { p: c, u: ax.u, colour: ax.colour };
     }
     if (s) view.snap = s;
     o.points = drag.from.map((v, i) => (i === drag.i ? q : v));
+    const n = o.points.length;
+    view.squares = [drag.i + n - 1, drag.i, drag.i + 1].map(k => k % n).filter(k => isSquare(o.points, k)).map(k => [o.points[k], o.points[(k + n - 1) % n], o.points[(k + 1) % n]]);
     drag.bad = !outlineOk(o.points);
   } else {
     let d = [Math.round((w[0] - drag.at[0]) * 10) / 10, Math.round((w[1] - drag.at[1]) * 10) / 10];
@@ -501,7 +507,7 @@ function dragSide(w, r, b, o) {
 function endDrag(keep) {
   const d = drag;
   if (!d) return;
-  drag = null; view.snap = null; view.guide = null;
+  drag = null; view.snap = null; view.guide = null; view.squares = [];
   if (d.pan) { $('ov').className = tool === 'draw' ? 'draw' : ''; return; }
   if (!keep || d.bad) {
     if (keep) toast('The outline cannot cross or touch itself.');

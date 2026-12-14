@@ -38,6 +38,17 @@ test('moving a side keeps directions; typed lengths move one end', () => {
   near(G.area(G.setLength(l, 2, 10)), 1400); assert.equal(G.setLength(l, 2, 60), null);
   const q = G.setLength([[0, 0], [10, 0], [12, 8], [0, 8]], 0, 20); near(q[2][0], 22); near(q[2][1], 8); // slanted side stays parallel
 });
+test('a dragged corner catches right angles', () => {
+  const sq = (p, i, w, r = 1, ax) => { const q = G.squareSnap(p, i, w, r, ax); return q && p.map((v, k) => (k === i ? q : v)); };
+  const p = [[E, N], [E + 50, N], [E + 57, N + 26], [E, N + 20]]; // corner 2 out of place
+  let q = sq(p, 2, [E + 50.4, N + 20.5]); assert.ok([0, 1, 2, 3].every(k => G.isSquare(q, k))); near(G.area(q), 1000, 1e-5); // both neighbours
+  q = sq(p, 2, [E + 50.3, N + 31.02]); assert.ok(G.isSquare(q, 1) && !G.isSquare(q, 2)); near(G.dist(q[1], q[2]), 31); // one, rounded
+  const c = Math.cos(1), s = Math.sin(1), R = Math.hypot(50, 20) / 2; // on the circle: square at the corner itself
+  q = sq(p, 2, [E + 25 + R * c * 1.01, N + 10 + R * s * 1.01]); assert.ok(G.isSquare(q, 2) && !G.isSquare(q, 1)); const l = G.dist(q[1], q[2]) * 10; near(l, Math.round(l), 1e-5);
+  assert.equal(sq(p, 2, [E + 70, N + 40]), null);
+  q = sq(p, 2, [E + 49.5, N + 26], 1, { o: p[2], u: [1, 0] }); assert.ok(G.isSquare(q, 1)); near(q[2][1], N + 26); // held to the X arrow
+  q = sq([[0, 0], [10, 0], [9, 8]], 2, [0.2, 8]); assert.ok(G.isSquare(q, 0)); // triangle
+});
 test('overlap: shared side no, crossing / inside / same yes', () => {
   const a = rect(0, 0, 10, 10);
   assert.ok(!G.overlap(a, rect(10, 2, 10, 5)));
