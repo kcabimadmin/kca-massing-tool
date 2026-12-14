@@ -32,7 +32,7 @@ function hint() {
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
-  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely.' : 'Drag a side, a corner or the building. Click a dimension to type its length.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
+  else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : 'Drag a side, a corner or the building. Click a dimension to type its length.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
 
@@ -287,6 +287,17 @@ function mode(m) {
 }
 function select(id) { if (id !== sel) { sel = id; view.part = null; view.hot = -1; refresh(); } }
 function remove() { view.part = null; if (sel) change(() => { opt.buildings = opt.buildings.filter(b => b.id !== sel); sel = null; }); }
+// Delete key: the selected corner if there is one, else the building
+function removeKey() {
+  const p = outline(), i = view.mode === 'plan' && view.part?.k === 'corner' ? view.part.i : -1;
+  if (i < 0 || !p) return remove();
+  if (p.length < 4) return toast('An outline needs at least three corners.');
+  const q = clean(p.filter((_, k) => k !== i));
+  if (!outlineOk(q)) return toast('Without this corner the outline would cross or touch itself.');
+  view.part = null; view.hot = -1;
+  change(() => { find(sel).tiers[0].outline.points = q; });
+  hint();
+}
 
 // ---------- drawing ----------
 function setTool(t) {
@@ -627,8 +638,8 @@ addEventListener('keydown', e => {
     if (inDim && k.length === 1 && !/[0-9.,-]/.test(k)) e.preventDefault();
   }
   if (inDim) return;
-  const f = { d: () => setTool('draw'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: remove, backspace: remove }[k];
-  if (f && !drag) { e.preventDefault(); f(); }
+  const f = { d: () => setTool('draw'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
 addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (tool === 'draw') { moved = true; track(); } } });
 addEventListener('blur', () => { shift = false; });
