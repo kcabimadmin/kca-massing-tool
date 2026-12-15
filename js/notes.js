@@ -51,6 +51,83 @@ function twoLines(angles) {
   for (const a of angles || []) if (!out.some(b => Math.abs(Math.sin(a - b)) < 1e-6)) out.push(a);
   return out.length === 2 ? out : null;
 }
+// The foot of the square from o to a line near w, within r: the shortest distance from a point to a face.
+// Null when no line is near or the foot falls outside it.
+export function perpendicular(o, w, r, segs) {
+  let best = null;
+  for (const [a, b] of segs) {
+    const l = dist(a, b);
+    if (l < 1e-6) continue;
+    const u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], t = dot(sub(o, a), u), f = add(a, u, t), d = dist(f, w);
+    if (t < -1e-9 || t > l + 1e-9 || dist(f, o) < 1e-4 || d >= r || (best && d >= best.d)) continue;
+    best = { d, p: f, kind: 'Perpendicular', angles: [Math.atan2(u[1], u[0])] };
+  }
+  return best && { p: best.p, kind: best.kind, angles: best.angles };
+}
+
+// ---------- following the buildings ----------
+// After an edit, each end of a dimension, and the vertex of an angle, that was on a corner or a side of a
+// volume that changed goes with it: to the same corner, or the same place along the same side. A point on a
+// volume that did not change stays, as does a point on a volume whose corners were added or taken away.
+const E = 0.0005; // half a millimetre
+function tiersOf(o) { const m = new Map(); for (const b of o.buildings || []) for (const t of b.tiers) m.set(t.id, t.outline.points); return m; }
+// The turn of a volume moved whole, or null if its shape changed
+function rigid(p, q) {
+  if (p.length !== q.length) return null;
+  const th = Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]) - Math.atan2(p[1][1] - p[0][1], p[1][0] - p[0][0]), c = Math.cos(th), s = Math.sin(th);
+  return p.every((v, i) => { const d = sub(v, p[0]); return dist(add(q[0], [d[0] * c - d[1] * s, d[0] * s + d[1] * c]), q[i]) < 1e-6; }) ? th : null;
+}
+export function followNotes(opt, was) {
+  if (!opt.notes?.length) return;
+  const old = tiersOf(was), now = tiersOf(opt), moved = [], still = [];
+  for (const [id, p] of old) {
+    const q = now.get(id);
+    if (!q) continue;
+    if (q.length === p.length && q.every((v, i) => v[0] === p[i][0] && v[1] === p[i][1])) still.push(p);
+    else if (q.length === p.length) moved.push({ p, q, th: rigid(p, q) });
+  }
+  if (!moved.length && JSON.stringify(was.buildings) === JSON.stringify(opt.buildings)) return; // nothing to follow: the edit may be of a note itself
+  // Where a point goes, and what it was on, or null if it stays
+  const go = v => {
+    if (still.some(p => p.some((c, i) => dist(c, v) < E || segDist(v, c, p[(i + 1) % p.length]) < E))) return null;
+    for (const m of moved) { const i = m.p.findIndex(c => dist(c, v) < E); if (i >= 0) return { v: m.q[i], m, i }; }
+    for (const m of moved) for (let i = 0; i < m.p.length; i++) {
+      const a = m.p[i], b = m.p[(i + 1) % m.p.length], l = dist(a, b);
+      if (l > 1e-9 && segDist(v, a, b) < E) { const t = dot(sub(v, a), sub(b, a)) / (l * l), c = m.q[i], d = m.q[(i + 1) % m.q.length]; return { v: add(c, sub(d, c), t), m }; }
+    }
+    return null;
+  };
+  for (const n of opt.notes) {
+    const w = was.notes?.find(x => x.id === n.id && x.type === n.type);
+    if (w) Object.assign(n, structuredClone(w)); // from where it was before the edit, so a drag can call this at every step
+    if (n.type === 'dim') {
+      const A = go(n.a), B = go(n.b);
+      if (!A && !B) continue;
+      const ab = sub(n.b, n.a), aligned = Math.hypot(...ab) > 1e-9 && Math.abs(ab[0] * n.u[1] - ab[1] * n.u[0]) < 1e-9 * Math.hypot(...ab);
+      const k = dot(sub(n.at, n.a), [-n.u[1], n.u[0]]), a = A ? A.v : n.a, b = B ? B.v : n.b;
+      const th = [A, B].filter(Boolean).map(x => x.m.th), turn = th.every(t => t !== null && Math.abs(t - th[0]) < 1e-9) && (!A || !B || A.m === B.m) ? th[0] : 0;
+      let u = aligned && dist(a, b) > 1e-6 ? unit(a, b) : clean([n.u[0] * Math.cos(turn) - n.u[1] * Math.sin(turn), n.u[0] * Math.sin(turn) + n.u[1] * Math.cos(turn)]);
+      if (aligned && dist(a, b) <= 1e-6) u = n.u;
+      Object.assign(n, { a, b, u, at: add(a, [-u[1], u[0]], k) });
+    } else if (n.type === 'angle') {
+      const C = go(n.c);
+      if (!C) continue;
+      const { m, i } = C, p = m.p, q = m.q, L = p.length;
+      if (i !== undefined) { // on a corner: the arc keeps to the same two sides, also when they turn
+        const dir = (r, j) => Math.atan2(r[j][1] - r[i][1], r[j][0] - r[i][0]), sides = [(i + L - 1) % L, (i + 1) % L];
+        const on = a => sides.findIndex(j => Math.abs(Math.sin(a - dir(p, j))) < 1e-6);
+        const r1 = n.a0, r2 = n.a0 + n.sweep, s1 = on(r1), s2 = on(r2);
+        if (s1 >= 0 && s2 >= 0 && s1 !== s2) {
+          const flip = (a, j) => (Math.cos(a - dir(p, j)) > 0 ? 0 : Math.PI);
+          const n1 = dir(q, sides[s1]) + flip(r1, sides[s1]), n2 = dir(q, sides[s2]) + flip(r2, sides[s2]), mid = n1 + wrap(n2 - n1) / 2;
+          const x = angleAt(q[i], dir(q, sides[0]), dir(q, sides[1]), add(q[i], polar(mid), n.r));
+          if (x) { Object.assign(n, { c: q[i], a0: x.a0, sweep: x.sweep }); continue; }
+        }
+      }
+      if (m.th !== null) Object.assign(n, { c: C.v, a0: wrap(n.a0 + m.th) }); // moved or turned whole
+    }
+  }
+}
 // Reads the notes of a saved file: what cannot be read is left out
 export function readNotes(list) {
   const n = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
@@ -62,7 +139,7 @@ export function readNotes(list) {
 }
 
 // ---------- the tools ----------
-// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w), axis(), deselect(), toast(s), input }
+// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w), segs(w, r), axis(), deselect(), toast(s), input }
 export function makeNotes(ctx) {
   const { view } = ctx;
   let tool = null, pts = [], rays = null, cur = null, snap = null, square = false;
@@ -173,6 +250,10 @@ export function makeNotes(ctx) {
     square = sh;
     const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'angle' && !rays;
     snap = point ? ctx.catchAt(w) : null;
+    if (tool === 'dim' && pts.length === 1 && snap?.kind !== 'Corner') { // the square from the first point to a face wins over a midpoint or a point on it
+      const r = 11 / view.px(), f = perpendicular(pts[0], w, r, ctx.segs(w, r));
+      if (f) snap = f;
+    }
     cur = snap ? snap.p : w;
     redraw();
     return cur;

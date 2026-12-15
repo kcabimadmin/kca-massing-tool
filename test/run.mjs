@@ -44,6 +44,26 @@ test('annotations in plan', () => {
   assert.deepEqual(M.readOption(JSON.stringify(o)).notes.map(n => n.id), ['n1', 'n2', 'n3']); // what cannot be read is left out
   delete o.notes; assert.deepEqual(M.readOption(JSON.stringify(o)).notes, []); // files from before annotations
 });
+test('annotations follow the buildings', () => {
+  const seg = [[[E + 10, N], [E + 10, N + 50]]];
+  const f = NT.perpendicular([E, N + 20], [E + 10.2, N + 21], 2, seg); near(f.p[0], E + 10); near(f.p[1], N + 20); assert.equal(f.kind, 'Perpendicular');
+  assert.equal(NT.perpendicular([E, N + 80], [E + 10, N + 49], 2, seg), null); // the foot is past the end of the side
+  const mk = (id, p) => ({ id, name: id, base: 0, tiers: [{ ...M.newTier(p, 3, 'retail'), id: 't' + id }] });
+  const o = M.newOption(); o.buildings = [mk('A', rect(E, N, 10, 10)), mk('B', rect(E + 30, N, 10, 10))];
+  o.notes = [{ id: 'd1', type: 'dim', a: [E + 10, N + 5], b: [E + 30, N + 5], u: [1, 0], at: [E + 20, N + 15] }, // side to side
+    { id: 'd2', type: 'dim', a: [E + 30, N], b: [E + 40, N + 10], u: [0, 1], at: [E + 45, N] }, // along Y, both on B
+    { id: 'a1', type: 'angle', c: [E + 30, N], a0: 0, sweep: Math.PI / 2, r: 3 }, { id: 'x', type: 'dim', a: [E - 50, N], b: [E - 40, N], u: [1, 0], at: [E - 45, N - 5] }];
+  const was = structuredClone(o);
+  o.buildings[1].tiers[0].outline.points = rect(E + 35, N + 2, 10, 10); NT.followNotes(o, was); // B moved 5 east, 2 north
+  const [d1, d2, a1, x] = o.notes;
+  near(d1.a[0], E + 10); near(d1.b[0], E + 35); near(d1.b[1], N + 7); near(NT.dimLine(d1).len, Math.hypot(25, 2), 1e-9); // aligned: it measures point to point near(d2.a[0], E + 35); near(NT.dimLine(d2).len, 10); near(d2.at[0], E + 50);
+  near(a1.c[0], E + 35); near(a1.c[1], N + 2); near(a1.sweep, Math.PI / 2); assert.deepEqual(x, was.notes[3]);
+  const w2 = structuredClone(o), th = Math.PI / 6, c = Math.cos(th), s = Math.sin(th); // B turned 30° about its first corner
+  o.buildings[1].tiers[0].outline.points = rect(0, 0, 10, 10).map(([X, Y]) => [E + 35 + X * c - Y * s, N + 2 + X * s + Y * c]); NT.followNotes(o, w2);
+  near(o.notes[2].a0, th); near(NT.dimLine(o.notes[1]).len, 10); near(o.notes[1].u[0], -s); near(o.notes[1].u[1], c); // the Y dimension turns with B
+  const w3 = structuredClone(o), q = o.buildings[0].tiers[0].outline.points; q[1][0] += 4; q[2][0] += 4; NT.followNotes(o, w3); near(o.notes[0].a[0], E + 14); // a side of A pulled out: the end on it follows
+  const w4 = structuredClone(o); o.buildings[0].tiers[0].outline.points.splice(1, 0, [E + 7, N]); NT.followNotes(o, w4); near(o.notes[0].a[0], E + 14); // a corner added: it stays
+});
 test('ground floor zones', () => {
   const t = M.newTier(rect(E, N, 40, 20), 6, 'residential'), b = { id: 'b', name: 'B', base: 0, tiers: [t] }, r = M.defaultRules();
   t.groundZones.push({ id: 'z1', type: 'strip', side: 0, depth: 10, use: 'retail' });

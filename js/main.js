@@ -2,7 +2,7 @@ import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
 import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
-import { makeNotes, TOOLS as NOTES } from './notes.js';
+import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -28,7 +28,7 @@ const view = new View($('gl'), $('ov'));
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
-  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); },
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
   deselect: () => { if (sel) select(null); },
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
@@ -88,6 +88,7 @@ function commit(before) {
 // Strips stay on their side when corners come and go
 function follow(was) {
   for (const b of opt.buildings) { const w = was.buildings.find(x => x.id === b.id); if (w) for (const t of b.tiers) if (t.groundZones?.length) M.followSides(t, w.tiers.find(x => x.id === t.id)); }
+  followNotes(opt, was); // dimensions and angles on a volume go with it
 }
 const change = f => { const b = snapText(); f(); commit(b); };
 function step(from, to) {
