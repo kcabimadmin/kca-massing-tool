@@ -54,6 +54,7 @@
       <label>Angle <input id="da" inputmode="decimal" autocomplete="off"> °</label>
     </div>
     <button id="keep" aria-pressed="false" aria-label="Keep the height above" hidden><svg viewBox="0 0 10 12" aria-hidden="true"><path class="shackle" d="M2.5 6V3.5a2.5 2.5 0 0 1 5 0V6" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="1" y="5.5" width="8" height="6" rx="1" fill="currentColor"/></svg><span>Keep the height above</span></button>
+    <div id="rdim" hidden><label>Depth <input id="rdl" inputmode="decimal" autocomplete="off"> mm</label></div>
     <input id="len" inputmode="decimal" autocomplete="off" aria-label="Side length in millimetres" hidden>
     <input id="tag" inputmode="numeric" autocomplete="off" aria-label="Storeys of this volume" hidden>
     <input id="note" autocomplete="off" maxlength="500" aria-label="Text of the note" hidden>
@@ -72,6 +73,7 @@
     <section><h2>Figures</h2><div id="figs"></div></section>
     <section id="selbox"><h2 id="selh">Selected building</h2><div id="sel"></div></section>
     <section><h2>Buildings</h2><div id="list"></div></section>
+    <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
     <section><h2>Underlays</h2><div id="unders"></div></section>
   </aside>
 </main>
@@ -146,6 +148,7 @@
     <tr><td>Building with several volumes</td><td>the first click selects it whole, as a group in Revit: drag it, or use Move or Rotate, to take all of it. Click again to edit the volume on top, and press <kbd>Tab</kbd> to go down to the volume below; <kbd>Esc</kbd> goes back to the whole building. Drag the base to move the whole building, or an upper volume to move it on the base. The padlock beside its dot or label is <b>Keep the height above</b>: closed, the storeys change without moving the top of what stands on it. <kbd>Shift</kbd> while dragging the dot does the opposite of what the padlock says. <b>Split</b> makes each one a building again</td></tr>
     <tr><td>Ground floor</td><td>on the selected building: <b>Strip along a side</b> gives a band of another use, such as retail along the main street; click the side, then set its depth. <b>Draw a zone</b> draws any shape. Only the part inside the ground floor counts and the last zone wins where they meet; the rest keeps the building's use. A strip follows its side when you edit the outline. In plan, click a zone (or its row) to edit it: drag the inner edge of a strip or click its depth; move, stretch and add corners to a drawn zone as with a footprint. Delete removes the selected zone; Esc goes back to the building</td></tr>
     <tr><td>Clearance</td><td>tick it on the selected building, or on several at once, to see a free distance around its base, in plan and 3D. It turns red, with the real distance, when another building is inside it. Distances are from face to face: two clearances of 20,000 mm ask for 20,000 mm between the buildings, not 40,000</td></tr>
+    <tr><td>Restricted areas</td><td>ground where no building may go, listed on the right. <b>Setback from a line</b>: click a line of the underlay to take it whole (or click points along the boundary and press <kbd>Enter</kbd>), point to the side the setback goes, type its depth in mm, such as 30,000, and press <kbd>Enter</kbd>. <b>Draw an area</b>: any outline, such as an easement, a tunnel or a protected tree. Give each a name, such as "Rail setback 30 m". They are grey and hatched in plan and on the ground in 3D, and are not in the figures. Any volume inside one, also an overhang, turns red and is listed above the figures with how far it goes in; nothing is stopped. Buildings catch their edges while drawing. They are saved with the option, and <b>New</b> takes them with it. Click one in the list to show it; <kbd>Delete</kbd> removes it</td></tr>
     <tr><td>Side</td><td>drag it; it stays parallel. Double-click it to add a corner there</td></tr>
     <tr><td>Blue storeys</td><td>click them on the label of the selected volume, in plan or 3D, and type the number</td></tr>
     <tr><td>Blue dimension</td><td>click it and type the length. The highlighted side moves; <kbd>Tab</kbd> moves the other end instead</td></tr>

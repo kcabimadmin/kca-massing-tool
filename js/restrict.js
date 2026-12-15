@@ -1,0 +1,351 @@
+// Restricted areas: ground where no building may go (phase 0; Max, 15/12/2026). They are not buildings and
+// are not in the figures. Kept per option in opt.project.restricted until the project file exists (phase 1),
+// so a new option made from this one takes them. Real coordinates in metres.
+//   setback - name; line: the boundary, two points or more; side: 1 left of the line, -1 right; depth
+//   drawn   - name; points: any outline (an easement, a tunnel, a protected tree)
+// Any volume of a building inside one, also one that overhangs, is reported. Nothing is stopped.
+import { dist, unit, area, pieces, segDist, outlineOk, pathOk, innerPoint, overlap, bounds } from './geom.js';
+
+const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
+const num = v => mm.format(Math.round(v));
+
+export const TOOLS = ['setback', 'nobuild'];
+const GREY = '#4b5563', ON = '#1d4ed8', RED = '#dc2626', ARC = Math.PI / 18;
+let seq = 0;
+const rid = () => 'r' + Date.now().toString(36) + (seq++).toString(36);
+const add = (a, o, k = 1) => [a[0] + o[0] * k, a[1] + o[1] * k];
+const cross = (u, v) => u[0] * v[1] - u[1] * v[0];
+
+// ---------- geometry, kept apart so it can be tested ----------
+// The strip of a setback: everything within depth of the line, on its side. Where the line turns away
+// from the strip the corner is rounded, as a distance is the same all round a point.
+export function stripShape(r) {
+  const p = r.line, n = p.length, d = r.depth;
+  const off = i => { const u = unit(p[i], p[i + 1]); return [-u[1] * r.side * d, u[0] * r.side * d]; };
+  const far = [add(p[0], off(0))];
+  for (let i = 1; i < n - 1; i++) {
+    const u = unit(p[i - 1], p[i]), v = unit(p[i], p[i + 1]), c = cross(u, v), a = off(i - 1), b = off(i);
+    if (c * r.side > 1e-9) { // turning towards the strip: the two far edges meet
+      const t = cross([b[0] - a[0], b[1] - a[1]], v) / c;
+      far.push(add(add(p[i], a), u, t));
+    } else if (c * r.side < -1e-9) {
+      const a0 = Math.atan2(a[1], a[0]), turn = Math.atan2(c, u[0] * v[0] + u[1] * v[1]), m = Math.max(1, Math.ceil(Math.abs(turn) / ARC));
+      for (let k = 0; k <= m; k++) far.push(add(p[i], [Math.cos(a0 + turn * k / m), Math.sin(a0 + turn * k / m)], d));
+    } else far.push(add(p[i], b));
+  }
+  far.push(add(p[n - 1], off(n - 2)));
+  return [...p.map(q => [q[0], q[1]]), ...far.reverse()];
+}
+const shapes = new Map();
+export function shapeOf(r) {
+  if (r.type === 'drawn') return r.points;
+  const k = JSON.stringify([r.line, r.side, r.depth]);
+  if (!shapes.has(k)) { if (shapes.size > 200) shapes.clear(); shapes.set(k, stripShape(r)); }
+  return shapes.get(k);
+}
+// The side of the line a point is on: 1 left, -1 right, by the nearest piece of the line
+export function sideOf(line, w) {
+  let best = null;
+  for (let i = 0; i < line.length - 1; i++) { const d = segDist(w, line[i], line[i + 1]); if (!best || d < best.d) best = { d, i }; }
+  const a = line[best.i], u = unit(a, line[best.i + 1]);
+  return cross(u, [w[0] - a[0], w[1] - a[1]]) >= 0 ? 1 : -1;
+}
+// The buildings inside each restricted area: the ground they cover in it (m², every volume seen from above,
+// so an overhang counts) and, for a setback, how far past its edge the nearest part comes (metres from it)
+export function conflicts(buildings, list) {
+  const out = [];
+  for (const r of list || []) {
+    const s = shapeOf(r), box = bounds(s);
+    for (const b of buildings) {
+      const ts = b.tiers.filter(t => { const q = bounds(t.outline.points); return q[0] < box[2] && q[2] > box[0] && q[1] < box[3] && q[3] > box[1] && overlap(t.outline.points, s); });
+      if (!ts.length) continue;
+      const all = pieces([s, ...ts.map(t => t.outline.points)], f => f[0] && f.slice(1).some(Boolean)), a = all.reduce((x, q) => x + area(q), 0);
+      if (a < 0.01) continue;
+      const parts = ts.map(t => ({ t, pieces: pieces([s, t.outline.points], f => f[0] && f[1]) }));
+      let into = null;
+      if (r.type === 'setback') {
+        const near = Math.min(...all.flat().map(v => Math.min(...r.line.slice(1).map((q, i) => segDist(v, r.line[i], q)))));
+        into = Math.max(0, r.depth - near);
+      }
+      out.push({ r, b, area: a, into, parts });
+    }
+  }
+  return out;
+}
+// Reads the restricted areas of a saved file: what cannot be read is left out
+export function readRestricted(list) {
+  const n = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+  const p = q => Array.isArray(q) && q.length === 2 && q.every(v => n(v, -1e9, 1e9));
+  return (Array.isArray(list) ? list : []).filter(x => typeof x?.id === 'string' && typeof x.name === 'string' && !!x.name.trim() && x.name.length <= 80 && (
+    x.type === 'setback' ? Array.isArray(x.line) && x.line.length >= 2 && x.line.every(p) && pathOk(x.line, false) && (x.side === 1 || x.side === -1) && n(x.depth, 0.1, 500) && outlineOk(stripShape(x))
+    : x.type === 'drawn' && Array.isArray(x.points) && x.points.every(p) && outlineOk(x.points)));
+}
+const nextName = (list, s) => { let k = 1; while (list.some(r => r.name === `${s} ${k}`)) k++; return `${s} ${k}`; };
+
+// ---------- the tools and the panel ----------
+// ctx: { view, opt(), change(f), toast(s), hint(), done(), catchAt(w), segs(w, r), select(id), levels(b), panel, figs, box (the depth box), depth (its input) }
+export function makeRestrict(ctx) {
+  const { view } = ctx;
+  let tool = null, pts = [], cur = null, snap = null, pick = null, side = 1, siding = false, mouse = [0, 0];
+  let sel = null, focus = null, key = '', T = null, cache = { k: null, v: [] }, last = 30;
+  const list = () => ctx.opt().project.restricted || [];
+  const find = id => list().find(r => r.id === id);
+  const S = (p, z) => view.toScreen(p, z);
+  const plan = () => view.mode === 'plan';
+  const redraw = () => view.draw();
+  // Conflicts of the option as it stands, worked out once for each change
+  function hits() {
+    const k = JSON.stringify([list(), view.buildings.map(b => b.tiers.map(t => t.outline.points))]);
+    if (k !== cache.k) cache = { k, v: conflicts(view.buildings, list()) };
+    return cache.v;
+  }
+  const depth = () => { const v = Number(ctx.depth.value.replace(/[\s,]/g, '')); return ctx.depth.value.trim() && v >= 100 && v <= 500000 ? v / 1000 : null; };
+
+  // ---------- drawing ----------
+  function path(p, close) {
+    const g = view.g;
+    g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(...S(q)) : g.moveTo(...S(q)))); if (close) g.closePath();
+  }
+  function hatch(faces, colour, step = 8) { // diagonal lines inside the faces (screen points), which are the path already
+    const g = view.g, all = faces.flat(), xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+    const x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(view.w, Math.max(...xs)), y0 = Math.max(0, Math.min(...ys)), y1 = Math.min(view.h, Math.max(...ys)), d = y1 - y0;
+    if (x1 < x0 || y1 < y0) return;
+    g.save(); g.clip(); g.beginPath();
+    for (let x = Math.floor((x0 - d) / step) * step; x < x1; x += step) { g.moveTo(x, y1); g.lineTo(x + d, y0); }
+    g.strokeStyle = colour; g.lineWidth = 1; g.stroke(); g.restore();
+  }
+  function drawArea(r, on) {
+    const g = view.g, s = shapeOf(r), col = on ? ON : GREY;
+    path(s, true); g.fillStyle = 'rgba(107,114,128,.12)'; g.fill();
+    hatch([s.map(q => S(q))], on ? 'rgba(29,78,216,.45)' : 'rgba(75,85,99,.4)');
+    path(s, true); g.strokeStyle = col; g.lineWidth = on ? 2 : 1.2; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]);
+    if (r.type === 'setback') { path(r.line); g.strokeStyle = col; g.lineWidth = on ? 3 : 2; g.stroke(); } // the boundary it is measured from
+  }
+  function label(r) { // over the buildings, so it can be read
+    const s = shapeOf(r), c = S(innerPoint(s)), b = bounds(s.map(q => S(q)));
+    if (b[2] - b[0] > 50 && b[3] - b[1] > 14) view.text(r.name, ...c, { size: 11, colour: r.id === sel ? ON : GREY, bold: r.id === sel });
+  }
+  // Under the buildings, in plan
+  function under() { if (plan()) for (const r of list()) drawArea(r, r.id === sel); }
+  // Over them: where a building is inside, in red; in 3D through whatever is in front, as an overlap
+  function conflicts2d() {
+    const g = view.g;
+    for (const { b, parts } of hits()) {
+      const lv = !plan() && ctx.levels(b);
+      for (const { t, pieces: ps } of parts) {
+        let faces = ps.map(f => f.map(q => S(q)));
+        if (!plan()) {
+          if (!T) continue;
+          const l = lv.get(t.id); let behind = false;
+          const put = (q, z) => { const v = new T.Vector3(q[0] - view.o[0], q[1] - view.o[1], z).project(view.cam); if (v.z >= 1) behind = true; return [(v.x + 1) / 2 * view.w, (1 - v.y) / 2 * view.h]; };
+          faces = ps.flatMap(f => { const lo = f.map(q => put(q, l.from)), hi = f.map(q => put(q, l.to)); return [lo, hi, ...lo.map((q, i) => { const k = (i + 1) % lo.length; return [q, lo[k], hi[k], hi[i]]; })]; });
+          if (behind) continue;
+        }
+        g.beginPath();
+        for (const f of faces) { const a = f.reduce((s, q, i) => s + cross(q, f[(i + 1) % f.length]), 0), o = a < 0 ? [...f].reverse() : f; o.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); }
+        g.fillStyle = 'rgba(220,38,38,.35)'; g.fill();
+        hatch(faces, RED, 7);
+        if (plan()) { g.beginPath(); for (const f of faces) { f.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); } g.strokeStyle = RED; g.lineWidth = 2; g.stroke(); }
+      }
+    }
+  }
+  function preview() {
+    const g = view.g;
+    if (pick) { path(pick); g.strokeStyle = ON; g.lineWidth = 4; g.stroke(); }
+    if (siding) {
+      const d = depth() ?? last, s = stripShape({ line: pts, side, depth: d });
+      path(s, true); g.fillStyle = 'rgba(29,78,216,.12)'; g.fill(); g.strokeStyle = ON; g.lineWidth = 1.5; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]);
+      path(pts); g.lineWidth = 3; g.stroke();
+      return;
+    }
+    if (!pts.length) return;
+    const all = cur ? [...pts, cur] : pts;
+    if (tool === 'nobuild' && all.length > 2) { path(all, true); g.fillStyle = 'rgba(107,114,128,.15)'; g.fill(); }
+    path(all); g.strokeStyle = ON; g.lineWidth = 2; g.setLineDash([7, 4]); g.stroke(); g.setLineDash([]);
+    for (const q of pts) { const [x, y] = S(q); g.fillStyle = ON; g.fillRect(x - 3, y - 3, 6, 6); }
+  }
+  function draw() {
+    conflicts2d();
+    if (!plan()) return;
+    for (const r of list()) label(r);
+    if (tool) preview();
+    if (snap?.kind && !siding) view.marker(snap);
+  }
+  // On the ground in 3D, under the buildings: grey and hatched
+  let tex = null;
+  function build3d(three) {
+    T = three;
+    if (!list().length) return;
+    if (!tex) {
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = c.height = 32;
+      g.fillStyle = 'rgba(107,114,128,.22)'; g.fillRect(0, 0, 32, 32);
+      g.strokeStyle = 'rgba(55,65,81,.85)'; g.lineWidth = 2.5; g.beginPath();
+      for (const o of [-32, 0, 32]) { g.moveTo(o, 32); g.lineTo(o + 32, 0); }
+      g.stroke();
+      tex = new T.CanvasTexture(c); tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(1 / 3, 1 / 3); // a line every 3 m
+    }
+    const z = 0.03, at = q => [q[0] - view.o[0], q[1] - view.o[1]];
+    for (const r of list()) {
+      const s = shapeOf(r), m = new T.Mesh(new T.ShapeGeometry(new T.Shape(s.map(q => new T.Vector2(...at(q))))),
+        new T.MeshBasicMaterial({ map: tex, color: r.id === sel ? '#9db4f0' : '#ffffff', transparent: true, depthWrite: false, side: T.DoubleSide }));
+      m.position.z = z; m.renderOrder = -2;
+      const e = [];
+      s.forEach((q, i) => e.push(...at(q), z, ...at(s[(i + 1) % s.length]), z));
+      const l = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(e, 3)), new T.LineBasicMaterial({ color: r.id === sel ? ON : GREY }));
+      view.masses.add(m, l);
+    }
+  }
+
+  // ---------- placing ----------
+  function track(m, sh) {
+    mouse = m;
+    const w = view.toWorld(...m), r = 11 / view.px();
+    pick = null;
+    if (siding) { cur = w; snap = null; side = sideOf(pts, w); placeBox(); redraw(); return w; }
+    snap = ctx.catchAt(w);
+    if (tool === 'setback' && !pts.length && !sh && (snap?.kind === 'On line' || snap?.kind === 'Midpoint')) { // a line of the drawing, taken whole
+      const s = ctx.segs(w, r).filter(([a, b]) => segDist(snap.p, a, b) < 0.002 && dist(a, b) > 0.1).sort((x, y) => segDist(w, ...x) - segDist(w, ...y))[0];
+      if (s) pick = [s[0], s[1]];
+    }
+    cur = snap ? snap.p : w;
+    if (tool === 'nobuild' && pts.length > 2 && dist(S(cur), S(pts[0])) < 10) { cur = pts[0]; snap = { p: pts[0], kind: 'Close' }; }
+    redraw();
+    return cur;
+  }
+  function placeBox() {
+    const b = ctx.box;
+    b.style.left = Math.min(view.w - 220, mouse[0] + 20) + 'px'; b.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
+  }
+  function toSide() {
+    if (pts.length < 2 || !pathOk(pts, false)) return ctx.toast('The line cannot cross or touch itself.');
+    siding = true; pick = null; snap = null; side = sideOf(pts, cur || pts[0]);
+    ctx.depth.value = ''; ctx.depth.placeholder = fmtMm(last); ctx.box.hidden = false; placeBox();
+    ctx.depth.focus({ preventScroll: true });
+    redraw();
+  }
+  function make(r) {
+    const id = rid();
+    stop(); ctx.done(); // back to Select first, which clears the selection
+    ctx.change(() => { const p = ctx.opt().project; p.restricted = [...(p.restricted || []), { id, ...r }]; sel = id; focus = id; });
+  }
+  function placeStrip() {
+    const d = ctx.depth.value.trim() ? depth() : last;
+    if (d === null) return ctx.toast('The depth goes from 100 to 500,000 mm.');
+    const r = { type: 'setback', name: nextName(list(), 'Setback'), line: pts.map(q => [...q]), side, depth: d };
+    if (!outlineOk(stripShape(r))) return ctx.toast('At this depth the strip folds over itself at a sharp corner. Make it shallower, or draw the area instead.');
+    last = d; make(r);
+  }
+  function close() {
+    if (pts.length < 3) return ctx.toast('An area needs at least three corners.');
+    if (!outlineOk(pts)) return ctx.toast('The outline cannot cross or touch itself.');
+    make({ type: 'drawn', name: nextName(list(), 'Restricted area'), points: pts.map(q => [...q]) });
+  }
+  function click() {
+    if (siding) return placeStrip();
+    if (!cur) return;
+    if (pick) { pts = pick; pick = null; return toSide(); }
+    if (snap?.kind === 'Close') return close();
+    const l = pts[pts.length - 1];
+    if (l && dist(l, cur) < 0.001) return tool === 'setback' ? toSide() : close(); // the last point again: finished
+    if (!pathOk([...pts, cur], false)) return ctx.toast('The line cannot cross or touch itself.');
+    pts = [...pts, cur]; redraw();
+  }
+  function stop() { pts = []; cur = null; snap = null; pick = null; siding = false; ctx.box.hidden = true; if (document.activeElement === ctx.depth) ctx.depth.blur(); }
+  ctx.depth.addEventListener('input', redraw);
+  ctx.depth.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); placeStrip(); ctx.hint(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(); redraw(); ctx.hint(); }
+    else if (e.key.length === 1 && !/[0-9.,\s]/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault();
+  });
+
+  // ---------- panel ----------
+  // The list of restricted areas, and a warning above the figures for each building inside one
+  function refresh() {
+    const h = hits();
+    if (h.length) ctx.figs.prepend(Object.assign(document.createElement('div'), { className: 'warn', id: 'rwarn' }));
+    const w = ctx.figs.querySelector('#rwarn');
+    if (w) {
+      const b = Object.assign(document.createElement('b'), { textContent: '⚠︎ In restricted areas' });
+      w.replaceChildren(b, ...h.map(c => {
+        const go = Object.assign(document.createElement('button'), { textContent: 'Select' });
+        go.onclick = () => ctx.select(c.b.id);
+        const s = `${c.b.name} in ${c.r.name}: ${c.into !== null ? `${fmtMm(c.into)} mm past its edge, ` : ''}${num(c.area)} m²`;
+        const row = Object.assign(document.createElement('div'), { className: 'row' });
+        row.append(Object.assign(document.createElement('span'), { textContent: s }), go);
+        return row;
+      }), Object.assign(document.createElement('small'), { textContent: 'Move or reshape the building. Nothing is stopped; this only warns.' }));
+    }
+    const k = JSON.stringify([list(), sel, tool]);
+    if (k === key || ctx.panel.contains(document.activeElement)) return;
+    key = k;
+    const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+    const rows = list().map(r => {
+      const name = el('input', { value: r.name, maxLength: 80, className: 'rn', title: 'Name' });
+      name.onclick = e => e.stopPropagation();
+      name.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Escape') name.value = r.name; name.blur(); } };
+      name.onchange = () => { const v = name.value.trim(); if (v && v !== r.name) ctx.change(() => { find(r.id).name = v; }); else name.value = r.name; };
+      let size = el('span', { className: 'note', textContent: 'Drawn' });
+      if (r.type === 'setback') {
+        const d = el('input', { value: fmtMm(r.depth), inputMode: 'decimal', autocomplete: 'off', className: 'rd', title: 'Depth from the line, in mm' });
+        d.onclick = e => e.stopPropagation();
+        d.onfocus = () => d.select();
+        d.onkeydown = e => { if (e.key === 'Enter') d.blur(); else if (e.key === 'Escape') { d.value = fmtMm(r.depth); d.blur(); } };
+        d.onchange = () => {
+          const v = Number(d.value.replace(/[\s,]/g, ''));
+          if (!(v >= 100 && v <= 500000)) { d.value = fmtMm(r.depth); return ctx.toast('The depth goes from 100 to 500,000 mm.'); }
+          if (!outlineOk(stripShape({ ...r, depth: v / 1000 }))) { d.value = fmtMm(r.depth); return ctx.toast('At this depth the strip folds over itself at a sharp corner.'); }
+          last = v / 1000; ctx.change(() => { find(r.id).depth = v / 1000; });
+        };
+        size = el('span', { title: 'Depth from the line' }, d, ' mm');
+      }
+      const x = el('button', { textContent: '×', className: 'x', title: 'Remove this area' });
+      x.onclick = e => { e.stopPropagation(); removeId(r.id); };
+      const sw = el('span', { className: 'dot hatch' });
+      const row = el('tr', { className: r.id === sel ? 'on' : '', title: 'Click to show it on the drawing' }, el('td', {}, sw, name), el('td', {}, size), el('td', {}, x));
+      row.onclick = () => { sel = sel === r.id ? null : r.id; if (sel) ctx.select(null); refresh(); redraw(); if (view.mode === '3d') view.build3d(); ctx.hint(); };
+      return row;
+    });
+    const btn = (t, s, title) => { const b = el('button', { textContent: s, title }); b.setAttribute('aria-pressed', tool === t); b.onclick = () => { b.blur(); ctx.setTool(tool === t ? 'select' : t); }; return b; };
+    ctx.panel.replaceChildren(
+      ...(rows.length ? [el('table', { id: 'rtab' }, ...rows)] : [el('p', { className: 'note', textContent: 'None yet. Ground where no building may go: a setback from a boundary, an easement, a tunnel, a protected tree.' })]),
+      el('p', {}, btn('setback', 'Setback from a line', 'A strip a set depth in from a boundary, such as a railway'), ' ', btn('nobuild', 'Draw an area', 'Any outline where no building may go')),
+      ...(rows.length ? [el('p', { className: 'note', textContent: 'Not counted in the figures. A building inside one turns red.' })] : []));
+    if (focus) { const i = [...ctx.panel.querySelectorAll('tr')][list().findIndex(r => r.id === focus)]?.querySelector('.rn'); focus = null; if (i) { i.focus(); i.select(); } }
+  }
+  function removeId(id) {
+    if (sel === id) sel = null;
+    ctx.change(() => { const p = ctx.opt().project; p.restricted = (p.restricted || []).filter(r => r.id !== id); });
+  }
+
+  return {
+    TOOLS, under, draw, build3d, track, click, refresh,
+    hits,
+    segs: () => list().flatMap(r => { const s = shapeOf(r); return s.map((a, i) => [a, s[(i + 1) % s.length]]); }), // they catch while drawing
+    setTool(t) { stop(); tool = t; if (t) sel = null; key = ''; redraw(); },
+    key(k) {
+      if (!tool || siding) return false;
+      if (k === 'enter') { if (tool === 'setback' && pts.length >= 2) toSide(); else if (tool === 'nobuild' && pts.length) close(); return true; }
+      if (k === 'backspace' && pts.length) { pts = pts.slice(0, -1); redraw(); return true; }
+      return false;
+    },
+    esc() {
+      if (pts.length || siding) { stop(); redraw(); return true; }
+      if (sel && !tool) { sel = null; key = ''; refresh(); redraw(); if (view.mode === '3d') view.build3d(); return true; }
+      return false;
+    },
+    remove() { if (!sel || tool || !find(sel)) return false; removeId(sel); return true; },
+    drop() { if (sel) { sel = null; key = ''; redraw(); } },
+    hint() {
+      if (tool === 'setback') return siding ? 'Point to the side the setback goes, type its depth in mm, then Enter or click. Esc cancels.'
+        : !pts.length ? 'Click a line of the underlay to take it whole, or click points along the boundary. Shift+click puts a point on a line.'
+        : 'Click the next point along the boundary. Enter finishes the line; Backspace removes the last point.';
+      if (tool === 'nobuild') return !pts.length ? 'Click the first corner of the restricted area. It catches corners, midpoints and lines.'
+        : 'Click the next corner. Click the first corner or press Enter to close; Backspace removes the last one.';
+      const r = sel && find(sel);
+      if (r) return `${r.name} is selected. Rename it${r.type === 'setback' ? ' or change its depth' : ''} on the right; Delete removes it. Esc deselects.`;
+      return null;
+    },
+  };
+}

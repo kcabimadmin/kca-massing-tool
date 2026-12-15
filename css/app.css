@@ -28,10 +28,10 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #ov { cursor: default; } #ov.draw { cursor: crosshair; } #ov.grab { cursor: move; }
 #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 20px; padding: 5px 12px; background: rgba(255,255,255,.93); border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); pointer-events: none; }
 #xy { white-space: nowrap; font-variant-numeric: tabular-nums; }
-#dim { position: absolute; display: flex; gap: 10px; padding: 6px 8px; background: #fff; border: 1px solid var(--on); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15); pointer-events: none; font-size: 13px; }
+#dim, #rdim { position: absolute; display: flex; gap: 10px; padding: 6px 8px; background: #fff; border: 1px solid var(--on); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15); pointer-events: none; font-size: 13px; }
 #views { margin-left: 8px; min-height: 32px; border-radius: 4px; padding: 0 6px; font: inherit; } #vname { margin-left: 8px; width: 150px; } #vdel { margin-left: 4px; padding: 0 9px; }
 #dim.turn label:first-child { display: none; }
-#dim input { width: 76px; text-align: right; } #da { width: 56px !important; }
+#dim input, #rdim input { width: 76px; text-align: right; } #da { width: 56px !important; }
 #ov.side { cursor: pointer; }
 #len { position: absolute; width: 84px; text-align: center; transform: translate(-50%, -50%); border-color: var(--on); }
 #note { position: absolute; width: 220px; transform: translate(-50%, -50%); border-color: var(--on); }
@@ -68,6 +68,9 @@ aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover
 #ztab tr.on td { background: #dbeafe; } #ztab tr { cursor: pointer; }
 #ztab select { width: 108px; padding: 2px; } #ztab .zd { width: 64px; text-align: right; padding: 2px 4px; } #ztab td:nth-child(3) { text-align: right; } #ztab .x { padding: 0 7px; border: 0; color: var(--soft); }
 #clear { display: flex; align-items: center; justify-content: space-between; } #clear label { display: flex; align-items: center; gap: 6px; } #clear input[type=checkbox] { width: auto; margin: 0; } #bclear { width: 84px; text-align: right; }
+#rtab { width: 100%; border-collapse: collapse; margin-bottom: 6px; } #rtab td { padding: 2px; text-align: left; } #rtab tr { cursor: pointer; } #rtab tr.on td { background: #dbeafe; }
+#rtab td:first-child { display: flex; align-items: center; } #rtab .rn { width: 140px; padding: 2px 4px; } #rtab td:nth-child(2) { white-space: nowrap; text-align: right; } #rtab .rd { width: 64px; text-align: right; padding: 2px 4px; } #rtab .x { padding: 0 7px; border: 0; color: var(--soft); }
+.dot.hatch { flex: none; border: 1px solid #4b5563; background: repeating-linear-gradient(135deg, #4b5563 0 1px, #e5e7eb 1px 4px); }
 .hit, #figs.bad .homes b, #figs.bad .total td { color: #b91c1c; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .row input, .row select { width: 190px; }

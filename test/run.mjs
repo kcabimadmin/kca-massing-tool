@@ -6,6 +6,7 @@ import * as M from '../js/model.js';
 import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
 import * as NT from '../js/notes.js';
+import * as RS from '../js/restrict.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -277,6 +278,24 @@ test('snap order, square directions and stops', () => {
   near(alongRay([0, 5], [0, -1], [0.3, 0.2], 0.5, s, null).p[1], 0);
   near(alongRay([20, 30], [-1, 0], [0.3, 30], 0.5, [], [0, 0]).p[0], 0);
   near(alongRay([0, 0], [1, 0], [12.3456, 1], 0.5, [], null).p[0], 12.3);
+});
+test('restricted areas', () => {
+  const line = [[E, N], [E + 100, N]], up = { type: 'setback', line, side: 1, depth: 30 }, down = { ...up, side: -1 };
+  near(G.area(RS.stripShape(up)), 3000); assert.ok(RS.stripShape(up).every(q => q[1] >= N - 1e-9)); assert.ok(RS.stripShape(down).every(q => q[1] <= N + 1e-9)); // side 1 is left of the line
+  assert.equal(RS.sideOf(line, [E + 50, N + 3]), 1); assert.equal(RS.sideOf(line, [E + 50, N - 3]), -1);
+  const L = [[E, N], [E + 100, N], [E + 100, N + 100]]; // a corner turning left
+  near(G.area(RS.stripShape({ type: 'setback', line: L, side: 1, depth: 10 })), 100 * 10 + 90 * 10, 1e-6); // inside the turn the far edges meet
+  near(G.area(RS.stripShape({ type: 'setback', line: L, side: -1, depth: 10 })), 2000 + Math.PI * 100 / 4, 1); // outside it the corner is rounded
+  const mk = (id, p, over) => { const b = { id, name: id, base: 0, tiers: [M.newTier(p, 3, 'residential')] }; if (over) b.tiers.push(M.newTier(over, 2, 'residential', b.tiers[0].id)); return b; };
+  const list = [{ id: 'r1', name: 'Rail setback 30 m', ...up }, { id: 'r2', name: 'Tunnel', type: 'drawn', points: rect(E + 200, N, 20, 20) }];
+  const c = RS.conflicts([mk('A', rect(E + 10, N + 20, 20, 20)), mk('B', rect(E + 50, N + 40, 20, 20)), mk('C', rect(E + 205, N + 5, 5, 5))], list);
+  assert.deepEqual(c.map(x => [x.b.id, x.r.id]), [['A', 'r1'], ['C', 'r2']]); near(c[0].area, 200); near(c[0].into, 10); near(c[1].area, 25); assert.equal(c[1].into, null);
+  const o = RS.conflicts([mk('D', rect(E + 50, N + 35, 20, 20), rect(E + 50, N + 25, 20, 20))], list); near(o[0].area, 100); near(o[0].into, 5); // an overhang counts; the base is clear
+  assert.equal(RS.conflicts([mk('E', rect(E + 10, N + 30, 10, 10))], list).length, 0); // touching the edge is fine
+  const opt = M.newOption(); assert.deepEqual(opt.project.restricted, []);
+  opt.project.restricted = [...list, { id: 'r3', name: '', type: 'drawn', points: rect(E, N, 5, 5) }, { id: 'r4', name: 'X', type: 'setback', line, side: 2, depth: 5 }];
+  assert.deepEqual(M.readOption(JSON.stringify(opt)).project.restricted.map(r => r.id), ['r1', 'r2']); // what cannot be read is left out
+  delete opt.project.restricted; assert.deepEqual(M.readOption(JSON.stringify(opt)).project.restricted, []); // files from before
 });
 
 for (const f of process.argv.slice(2)) {

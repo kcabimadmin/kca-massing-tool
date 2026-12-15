@@ -3,6 +3,7 @@ import * as M from './model.js';
 import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
+import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -32,6 +33,13 @@ const notes = makeNotes({
   deselect: () => { if (sel) select(null); },
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
+// Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
+const restrict = makeRestrict({
+  view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
+  levels: b => M.tierLevels(b, rules()), panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
+});
+view.under = () => restrict.under(); view.ground3d = T => restrict.build3d(T);
 const rules = () => opt.project.rules;
 const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
 // The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
@@ -74,7 +82,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = notes.hint() ?? s;
+  $('hint').textContent = notes.hint() ?? restrict.hint() ?? s;
 }
 
 // ---------- history and autosave ----------
@@ -147,6 +155,7 @@ function figs() {
     both.onclick = () => { sel = x.a.id; more = [x.b.id]; tier = null; view.part = null; view.hot = -1; refresh(); };
     return el('div', { className: 'row' }, el('span', { textContent: `${x.a.name} and ${x.b.name}: ${num(x.gea)} m² GEA counted twice` }), both);
   }), el('small', { textContent: 'Move one of them, or select both and press Join if they are one building.' })));
+  restrict.refresh(); // buildings in restricted areas, and their list
 }
 // The clearance of one or several buildings: on or off, and its distance
 function clearRow(ids) {
@@ -292,6 +301,7 @@ function figRows(f) {
 function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
   const hit = new Map([...M.tooClose(opt.buildings).map(x => [x, 'Closer to another building than the clearance']), ...M.overlaps(opt.buildings).map(x => [x, 'Overlaps another building'])].flatMap(([x, s]) => [[x.a.id, s], [x.b.id, s]]));
+  for (const c of restrict.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, `Inside ${c.r.name}`);
   const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
   for (const b of opt.buildings) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
@@ -460,7 +470,7 @@ function mode(m) {
 }
 function select(id, tid = null, all = false) {
   if (id === sel && !more.length && isWhole() === all && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
-  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; if (id) notes.drop(); refresh();
+  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; if (id) { notes.drop(); restrict.drop(); } refresh();
 }
 // A click on a building: first the whole of it, if it has several volumes; then the volume clicked
 function clickSel(id, tid) {
@@ -531,7 +541,7 @@ function split() {
 }
 // Delete key: the selected corner if there is one, else the building
 function removeKey() {
-  if (notes.remove()) return hint();
+  if (notes.remove() || restrict.remove()) return hint();
   const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1, s = zoneOf();
   if (s && i < 0) { zsel = null; view.part = null; return change(() => { s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
   if (s) {
@@ -580,7 +590,7 @@ function paste(src, w = null) {
 
 // ---------- drawing ----------
 function setTool(t, id = null, zone = null) { // id: the building a new volume goes on
-  if ((t === 'draw' || NOTES.includes(t)) && view.mode === '3d') mode('plan');
+  if ((t === 'draw' || NOTES.includes(t) || RESTRICT.includes(t)) && view.mode === '3d') mode('plan');
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
   if (t === 'select' && zoneFor && !sel) { sel = zoneFor.b; tier = zoneFor.t; }
@@ -590,7 +600,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move'); $('rotate').setAttribute('aria-pressed', t === 'rotate');
   for (const n of NOTES) $(noteBtn[n]).setAttribute('aria-pressed', t === n);
-  notes.setTool(NOTES.includes(t) ? t : null); $('nshow').setAttribute('aria-pressed', notes.shown);
+  notes.setTool(NOTES.includes(t) ? t : null); restrict.setTool(RESTRICT.includes(t) ? t : null); if (RESTRICT.includes(t)) sel = null; $('nshow').setAttribute('aria-pressed', notes.shown);
   $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = shifting(t) ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
@@ -606,6 +616,7 @@ function nearSegs(p, r, skip) {
     if (!skip?.has(t.id)) out.push(...edges(t.outline.points));
     if (!t.on && !skip?.has(t.id)) for (const z of t.groundZones || []) if (!skip?.has(z.id)) out.push(...edges(M.zoneShape(t, z))); // ground floor zones catch too
   }
+  out.push(...restrict.segs()); // and the edges of restricted areas, to draw up to them
   return out;
 }
 const ortho = () => orthoOn !== shift;
@@ -675,6 +686,7 @@ function polar(w, r, from, first, segs) {
 }
 function track() {
   if (NOTES.includes(tool)) { if (view.mode === 'plan') { coords(notes.track(mouse, shift)); hint(); } return; }
+  if (RESTRICT.includes(tool)) { if (view.mode === 'plan') { coords(restrict.track(mouse, shift)); hint(); } return; }
   if (tool === 'move') return trackMove();
   if (tool === 'rotate') return trackRotate();
   if (view.mode !== 'plan' || tool !== 'draw') return;
@@ -1077,7 +1089,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { notes.draw(); placeKeep(); };
+view.after = () => { restrict.draw(); notes.draw(); placeKeep(); };
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 
@@ -1215,6 +1227,7 @@ function down(e) {
   if (pickAxis) { e.preventDefault(); return pickPoint(); }
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
   if (NOTES.includes(tool)) { e.preventDefault(); shift = e.shiftKey; notes.track(mouse, shift); notes.click(); return hint(); }
+  if (RESTRICT.includes(tool)) { e.preventDefault(); shift = e.shiftKey; restrict.track(mouse, shift); restrict.click(); return hint(); }
   if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : tool === 'rotate' ? placeRotate(e) : place(); }
   document.activeElement?.blur?.();
   const h = under(), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
@@ -1361,7 +1374,7 @@ addEventListener('keydown', e => {
   if (k === 'escape') {
     if (drag) return endDrag(false);
     if (inField) return e.target.blur();
-    if (notes.esc()) return hint();
+    if (notes.esc() || restrict.esc()) return hint();
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
     if (busy()) return refresh();
@@ -1375,6 +1388,7 @@ addEventListener('keydown', e => {
     return select(null);
   }
   if (inField || e.altKey) return;
+  if (RESTRICT.includes(tool) && restrict.key(k)) { e.preventDefault(); return hint(); }
   if (tool === 'rotate' && sel && !rt && k === 'enter' && !inField) { e.preventDefault(); return rotateMiddle(); }
   if (pts.length || busy()) {
     if (k === 'enter') { e.preventDefault(); return rt ? typed() && placeRotate() : mv ? typed() && placeMove() : typed() ? place() : finish(); }

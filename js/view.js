@@ -371,6 +371,7 @@ export class View {
     if (!this.rules) return;
     this.findHits();
     this.auras3d();
+    this.ground3d?.(T); // restricted areas, on the ground
     for (const b of this.buildings) {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
@@ -474,6 +475,7 @@ export class View {
     this.masses.visible = false;
     this.r.render(this.scene, c);
     this.texts();
+    this.under?.(); // restricted areas, under the buildings
     this.labels = [];
     this.findHits();
     this.auras2d();
