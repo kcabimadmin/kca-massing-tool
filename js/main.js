@@ -1,6 +1,6 @@
 import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit, TOL } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, within, overlap, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit, TOL } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
@@ -24,7 +24,7 @@ const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
 let picked = null; // the saved view just picked, until the camera moves
 let pickAxis = null; // the points clicked to take the main direction from the drawing
-let zsel = null; // the ground floor zone being edited, of the selected volume
+let zsel = null; // the ground floor zone or courtyard being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
@@ -93,7 +93,7 @@ function hint() {
   else if (view.mode === '3d' && !view.foot && !isWhole()) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw' && siting) s = !pts.length ? 'Click a line of the underlay to follow the site boundary round, or click its first corner. Shift+click starts on a line without following it.'
     : 'Click the next corner of the site boundary. Click the first corner, or press Enter to close it with a straight side. Backspace removes the last corner.';
-  else if (tool === 'draw') s = !pts.length && zoneFor ? 'Click the first corner of the zone. Only the part inside the ground floor counts.' : !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
+  else if (tool === 'draw') s = !pts.length && zoneFor ? zoneFor.court ? 'Click the first corner of the courtyard. It goes through every storey of this volume.' : 'Click the first corner of the zone. Only the part inside the ground floor counts.' : !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
@@ -121,7 +121,7 @@ function commit(before) {
 }
 // Strips stay on their side when corners come and go
 function follow(was) {
-  for (const b of opt.buildings) { const w = was.buildings.find(x => x.id === b.id); if (w) for (const t of b.tiers) if (t.groundZones?.length) M.followSides(t, w.tiers.find(x => x.id === t.id)); }
+  for (const b of opt.buildings) { const w = was.buildings.find(x => x.id === b.id); if (w) for (const t of b.tiers) if (t.groundZones?.length || t.courts?.length) M.followSides(t, w.tiers.find(x => x.id === t.id)); }
   followNotes(opt, was); // dimensions and angles on a volume go with it
 }
 const change = f => { const b = snapText(); f(); commit(b); };
@@ -257,7 +257,7 @@ function selPanel() {
     add.onclick = () => setTool('draw', id); cut.onclick = split;
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('table', { id: 'bfig' }),
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('div', { id: 'courts' }), el('table', { id: 'bfig' }),
       el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', el('span', { id: 'bpin' }), ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
@@ -274,7 +274,23 @@ function selPanel() {
     }));
   }
   if (!t.on && !$('zones').contains(document.activeElement)) zonesPanel(b, t);
+  courtsPanel(b, t);
   $('bfig').replaceChildren(...(many ? [line2('Total storeys', M.storeysOf(b))] : []), line2('Height', `${fmtMm(M.heightOf(b, rules()))} mm`), ...figRows(f));
+}
+// Courtyards of the selected volume: holes through all its storeys
+function courtsPanel(b, t) {
+  const id = b.id, tid = t.id, list = M.courtsOf(t), p = $('courts');
+  p.hidden = isWhole();
+  const rows = list.map((z, k) => {
+    const x = el('button', { textContent: '×', className: 'x', title: 'Remove this courtyard' });
+    x.onclick = () => change(() => { const q = find(id).tiers.find(v => v.id === tid); q.courts = q.courts.filter(v => v.id !== z.id); if (zsel === z.id) zsel = null; });
+    const row = el('tr', { className: z.id === zsel ? 'on' : '', title: 'Click to edit this courtyard on the drawing' }, el('td', { textContent: `Courtyard ${k + 1}` }), el('td', { textContent: num(area(z.points)) }), el('td', {}, x));
+    row.onclick = e => { if (!e.target.closest('button') && view.mode === 'plan') pickZone(z.id === zsel ? null : z.id); };
+    return row;
+  });
+  const draw = el('button', { textContent: 'Draw a courtyard', title: 'A hole through every storey of this volume. A volume above stays whole and roofs it' });
+  draw.onclick = () => { draw.blur(); if (view.mode !== 'plan') mode('plan'); setTool('draw', null, { b: id, t: tid, court: true }); };
+  p.replaceChildren(el('h3', { textContent: 'Courtyards' }), ...(rows.length ? [el('table', { id: 'ctab' }, el('tr', {}, ...['', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows)] : []), el('p', {}, draw));
 }
 // Ground floor zones of the selected volume
 function zonesPanel(b, t) {
@@ -597,9 +613,9 @@ function split() {
 function removeKey() {
   if (notes.remove() || site.remove() || restrict.remove()) return hint();
   const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1, s = zoneOf();
-  if (s && i < 0) { zsel = null; view.part = null; return change(() => { s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
+  if (s && i < 0) { zsel = null; view.part = null; return change(() => { if (s.court) s.t.courts = s.t.courts.filter(q => q !== s.z); else s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
   if (s) {
-    if (p.length < 4) return toast('A zone needs at least three corners.');
+    if (p.length < 4) return toast(`A ${s.court ? 'courtyard' : 'zone'} needs at least three corners.`);
     const q = p.filter((_, k) => k !== i);
     if (!outlineOk(q)) return toast('Without this corner the zone would cross or touch itself.');
     view.part = null; view.hot = -1; change(() => { s.z.points = q; }); return hint();
@@ -671,6 +687,7 @@ function nearSegs(p, r, skip) {
   for (const u of underlays) if (u.on) out.push(...u.near(p, r));
   for (const b of opt.buildings) for (const t of b.tiers) {
     if (!skip?.has(t.id)) out.push(...edges(t.outline.points));
+    if (!skip?.has(t.id)) for (const z of t.courts || []) if (!skip?.has(z.id)) out.push(...edges(z.points)); // courtyards catch too
     if (!t.on && !skip?.has(t.id)) for (const z of t.groundZones || []) if (!skip?.has(z.id)) out.push(...edges(M.zoneShape(t, z))); // ground floor zones catch too
   }
   out.push(...restrict.segs()); // and the edges of restricted areas, to draw up to them
@@ -796,6 +813,14 @@ function finish() {
   if (zoneFor) {
     const b = find(zoneFor.b), t = b?.tiers.find(x => x.id === zoneFor.t);
     if (!t) return setTool('select');
+    if (zoneFor.court) {
+      if (!within(p, t.outline.points)) return toast('A courtyard has to be inside the outline of its volume.');
+      if (M.courtsOf(t).some(z => overlap(p, z.points))) return toast('Two courtyards cannot overlap. Make this one apart, or edit the other.');
+      const before = snapText(), id = M.zoneId();
+      t.courts ??= []; t.courts.push({ id, points: p });
+      stopDraw(); commit(before); setTool('select'); zsel = id; refresh();
+      return toast(`Courtyard of ${num(area(p))} m², through all ${t.storeys} storeys of this volume.`);
+    }
     if (!M.zoneParts({ ...t, groundZones: [{ id: 'x', type: 'drawn', points: p, use: 'retail' }] }).parts[0].area) return toast('The zone has to be at least in part inside the ground floor.');
     const before = snapText();
     const id = M.zoneId();
@@ -959,7 +984,7 @@ function rotatedBy(c, deg) {
   const ids = movers(), r = deg * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
   const f = q => [c[0] + (q[0] - c[0]) * cs - (q[1] - c[1]) * sn, c[1] + (q[0] - c[0]) * sn + (q[1] - c[1]) * cs];
   return opt.buildings.map(b => (b.tiers.some(t => ids.has(t.id)) ? { ...b, tiers: b.tiers.map(t => (ids.has(t.id) ? { ...t, outline: { ...t.outline, points: t.outline.points.map(f) },
-    groundZones: (t.groundZones || []).map(z => (z.type === 'drawn' ? { ...z, points: z.points.map(f) } : z)) } : t)) } : b));
+    groundZones: (t.groundZones || []).map(z => (z.type === 'drawn' ? { ...z, points: z.points.map(f) } : z)), courts: (t.courts || []).map(z => ({ ...z, points: z.points.map(f) })) } : t)) } : b));
 }
 function showTurn(deg) { // the angle box beside the cursor, ready to type
   const d = $('dim');
@@ -1029,7 +1054,9 @@ function rotateMiddle() { // Enter before the centre: about the middle of what t
 // The selected ground floor zone, in plan only
 function zoneOf() {
   if (!zsel || more.length || view.mode !== 'plan' || tool !== 'select') return null;
-  const t = act(find(sel)), z = !t?.on && t?.groundZones.find(q => q.id === zsel);
+  const t = act(find(sel)), c = t && M.courtsOf(t).find(q => q.id === zsel);
+  if (c) return { t, z: c, strip: false, court: true };
+  const z = !t?.on && t?.groundZones.find(q => q.id === zsel);
   return z ? { t, z, strip: z.type === 'strip' } : null;
 }
 // What the handles change: a drawn zone, a strip (its inner edge sets the depth) or the volume
@@ -1048,8 +1075,10 @@ function edited() {
   };
 }
 view.zoneEdit = () => { const s = zoneOf(); return s && { points: edited().points, strip: s.strip }; };
-function zoneAt(w) { // the zone under a point of the selected volume: the later one wins
-  const t = act(find(sel)), z = t && !t.on && view.zones(t);
+function zoneAt(w) { // the courtyard or zone under a point of the selected volume: the later zone wins
+  const t = act(find(sel)), c = t && M.courtsOf(t).find(q => inside(w, q.points));
+  if (c) return c;
+  const z = t && !t.on && view.zones(t);
   return z ? [...z.parts].reverse().find(q => q.pieces.some(f => inside(w, f)))?.z ?? null : null;
 }
 function pickZone(id) { zsel = id; view.part = null; view.hot = -1; refresh(); }

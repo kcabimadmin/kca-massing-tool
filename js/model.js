@@ -2,7 +2,8 @@
 //   project  - rules snapshot; becomes the separate project file in phase 1
 //   building - name, base level, stack of tiers
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
-//              floorHeights (null = project heights), groundZones (uses on part of the ground floor)
+//              floorHeights (null = project heights), groundZones (uses on part of the ground floor),
+//              courts (courtyards: holes through every storey of the volume, [{ id, points }])
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 import { readNotes } from './notes.js';
@@ -40,7 +41,7 @@ const uid = p => p + Date.now().toString(36) + (seq++).toString(36);
 
 export const zoneId = () => uid('z');
 export const newTier = (points, storeys, use, on = null) =>
-  ({ id: uid('t'), on, outline: { type: 'drawn', points }, storeys, use, floorHeights: null, groundZones: [] });
+  ({ id: uid('t'), on, outline: { type: 'drawn', points }, storeys, use, floorHeights: null, groundZones: [], courts: [] });
 export function newBuilding(opt, points, storeys, use) {
   const used = new Set(opt.buildings.map(b => b.name));
   let n = 1;
@@ -57,6 +58,7 @@ export function copyBuilding(opt, src, dx, dy) {
   for (const t of tiers) {
     t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
     for (const z of t.groundZones || []) { z.id = zoneId(); if (z.type === 'drawn') z.points = z.points.map(([x, y]) => [x + dx, y + dy]); }
+    for (const z of t.courts || []) { z.id = zoneId(); z.points = z.points.map(([x, y]) => [x + dx, y + dy]); }
   }
   return { ...structuredClone(src), id: b.id, name: b.name, tiers };
 }
@@ -167,11 +169,26 @@ export function zoneShape(t, z) {
   const i = [-u[1] * s * z.depth, u[0] * s * z.depth]; // inwards
   return [a, b, [b[0] + i[0], b[1] + i[1]], [a[0] + i[0], a[1] + i[1]]];
 }
-// The ground floor by use: each zone's own pieces, and the rest
+// ---------- courtyards ----------
+// A courtyard is a hole through every storey of its volume. Only the part inside the outline counts.
+export const courtsOf = t => t.courts || [];
+// The floor of a volume without its courtyards, as pieces; null when it has none
+export function solidPieces(t) {
+  const c = courtsOf(t);
+  return c.length ? pieces([t.outline.points, ...c.map(z => z.points)], f => f[0] && !f.slice(1).some(Boolean)) : null;
+}
+export function netArea(t) {
+  const s = solidPieces(t);
+  return s ? s.reduce((a, q) => a + area(q), 0) : area(t.outline.points);
+}
+// Courtyards that are wholly inside the outline and apart from each other, so they can be cut as holes
+export const cleanCourts = t => courtsOf(t).every((z, i) => within(z.points, t.outline.points) && courtsOf(t).every((w, j) => j <= i || !overlap(z.points, w.points)));
+
+// The ground floor by use: each zone's own pieces, and the rest. Courtyards take their part from every zone.
 export function zoneParts(t) {
-  const zs = t.on ? [] : t.groundZones || [], all = [t.outline.points, ...zs.map(z => zoneShape(t, z))];
+  const zs = t.on ? [] : t.groundZones || [], all = [t.outline.points, ...zs.map(z => zoneShape(t, z)), ...courtsOf(t).map(z => z.points)];
   const parts = zs.map((z, k) => { const p = pieces(all, f => f[0] && f[k + 1] && !f.slice(k + 2).some(Boolean)); return { z, use: z.use, pieces: p, area: p.reduce((s, q) => s + area(q), 0) }; });
-  const total = area(t.outline.points), used = parts.reduce((s, q) => s + q.area, 0);
+  const total = netArea(t), used = parts.reduce((s, q) => s + q.area, 0);
   return { parts, rest: Math.max(0, total - used) };
 }
 // After an edit that adds or takes away corners, each strip stays on the side that matches its old one:
@@ -182,7 +199,7 @@ export function followSides(t, old) {
   if (old.outline.points.length === t.outline.points.length) {
     const p = old.outline.points, q = t.outline.points, d = [q[0][0] - p[0][0], q[0][1] - p[0][1]];
     if ((d[0] || d[1]) && q.every((v, i) => Math.abs(v[0] - p[i][0] - d[0]) < 1e-9 && Math.abs(v[1] - p[i][1] - d[1]) < 1e-9))
-      for (const z of t.groundZones || []) { const w = old.groundZones?.find(x => x.id === z.id); if (z.type === 'drawn' && w?.points) z.points = w.points.map(v => [v[0] + d[0], v[1] + d[1]]); }
+      for (const z of [...(t.groundZones || []), ...courtsOf(t)]) { const w = [...(old.groundZones || []), ...(old.courts || [])].find(x => x.id === z.id); if (z.type !== 'strip' && w?.points) z.points = w.points.map(v => [v[0] + d[0], v[1] + d[1]]); }
     return;
   }
   const p = old.outline.points, q = t.outline.points, mid = (r, i) => { const a = r[i], b = r[(i + 1) % r.length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
@@ -208,7 +225,7 @@ export function figures(buildings, rules) {
     u.nia += use === 'parking' ? 0 : use === 'residential' ? a * (ground ? r.niaResidentialGround : r.niaResidential) : a * r.niaOther;
   };
   for (const b of buildings) for (const t of b.tiers) {
-    const a = area(t.outline.points);
+    const a = netArea(t);
     if (t.on) { add(t.use, a * t.storeys, false); continue; }
     footprint += a;
     const { parts, rest } = t.groundZones?.length ? zoneParts(t) : { parts: [], rest: a };
@@ -306,6 +323,8 @@ export function readOption(text) {
       if (t.outline?.type !== 'drawn' || !Array.isArray(p) ||
           !p.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) || !outlineOk(p)) fail();
       if (!Array.isArray(t.groundZones)) t.groundZones = [];
+      if (t.courts !== undefined && !Array.isArray(t.courts)) fail();
+      for (const z of t.courts || []) if (typeof z?.id !== 'string' || !Array.isArray(z.points) || !z.points.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) || !outlineOk(z.points)) fail();
       for (const z of t.groundZones) if (typeof z?.id !== 'string' || !useOf(z.use) || !(z.type === 'strip' ? Number.isInteger(z.side) && z.side >= 0 && z.side < p.length && num(z.depth, 0.1, 500)
         : z.type === 'drawn' && Array.isArray(z.points) && z.points.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) && outlineOk(z.points))) fail();
       t.groundZones = t.groundZones.map(z => (z.type === 'strip' ? { id: z.id, type: 'drawn', points: zoneShape(t, z), use: z.use, ...(z.pinned ? { pinned: true } : {}) } : z)); // strips are no longer offered: drawn zones from now on

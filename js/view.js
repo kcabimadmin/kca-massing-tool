@@ -3,7 +3,7 @@
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat, around, inside, onEdge } from './geom.js';
-import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, overlaps, tooClose, clearOf } from './model.js';
+import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, overlaps, tooClose, clearOf, courtsOf, cleanCourts, solidPieces } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -275,7 +275,7 @@ export class View {
   }
   zones(t) { // zoneParts, kept while the volume does not change
     if (t.on || !t.groundZones?.length) return null;
-    const k = JSON.stringify([t.outline.points, t.groundZones]);
+    const k = JSON.stringify([t.outline.points, t.groundZones, t.courts]);
     if (!this.zoneCache.has(k)) { if (this.zoneCache.size > 300) this.zoneCache.clear(); this.zoneCache.set(k, zoneParts(t)); }
     return this.zoneCache.get(k);
   }
@@ -378,7 +378,13 @@ export class View {
         const l = lv.get(t.id), sel = b.id === this.sel || this.also.includes(b.id);
         let p = t.outline.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]);
         if (signedArea(p) < 0) p = p.reverse();
-        const g = new T.ExtrudeGeometry(new T.Shape(p.map(q => new T.Vector2(q[0], q[1]))), { depth: l.to - l.from, bevelEnabled: false });
+        const loc = r => r.map(q => [q[0] - this.o[0], q[1] - this.o[1]]), cs = courtsOf(t).map(z => loc(z.points)), depth = l.to - l.from;
+        let g;
+        if (!cs.length || cleanCourts(t)) {
+          const s = new T.Shape(p.map(q => new T.Vector2(q[0], q[1])));
+          for (const c of cs) s.holes.push(new T.Path((signedArea(c) > 0 ? [...c].reverse() : c).map(q => new T.Vector2(q[0], q[1])))); // a hole runs the other way round
+          g = new T.ExtrudeGeometry(s, { depth, bevelEnabled: false });
+        } else g = View.join(solidPieces(t).map(q => { const r = loc(q); return new T.ExtrudeGeometry(new T.Shape((signedArea(r) < 0 ? r.reverse() : r).map(v => new T.Vector2(v[0], v[1]))), { depth, bevelEnabled: false }); })); // a courtyard past the edge: the pieces left
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
@@ -395,6 +401,7 @@ export class View {
         const e = [];
         for (const z of l.floors) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
         for (const q of p) e.push(q[0], q[1], l.from, q[0], q[1], l.to);
+        for (const c of cs) { for (const z of l.floors) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.from, q[0], q[1], l.to); }
         const eg = new T.BufferGeometry();
         eg.setAttribute('position', new T.Float32BufferAttribute(e, 3));
         this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : 0.6 })));
@@ -588,6 +595,16 @@ export class View {
       }
     }
   }
+  // Extrusions in one geometry, for one mesh: they have no index, so their arrays follow on
+  static join(list) {
+    const g = new T.BufferGeometry();
+    for (const k of ['position', 'normal', 'uv']) g.setAttribute(k, new T.Float32BufferAttribute(list.flatMap(q => [...q.getAttribute(k).array]), k === 'uv' ? 2 : 3));
+    return g;
+  }
+  holes(t) { // the courtyards of a volume, added to the path just traced
+    const g = this.g;
+    for (const c of courtsOf(t)) { c.points.forEach((q, i) => { const [x, y] = this.toScreen(q); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
+  }
   trace(p, close) {
     const g = this.g;
     g.beginPath();
@@ -598,10 +615,10 @@ export class View {
     const g = this.g, sel = b.id === this.sel || this.also.includes(b.id);
     for (const t of b.tiers) {
       const p = t.outline.points, col = useOf(t.use).colour;
-      this.trace(p, true);
-      g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill();
+      this.trace(p, true); this.holes(t);
+      g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill('evenodd');
       g.globalAlpha = 1;
-      if (this.zones2d(t, sel)) this.trace(p, true); // the zones leave their own path behind
+      if (this.zones2d(t, sel)) { this.trace(p, true); this.holes(t); } // the zones leave their own path behind
       g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
       if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; }
       g.stroke();
