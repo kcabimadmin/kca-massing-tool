@@ -29,6 +29,18 @@ test('clearance between buildings', () => {
   const o = M.newOption(); o.buildings = [mk('A', a, on(20))]; assert.equal(M.readOption(JSON.stringify(o)).buildings[0].clearance.m, 20);
   o.buildings[0].clearance = { on: true, m: -1 }; assert.throws(() => M.readOption(JSON.stringify(o)));
 });
+test('ground floor zones', () => {
+  const t = M.newTier(rect(E, N, 40, 20), 6, 'residential'), b = { id: 'b', name: 'B', base: 0, tiers: [t] }, r = M.defaultRules();
+  t.groundZones.push({ id: 'z1', type: 'strip', side: 0, depth: 10, use: 'retail' });
+  let f = M.figures([b], r); near(f.byUse.retail.gea, 400); near(f.byUse.residential.gea, 4400); near(f.byUse.retail.nia, 340); near(f.byUse.residential.nia, 400 * 0.5 + 4000 * 0.75); near(f.footprint, 800);
+  t.groundZones.push({ id: 'z2', type: 'strip', side: 3, depth: 10, use: 'community' }); f = M.figures([b], r); near(f.byUse.retail.gea, 300); near(f.byUse.community.gea, 200); near(f.byUse.residential.gea, 4300); // the later one wins
+  t.groundZones.push({ id: 'z3', type: 'drawn', points: rect(E + 35, N + 15, 10, 10), use: 'retail' }); f = M.figures([b], r); near(f.byUse.retail.gea, 325); near(f.total.gea, 4800);
+  near(M.figures([{ ...b, tiers: [{ ...t, outline: { type: 'drawn', points: [...t.outline.points].reverse() }, groundZones: [{ id: 'q', type: 'strip', side: 2, depth: 5, use: 'retail' }] }] }], r).byUse.retail.gea, 200); // drawn the other way round
+  const old = structuredClone(t); t.outline.points = [[E, N], [E + 20, N], [E + 20, N - 3], [E + 40, N - 3], [E + 40, N + 20], [E, N + 20]]; M.followSides(t, old); assert.equal(t.groundZones[0].side, 0); assert.equal(t.groundZones[1].side, 5);
+  const o = M.newOption(); o.buildings = [b]; assert.equal(M.readOption(JSON.stringify(o)).buildings[0].tiers[0].groundZones.length, 3);
+  o.buildings[0].tiers[0].groundZones[0].side = 9; assert.throws(() => M.readOption(JSON.stringify(o)));
+  const k = G.pieces([rect(E, N, 10, 10), rect(E + 5, N, 10, 10), rect(E + 2, N + 2, 2, 2)], f => (f[0] || f[1]) && !f[2]); near(k.reduce((s, p) => s + G.area(p), 0), 146, 1e-6);
+});
 test('the area two outlines share', () => {
   const a = rect(E, N, 10, 10), u = [[0, 0], [12, 0], [12, 10], [8, 10], [8, 4], [4, 4], [4, 10], [0, 10]].map(([x, y]) => [E + x, N + y]);
   near(sum(G.shared(a, rect(E + 6, N + 7, 10, 10))), 12, 1e-5); near(sum(G.shared(a, rect(E + 2, N + 2, 3, 3))), 9, 1e-5);

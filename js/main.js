@@ -14,6 +14,7 @@ let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let mv = null; // Move, once its first point is clicked: { p, z, angles }
+let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
@@ -33,10 +34,11 @@ function hint() {
   if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
     : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
   else if (view.mode === '3d' && !view.foot) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
-  else if (tool === 'draw') s = !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
+  else if (tool === 'draw') s = !pts.length && zoneFor ? 'Click the first corner of the zone. Only the part inside the ground floor counts.' : !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
+  else if (zoneAsk) s = 'Click the side the strip runs along. Esc cancels.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
@@ -45,9 +47,14 @@ function hint() {
 // ---------- history and autosave ----------
 function commit(before) {
   if (before === snapText()) return;
+  follow(JSON.parse(before));
   undo.push(before); if (undo.length > 200) undo.shift();
   redo = [];
   refresh();
+}
+// Strips stay on their side when corners come and go
+function follow(was) {
+  for (const b of opt.buildings) { const w = was.buildings.find(x => x.id === b.id); if (w) for (const t of b.tiers) if (t.groundZones?.length) M.followSides(t, w.tiers.find(x => x.id === t.id)); }
 }
 const change = f => { const b = snapText(); f(); commit(b); };
 function step(from, to) {
@@ -177,7 +184,7 @@ function selPanel() {
     add.onclick = () => setTool('draw', id); cut.onclick = split;
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), el('table', { id: 'bfig' }),
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('table', { id: 'bfig' }),
       el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
@@ -191,7 +198,50 @@ function selPanel() {
       return q;
     }));
   }
+  if (!t.on && !$('zones').contains(document.activeElement)) zonesPanel(b, t);
   $('bfig').replaceChildren(...(many ? [line2('Total storeys', M.storeysOf(b))] : []), line2('Height', `${fmtMm(M.heightOf(b, rules()))} mm`), ...figRows(f));
+}
+// Ground floor zones of the selected volume
+function zonesPanel(b, t) {
+  const { parts, rest } = view.zones(t) || { parts: [], rest: area(t.outline.points) }, id = b.id, tid = t.id;
+  const zone = zid => find(id)?.tiers.find(x => x.id === tid)?.groundZones.find(z => z.id === zid);
+  const rows = parts.map(({ z, area: a }) => {
+    const use = el('select', { title: 'Use' }, ...M.USES.map(u => el('option', { value: u.id, textContent: u.name })));
+    use.value = z.use; use.onchange = () => change(() => { zone(z.id).use = use.value; last.zone = use.value; });
+    const d = el('span', { className: 'dot' }); d.style.background = M.useOf(z.use).colour;
+    let how = el('span', { className: 'note', textContent: 'Drawn' });
+    if (z.type === 'strip') {
+      const mm = el('input', { inputMode: 'decimal', autocomplete: 'off', value: fmtMm(z.depth), className: 'zd', title: 'Depth from the side, in mm' });
+      mm.onfocus = () => mm.select();
+      mm.onkeydown = e => { if (e.key === 'Enter') mm.blur(); else if (e.key === 'Escape') { mm.value = fmtMm(z.depth); mm.blur(); } };
+      mm.onchange = () => { const v = Number(mm.value.replace(/[\s,]/g, '')); if (!(v >= 100 && v <= 500000)) { mm.value = fmtMm(z.depth); return toast('The depth goes from 100 to 500,000 mm.'); } last.depth = v / 1000; change(() => { zone(z.id).depth = v / 1000; }); };
+      how = el('span', { title: 'Depth from the side' }, mm, ' mm');
+    }
+    const x = el('button', { textContent: '\u00d7', className: 'x', title: 'Remove this zone' });
+    x.onclick = () => change(() => { const q = find(id).tiers.find(v => v.id === tid); q.groundZones = q.groundZones.filter(v => v.id !== z.id); });
+    return el('tr', {}, el('td', {}, d, use), el('td', {}, how), el('td', { textContent: num(a) }), el('td', {}, x));
+  });
+  const strip = el('button', { textContent: 'Strip along a side', title: 'A band of another use along one side of the ground floor' }), draw = el('button', { textContent: 'Draw a zone' });
+  strip.onclick = () => { strip.blur(); askStrip(); }; draw.onclick = () => { draw.blur(); setTool('draw', null, { b: id, t: tid }); };
+  $('zones').replaceChildren(el('h3', { textContent: 'Ground floor' }),
+    ...(rows.length ? [el('table', { id: 'ztab' }, el('tr', {}, ...['Use', 'Size', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows),
+      el('p', { className: 'note', textContent: `The other ${num(rest)} m² are ${M.useOf(t.use).name.toLowerCase()}.` })]
+      : [el('p', { className: 'note', textContent: `All ${M.useOf(t.use).name.toLowerCase()}. Give part of it another use:` })]),
+    el('p', {}, strip, ' ', draw));
+}
+// A strip along the selected side, or along the next side clicked
+function askStrip() {
+  if (view.part?.k === 'side') return addStrip(view.part.i);
+  if (view.mode === '3d' && !view.foot) setFoot(tier);
+  zoneAsk = true; hint();
+}
+function addStrip(i) {
+  zoneAsk = false;
+  const b = find(sel), t = act(b);
+  if (!t || t.on) return hint();
+  const use = last.zone || (t.use === 'retail' ? 'residential' : 'retail');
+  change(() => { t.groundZones.push({ id: M.zoneId(), type: 'strip', side: i, depth: last.depth || 10, use }); });
+  view.part = null; hint();
 }
 const line2 = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
 // Figures of the whole selection; parking stays apart unless it is all there is
@@ -467,11 +517,12 @@ function paste(src, w = null) {
 }
 
 // ---------- drawing ----------
-function setTool(t, id = null) { // id: the building a new volume goes on
+function setTool(t, id = null, zone = null) { // id: the building a new volume goes on
   if (t === 'draw' && view.mode === '3d') mode('plan');
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
-  tool = t; onto = t === 'draw' ? id : null;
+  if (t === 'select' && zoneFor && !sel) { sel = zoneFor.b; tier = zoneFor.t; }
+  tool = t; onto = t === 'draw' ? id : null; zoneFor = t === 'draw' ? zone : null; zoneAsk = false;
   if (t === 'move') { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move');
@@ -571,6 +622,14 @@ function finish() {
   if (pts.length < 3) return toast('An outline needs at least three corners.');
   const p = clean(pts);
   if (!outlineOk(p)) return toast('The outline cannot cross or touch itself.');
+  if (zoneFor) {
+    const b = find(zoneFor.b), t = b?.tiers.find(x => x.id === zoneFor.t);
+    if (!t) return setTool('select');
+    if (!M.zoneParts({ ...t, groundZones: [{ id: 'x', type: 'drawn', points: p, use: 'retail' }] }).parts[0].area) return toast('The zone has to be at least in part inside the ground floor.');
+    const before = snapText();
+    t.groundZones.push({ id: M.zoneId(), type: 'drawn', points: p, use: last.zone || (t.use === 'retail' ? 'residential' : 'retail') });
+    stopDraw(); commit(before); setTool('select'); return refresh();
+  }
   const before = snapText(), host = find(onto);
   let b, t = null;
   if (host) {
@@ -827,6 +886,7 @@ function pull() {
 }
 
 function dragTo(w) {
+  drag.was ??= JSON.parse(drag.before);
   const b = find(drag.id), o = act(b).outline, r = 11 / view.px(), was = b.tiers.map(t => t.outline.points);
   view.snap = null; view.guide = null; view.squares = [];
   if (drag.k === 'side') dragSide(w, r, b, o);
@@ -867,6 +927,7 @@ function dragTo(w) {
     view.snap = null; view.guide = null; view.squares = []; drag.bad = false;
     if (!drag.told) { drag.told = true; toast(no); }
   }
+  follow(drag.was);
   if (view.foot) view.build3d();
   coords(w); view.draw(); figs(); selPanel(); list();
 }
@@ -925,6 +986,7 @@ function down(e) {
     return;
   }
   if (drag) return;
+  if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
   if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : place(); }
   document.activeElement?.blur?.();
   const h = under(), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
@@ -999,6 +1061,7 @@ $('gl').addEventListener('pointerdown', e => {
   turn3 = null;
   if (tool === 'move' && e.button === 0 && e.pointerType !== 'touch') return down(e);
   if (view.foot && e.button !== 0) endLen(true);
+  if (zoneAsk && view.foot && e.button === 0) { mouse = at(e); return down(e); }
   if (view.foot && e.button === 0 && !drag) {
     mouse = at(e); document.activeElement?.blur?.();
     if (!mod && (hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse) || hitSide(...mouse) >= 0 || under())) {
@@ -1061,6 +1124,7 @@ addEventListener('keydown', e => {
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
     if (mv) return refresh();
+    if (zoneAsk) { zoneAsk = false; return hint(); }
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
     return view.foot ? setFoot(null) : select(null);

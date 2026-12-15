@@ -3,7 +3,7 @@
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat, around } from './geom.js';
-import { tierLevels, topStoreys, heightOf, useOf, overlaps, tooClose, clearOf } from './model.js';
+import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, overlaps, tooClose, clearOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -40,6 +40,7 @@ export class View {
     this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
     this.ghost = null; this.path = null; // Move: ids of the volumes being moved, and its line { a, za, b, zb, bad }
     this.tight = []; this.auras = new Map(); // buildings closer than the clearance, and clearance outlines already worked out
+    this.zoneCache = new Map();
     this.places = new Map(); // label positions already worked out
     this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
@@ -242,6 +243,12 @@ export class View {
     if (this.mode === '3d') this.build3d();
     this.draw();
   }
+  zones(t) { // zoneParts, kept while the volume does not change
+    if (t.on || !t.groundZones?.length) return null;
+    const k = JSON.stringify([t.outline.points, t.groundZones]);
+    if (!this.zoneCache.has(k)) { if (this.zoneCache.size > 300) this.zoneCache.clear(); this.zoneCache.set(k, zoneParts(t)); }
+    return this.zoneCache.get(k);
+  }
   findHits() {
     this.hits = overlaps(this.buildings);
     this.hit = new Set(this.hits.flatMap(h => h.parts.flatMap(x => [x.t.id, x.u.id])));
@@ -347,6 +354,13 @@ export class View {
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
         m.position.z = l.from;
         m.userData = { id: b.id, tier: t.id };
+        for (const z of this.zones(t)?.parts || []) for (const q of z.pieces) { // the ground floor of each zone, drawn over the faces of the volume
+          const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
+          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[1] - l.from, bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: m.material.transparent, opacity: m.material.opacity, depthWrite: !m.material.transparent }));
+          if (sel) zm.material.emissive.set('#333333');
+          zm.position.z = l.from;
+          this.masses.add(zm);
+        }
         const e = [];
         for (const z of l.floors) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
         for (const q of p) e.push(q[0], q[1], l.from, q[0], q[1], l.to);
@@ -525,10 +539,29 @@ export class View {
       const p = t.outline.points, col = useOf(t.use).colour;
       this.trace(p, true);
       g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill();
-      g.globalAlpha = 1; g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
+      g.globalAlpha = 1;
+      if (this.zones2d(t, sel)) this.trace(p, true); // the zones leave their own path behind
+      g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
       if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; }
       g.stroke();
     }
+  }
+  zones2d(t, sel) {
+    const z = this.zones(t), g = this.g;
+    if (!z) return false;
+    for (const { z: q, use, pieces } of z.parts) {
+      if (!pieces.length) continue;
+      g.beginPath();
+      for (const f of pieces) { f.forEach((v, i) => { const [x, y] = this.toScreen(v); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
+      g.fillStyle = '#fff'; g.globalAlpha = 0.6; g.fill(); g.fillStyle = useOf(use).colour; g.globalAlpha = sel ? 0.5 : 0.38; g.fill(); g.globalAlpha = 1;
+      g.save(); this.trace(t.outline.points, true); g.clip();
+      this.trace(zoneShape(t, q), true); g.strokeStyle = useOf(use).colour; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+      g.restore();
+      const big = pieces.reduce((m, f) => (Math.abs(signedArea(f)) > Math.abs(signedArea(m)) ? f : m)), xs = big.map(v => this.toScreen(v)), cx = xs.reduce((s, v) => s + v[0], 0) / xs.length, cy = xs.reduce((s, v) => s + v[1], 0) / xs.length;
+      const w = Math.max(...xs.map(v => v[0])) - Math.min(...xs.map(v => v[0])), h = Math.max(...xs.map(v => v[1])) - Math.min(...xs.map(v => v[1]));
+      if (w > 60 && h > 16) this.text(useOf(use).name.split(' ')[0], cx, cy, { size: 11, colour: '#374151' });
+    }
+    return true;
   }
   names(b) { // with the handles of the selected volume
     if (b.id === this.sel && !this.also.length && !this.ghost) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);

@@ -2,9 +2,9 @@
 //   project  - rules snapshot; becomes the separate project file in phase 1
 //   building - name, base level, stack of tiers
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
-//              floorHeights (null = project heights), groundZones (phase 2)
+//              floorHeights (null = project heights), groundZones (uses on part of the ground floor)
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
-import { outlineOk, area, overlap, within, shared, bounds, gap } from './geom.js';
+import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -33,6 +33,7 @@ export const newOption = () => ({
 let seq = 0;
 const uid = p => p + Date.now().toString(36) + (seq++).toString(36);
 
+export const zoneId = () => uid('z');
 export const newTier = (points, storeys, use, on = null) =>
   ({ id: uid('t'), on, outline: { type: 'drawn', points }, storeys, use, floorHeights: null, groundZones: [] });
 export function newBuilding(opt, points, storeys, use) {
@@ -111,7 +112,7 @@ export function joinBuildings(list, onTop) {
       const n = onTop ? t.storeys : t.storeys - top.get(h.id);
       if (n < 1) return { error: `${u.name} is not taller than what it stands on.` };
       changes.push({ name: u.name, was: t.storeys, now: n, over: !within(t.outline.points, h.outline.points) });
-      t.on = h.id; t.storeys = n;
+      t.on = h.id; t.storeys = n; t.groundZones = []; // no longer on the ground
     }
     b.tiers.push(...tiers);
   }
@@ -148,19 +149,57 @@ export function tierLevels(b, rules) {
 }
 export const heightOf = (b, rules) => Math.max(...[...tierLevels(b, rules).values()].map(l => l.to)) - b.base;
 
+// ---------- ground floor zones ----------
+// A zone gives part of the ground floor of a volume on the ground another use. A strip runs along one
+// side, a set depth in; a drawn zone is any outline. Only what is inside the volume counts, and where
+// zones meet the later one wins. What no zone takes keeps the volume's use.
+export function zoneShape(t, z) {
+  if (z.type === 'drawn') return z.points;
+  const p = t.outline.points, n = p.length, a = p[z.side % n], b = p[(z.side + 1) % n], u = unit(a, b), s = Math.sign(signedArea(p)) || 1;
+  const i = [-u[1] * s * z.depth, u[0] * s * z.depth]; // inwards
+  return [a, b, [b[0] + i[0], b[1] + i[1]], [a[0] + i[0], a[1] + i[1]]];
+}
+// The ground floor by use: each zone's own pieces, and the rest
+export function zoneParts(t) {
+  const zs = t.on ? [] : t.groundZones || [], all = [t.outline.points, ...zs.map(z => zoneShape(t, z))];
+  const parts = zs.map((z, k) => { const p = pieces(all, f => f[0] && f[k + 1] && !f.slice(k + 2).some(Boolean)); return { z, use: z.use, pieces: p, area: p.reduce((s, q) => s + area(q), 0) }; });
+  const total = area(t.outline.points), used = parts.reduce((s, q) => s + q.area, 0);
+  return { parts, rest: Math.max(0, total - used) };
+}
+// After an edit that adds or takes away corners, each strip stays on the side that matches its old one:
+// the same direction, the nearest. old is the tier before the edit.
+export function followSides(t, old) {
+  if (!old || old.outline.points.length === t.outline.points.length) return;
+  const p = old.outline.points, q = t.outline.points, mid = (r, i) => { const a = r[i], b = r[(i + 1) % r.length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+  for (const z of t.groundZones || []) {
+    if (z.type !== 'strip') continue;
+    const w = old.groundZones?.find(x => x.id === z.id), i = (w ?? z).side % p.length, u = unit(p[i], p[(i + 1) % p.length]), m = mid(p, i);
+    let best = null;
+    q.forEach((_, j) => {
+      const v = unit(q[j], q[(j + 1) % q.length]), c = mid(q, j), d = Math.hypot(c[0] - m[0], c[1] - m[1]) + (u[0] * v[0] + u[1] * v[1] > 0.9999 ? 0 : 1e9);
+      if (!best || d < best.d) best = { d, j };
+    });
+    z.side = best.j;
+  }
+}
+
 export function figures(buildings, rules) {
   const r = rules.rates, byUse = {};
   for (const u of USES) byUse[u.id] = { gea: 0, gia: 0, nia: 0 };
   let footprint = 0;
+  const add = (use, a, ground) => {
+    const u = byUse[use];
+    u.gea += a; u.gia += a * r.gia;
+    u.nia += use === 'parking' ? 0 : use === 'residential' ? a * (ground ? r.niaResidentialGround : r.niaResidential) : a * r.niaOther;
+  };
   for (const b of buildings) for (const t of b.tiers) {
-    const a = area(t.outline.points), u = byUse[t.use];
-    if (!t.on) footprint += a;
-    const ground = t.on ? 0 : a, upper = a * t.storeys - ground;
-    u.gea += ground + upper;
-    u.gia += (ground + upper) * r.gia;
-    u.nia += t.use === 'parking' ? 0 : t.use === 'residential'
-      ? ground * r.niaResidentialGround + upper * r.niaResidential
-      : (ground + upper) * r.niaOther;
+    const a = area(t.outline.points);
+    if (t.on) { add(t.use, a * t.storeys, false); continue; }
+    footprint += a;
+    const { parts, rest } = t.groundZones?.length ? zoneParts(t) : { parts: [], rest: a };
+    for (const z of parts) add(z.use, z.area, true);
+    add(t.use, rest, true);
+    add(t.use, a * (t.storeys - 1), false);
   }
   const total = { gea: 0, gia: 0, nia: 0 };
   for (const u of USES) if (!u.excluded) for (const k in total) total[k] += byUse[u.id][k];
@@ -244,6 +283,9 @@ export function readOption(text) {
       const p = t.outline?.points;
       if (t.outline?.type !== 'drawn' || !Array.isArray(p) ||
           !p.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) || !outlineOk(p)) fail();
+      if (!Array.isArray(t.groundZones)) t.groundZones = [];
+      for (const z of t.groundZones) if (typeof z?.id !== 'string' || !useOf(z.use) || !(z.type === 'strip' ? Number.isInteger(z.side) && z.side >= 0 && z.side < p.length && num(z.depth, 0.1, 500)
+        : z.type === 'drawn' && Array.isArray(z.points) && z.points.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) && outlineOk(z.points))) fail();
       seen.add(t.id);
     }
   }
