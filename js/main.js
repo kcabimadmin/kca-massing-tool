@@ -26,6 +26,14 @@ let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false
 const view = new View($('gl'), $('ov'));
 const rules = () => opt.project.rules;
 const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
+// The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
+let turned = localStorage.getItem('kca-plan-turned') === '1';
+function turnPlan() {
+  const a = mainAxis() % Math.PI, on = Math.abs(Math.sin(a)) > 1e-9 && Math.abs(Math.cos(a)) > 1e-9;
+  let r = a; if (r > Math.PI / 2) r -= Math.PI; // the smaller turn: 150° turns back 30°, not on 150°
+  $('turn').hidden = !on; $('turn').setAttribute('aria-pressed', String(turned && on));
+  view.setTurn(turned && on ? r : 0);
+}
 const find = id => opt.buildings.find(b => b.id === id);
 const act = b => b && (b.tiers.find(t => t.id === tier) || b.tiers[0]); // the selected volume of a building
 const snapText = () => JSON.stringify(opt);
@@ -88,7 +96,7 @@ function refresh() {
   more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
-  view.sel = sel; view.tier = tier; view.also = more; setAxis(mainAxis());
+  view.sel = sel; view.tier = tier; view.also = more; setAxis(mainAxis()); turnPlan();
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
@@ -1186,7 +1194,7 @@ ov.addEventListener('pointermove', hover);
 function hover(e) {
   mouse = at(e); over = true; shift = e.shiftKey; moved = true;
   if (drag?.pan) {
-    view.c = [view.c[0] - (e.clientX - drag.x) / view.s, view.c[1] + (e.clientY - drag.y) / view.s];
+    view.pan(e.clientX - drag.x, e.clientY - drag.y);
     drag.x = e.clientX; drag.y = e.clientY;
     return view.draw();
   }
@@ -1380,6 +1388,7 @@ for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
+$('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
 $('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadDxf(f); };

@@ -39,6 +39,7 @@
     <hr>
     <button id="fit" title="Fit buildings, or everything if there are none (F)">Fit</button>
     <button id="fitall" title="Fit everything (A)">Fit all</button>
+    <button id="turn" aria-pressed="false" title="Turn the plan so the main direction lies across the screen" hidden>Turn plan</button>
   </nav>
   <section id="stage">
     <canvas id="gl"></canvas>
@@ -126,7 +127,7 @@
     <tr><td><kbd>Backspace</kbd></td><td>remove the last corner while drawing</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>cancel</td></tr>
     <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment. With ortho off, a side still catches when it is near square to the last one, in line with it, or along the main direction</td></tr>
-    <tr><td>Main direction</td><td>in <b>Settings</b>, the angle the site is laid out on, typed or picked from two points of the drawing. Ortho starts each outline on it, and the corner arrows and Shift follow it</td></tr>
+    <tr><td>Main direction</td><td>in <b>Settings</b>, the angle the site is laid out on, typed or picked from two points of the drawing. Ortho starts each outline on it, and the corner arrows and Shift follow it. <b>Turn plan</b> turns the plan so it lies across the screen; a north arrow shows where north is</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
     <tr><td>Views</td><td>in 3D, <b>Views… › Save this view</b> keeps the camera with a name, such as "From the park"; pick it again from the list to come back to it. The views are saved in the option file. <b>×</b> beside the list deletes the view just picked</td></tr>

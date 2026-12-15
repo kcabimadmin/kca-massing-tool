@@ -33,7 +33,7 @@ export class View {
   constructor(gl, ov) {
     this.gl = gl; this.ov = ov; this.g = ov.getContext('2d');
     this.mode = 'plan';
-    this.c = [0, 0]; this.s = 4; // plan centre (metres) and pixels per metre
+    this.c = [0, 0]; this.s = 4; this.rot = 0; // plan centre (metres), pixels per metre, and how far the plan is turned (radians, anticlockwise)
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
     this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
@@ -88,15 +88,24 @@ export class View {
   // In 3D these two work on the level of the footprint being edited, so editing is the same as in plan
   toScreen(p, z = this.footZ) {
     if (this.mode === '3d') { const v = new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], z).project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; }
-    return [(p[0] - this.c[0]) * this.s + this.w / 2, this.h / 2 - (p[1] - this.c[1]) * this.s];
+    const [x, y] = this.turnBack([p[0] - this.c[0], p[1] - this.c[1]]);
+    return [x * this.s + this.w / 2, this.h / 2 - y * this.s];
   }
+  // A plan vector on the turned screen and back
+  turnBack([x, y]) { const c = Math.cos(this.rot), s = Math.sin(this.rot); return [x * c + y * s, -x * s + y * c]; }
+  turnOn([x, y]) { const c = Math.cos(this.rot), s = Math.sin(this.rot); return [x * c - y * s, x * s + y * c]; }
+  // Moves the plan by a drag of dx, dy pixels
+  pan(dx, dy) { const [x, y] = this.turnOn([dx / this.s, -dy / this.s]); this.c = [this.c[0] - x, this.c[1] - y]; }
+  // Turns the plan by a, about the middle of the screen
+  setTurn(a) { if (Math.abs(a - this.rot) > 1e-12) { this.rot = a; this.draw(); } }
   toWorld(x, y, z = this.footZ) {
     if (this.mode === '3d') {
       const { origin: o, direction: d } = this.ray(x, y);
       if (d.z < -0.02) { const k = (z - o.z) / d.z; this.lastW = [o.x + d.x * k + this.o[0], o.y + d.y * k + this.o[1]]; }
       return this.lastW || [...this.o]; // at or above the horizon: the last good point
     }
-    return [(x - this.w / 2) / this.s + this.c[0], (this.h / 2 - y) / this.s + this.c[1]];
+    const [u, v] = this.turnOn([(x - this.w / 2) / this.s, (this.h / 2 - y) / this.s]);
+    return [u + this.c[0], v + this.c[1]];
   }
   ray(x, y) {
     const r = new T.Raycaster();
@@ -111,13 +120,14 @@ export class View {
     return this.h / 2 / d;
   }
   // A direction in plan as a direction on screen, at point p
-  dir(p, u) { return this.mode === 'plan' ? [u[0], -u[1]] : unit(this.toScreen(p), this.toScreen([p[0] + u[0], p[1] + u[1]])); }
+  dir(p, u) { if (this.mode === 'plan') { const [x, y] = this.turnBack(u); return [x, -y]; } return unit(this.toScreen(p), this.toScreen([p[0] + u[0], p[1] + u[1]])); }
   // Too close to eye level to work on a footprint
   get flatOn() { return Math.abs(this.cam.getWorldDirection(new T.Vector3()).z) < 0.15; }
   zoomAt(x, y, k) {
     const p = this.toWorld(x, y);
     this.s = Math.min(3000, Math.max(0.002, this.s * k));
-    this.c = [p[0] - (x - this.w / 2) / this.s, p[1] + (y - this.h / 2) / this.s];
+    const [u, v] = this.turnOn([(x - this.w / 2) / this.s, (this.h / 2 - y) / this.s]);
+    this.c = [p[0] - u, p[1] - v];
     this.draw();
   }
 
@@ -133,7 +143,7 @@ export class View {
     if (!b || !Number.isFinite(b[0] + b[1] + b[2] + b[3])) b = [this.o[0] - 100, this.o[1] - 100, this.o[0] + 100, this.o[1] + 100];
     const w = Math.max(b[2] - b[0], 10), h = Math.max(b[3] - b[1], 10), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
     this.near(c);
-    if (this.mode === 'plan') { this.c = c; this.s = Math.min(this.w / w, this.h / h) * 0.88; }
+    if (this.mode === 'plan') { const k = Math.abs(Math.cos(this.rot)), q = Math.abs(Math.sin(this.rot)); this.c = c; this.s = Math.min(this.w / (w * k + h * q), this.h / (w * q + h * k)) * 0.88; } // the box as it lies on the turned plan
     else {
       let top = 0;
       if (this.rules) for (const q of this.buildings) for (const l of tierLevels(q, this.rules).values()) top = Math.max(top, l.to);
@@ -459,7 +469,7 @@ export class View {
     }
     const c = this.flat, hw = this.w / 2 / this.s, hh = this.h / 2 / this.s;
     c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
-    c.position.set(this.c[0] - this.o[0], this.c[1] - this.o[1], 2000);
+    c.position.set(this.c[0] - this.o[0], this.c[1] - this.o[1], 2000); c.rotation.set(0, 0, this.rot);
     c.updateProjectionMatrix();
     this.masses.visible = false;
     this.r.render(this.scene, c);
@@ -474,7 +484,17 @@ export class View {
     this.aids();
     if (this.draft) this.drawing(this.draft);
     this.selecting();
+    this.north();
     this.after?.();
+  }
+  north() { // only when the plan is turned: where north is
+    if (Math.abs(this.rot) < 1e-9) return;
+    const g = this.g, x = this.w - 34, y = 40, [u, v] = this.dir([0, 0], [0, 1]);
+    g.save(); g.strokeStyle = g.fillStyle = '#111827'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(x, y, 18, 0, 2 * Math.PI); g.stroke();
+    g.beginPath(); g.moveTo(x + u * 15, y + v * 15); g.lineTo(x - v * 5, y + u * 5); g.lineTo(x - u * 12, y - v * 12); g.lineTo(x + v * 5, y - u * 5); g.closePath(); g.fill(); // a needle
+    g.restore();
+    this.text('N', x + u * 29, y + v * 29, { size: 12, colour: '#111827' });
   }
   aids() { // guide line, right angles and snap
     const g = this.g;
