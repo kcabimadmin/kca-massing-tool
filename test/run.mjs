@@ -9,6 +9,7 @@ import * as NT from '../js/notes.js';
 import * as RS from '../js/restrict.js';
 import * as PN from '../js/pin.js';
 import * as TY from '../js/types.js';
+import * as ST from '../js/site.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -339,6 +340,33 @@ test('pinned things stay as they are', () => {
   assert.match(after(q => { q.notes[0].s = 'Way in'; }), /note is pinned/);
   const back = M.readOption(JSON.stringify(o)); // kept in the file
   assert.equal(back.buildings[0].pinned, true); assert.equal(back.buildings[0].tiers[0].groundZones[0].pinned, true); assert.equal(back.project.restricted[0].pinned, true); assert.equal(back.notes[0].pinned, true);
+});
+test('site boundary: following a CAD line, gaps, junctions, outside', () => {
+  const L = (a, b) => [[E + a[0], N + a[1]], [E + b[0], N + b[1]]];
+  // a square of loose lines, one drawn twice, one reversed, with a 20 mm gap at a corner
+  const sq = [L([0, 0], [50, 0]), L([50, 0], [50, 40]), L([50, 40], [50, 0]), L([0, 40], [50, 40]), L([0, 40], [0, 0.02])];
+  let c = ST.chainer(sq)(0);
+  assert.equal(c.closed, true); near(c.gap, 0.02, 1e-6); near(G.area(G.clean(c.points)), 2000, 1);
+  // a gap inside the line is crossed and counted
+  c = ST.chainer([L([0, 0], [50, 0]), L([50, 0.03], [50, 40]), L([50, 40], [0, 40]), L([0, 40], [0, 0])])(2);
+  assert.equal(c.closed, true); assert.equal(c.jumps, 1);
+  // open: the ends are 40 m apart
+  c = ST.chainer([L([0, 0], [50, 0]), L([50, 0], [50, 40]), L([50, 40], [0, 40])])(1);
+  assert.equal(c.closed, false); near(c.gap, 40); assert.equal(c.points.length, 4);
+  // a junction stops it
+  c = ST.chainer([L([0, 0], [50, 0]), L([50, 0], [50, 40]), L([50, 0], [90, 0])])(0);
+  assert.equal(c.closed, false); assert.ok(c.stop);
+  // outside: a building 5 m past the east side
+  const s = { points: rect(E, N, 50, 40) }, b = { id: 'b', name: 'A', tiers: [M.newTier(rect(E + 45, N + 10, 10, 10), 3, 'residential')] };
+  const o = ST.outside([b], s);
+  assert.equal(o.length, 1); near(o[0].area, 50, 1e-6); near(o[0].past, 5, 1e-6);
+  assert.equal(ST.outside([{ ...b, tiers: [M.newTier(rect(E + 5, N + 5, 10, 10), 3, 'residential')] }], s).length, 0);
+  assert.equal(ST.readSite({ points: [[0, 0], [1, 1]] }), null);
+  // kept in the file, and held by a pin
+  const opt = M.newOption(); opt.project.site = { ...s, pinned: true };
+  assert.deepEqual(M.readOption(JSON.stringify(opt)).project.site.points, s.points);
+  const moved = structuredClone(opt); moved.project.site.points[0][0] += 1;
+  assert.match(PN.broken(opt, moved), /site boundary is pinned/);
 });
 for (const f of process.argv.slice(2)) {
   let t = performance.now();

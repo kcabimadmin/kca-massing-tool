@@ -36,6 +36,13 @@ export class Underlay {
     }
     this.cells = cells;
   }
+  nearIds(p, r) { // indices of the segments on layers shown that may be within r of p
+    const [x0, y0] = this.box, c = this.cell, ids = new Set(this.long);
+    const a = Math.max(0, Math.floor((p[0] - r - x0) / c)), b = Math.min(N, Math.floor((p[0] + r - x0) / c));
+    const d = Math.max(0, Math.floor((p[1] - r - y0) / c)), e = Math.min(N, Math.floor((p[1] + r - y0) / c));
+    for (let q = a; q <= b; q++) for (let w = d; w <= e; w++) for (const i of this.cells.get(w * (N + 1) + q) || []) ids.add(i);
+    return [...ids].filter(i => this.layers[this.segLayer[i]].on);
+  }
   near(p, r) { // segments that may be within r of p, as [a, b]
     const [x0, y0] = this.box, c = this.cell, ids = new Set(this.long), out = [];
     const a = Math.max(0, Math.floor((p[0] - r - x0) / c)), b = Math.min(N, Math.floor((p[0] + r - x0) / c));

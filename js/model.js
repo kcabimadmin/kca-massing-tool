@@ -7,6 +7,7 @@
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 import { readNotes } from './notes.js';
 import { readRestricted } from './restrict.js';
+import { readSite } from './site.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -283,6 +284,8 @@ export function readOption(text) {
   if (!Array.isArray(o.project.underlays)) o.project.underlays = [];
   if (!num(o.project.axis, -360, 360)) o.project.axis = 0;
   o.project.restricted = readRestricted(o.project.restricted);
+  const site = readSite(o.project.site);
+  if (site) o.project.site = site; else delete o.project.site;
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
   o.notes = readNotes(o.notes);
