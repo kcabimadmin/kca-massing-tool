@@ -9,8 +9,11 @@ const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
 
 // Directions a corner can be moved in: X, Y, and along each of its two sides
+let axis = 0; // the main design direction, radians
+export const setAxis = a => { axis = a; };
 export function axesAt(p, i) {
-  const n = p.length, out = [{ u: [1, 0], kind: 'X axis', colour: '#c02626' }, { u: [0, 1], kind: 'Y axis', colour: '#15803d' }];
+  const c = Math.cos(axis), s0 = Math.sin(axis), turned = Math.abs(s0) > 1e-9 && Math.abs(c) > 1e-9;
+  const n = p.length, out = [{ u: [c, s0], kind: turned ? 'Main direction' : 'X axis', colour: '#c02626' }, { u: [-s0, c], kind: turned ? 'Square to main' : 'Y axis', colour: '#15803d' }];
   const add = (u, kind) => { if (!out.some(o => Math.abs(o.u[0] * u[1] - o.u[1] * u[0]) < 0.02)) out.push({ u, kind, colour: '#1d4ed8' }); };
   for (const q of [p[(i + n - 1) % n], p[(i + 1) % n]]) {
     const u = unit(q, p[i]); // away from the side, so the arrow is not drawn on top of it

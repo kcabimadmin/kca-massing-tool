@@ -90,6 +90,10 @@
 <dialog id="dset"><form method="dialog" id="fset">
   <h2>Settings</h2>
   <p>These apply to every building in this option and are saved with it.</p>
+  <fieldset><legend>Site</legend>
+    <label>Main direction <span><input name="axis" type="number" min="-360" max="360" step="any" required> °</span></label>
+    <p class="note">From east, anticlockwise. Ortho, Shift and the corner arrows follow it and the square to it. <button type="button" id="axpick">Pick from drawing</button></p>
+  </fieldset>
   <fieldset><legend>Floor to floor</legend>
     <label>Ground floor <span><input name="ground" type="number" min="1000" max="20000" step="any" required> mm</span></label>
     <label>Other floors <span><input name="typical" type="number" min="1000" max="20000" step="any" required> mm</span></label>
@@ -121,7 +125,8 @@
     <tr><td><kbd>Tab</kbd></td><td>from length to angle (0° is east, anticlockwise)</td></tr>
     <tr><td><kbd>Backspace</kbd></td><td>remove the last corner while drawing</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>cancel</td></tr>
-    <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
+    <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment. With ortho off, a side still catches when it is near square to the last one, in line with it, or along the main direction</td></tr>
+    <tr><td>Main direction</td><td>in <b>Settings</b>, the angle the site is laid out on, typed or picked from two points of the drawing. Ortho starts each outline on it, and the corner arrows and Shift follow it</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
     <tr><td>Views</td><td>in 3D, <b>Views… › Save this view</b> keeps the camera with a name, such as "From the park"; pick it again from the list to come back to it. The views are saved in the option file. <b>×</b> beside the list deletes the view just picked</td></tr>

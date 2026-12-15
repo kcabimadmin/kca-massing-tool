@@ -1,4 +1,4 @@
-import { View, fmtMm, axesAt, hex, ARROW } from './view.js';
+import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
 import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
@@ -18,12 +18,14 @@ let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the
 const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
 let picked = null; // the saved view just picked, until the camera moves
+let pickAxis = null; // the points clicked to take the main direction from the drawing
 let zsel = null; // the ground floor zone being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
 const rules = () => opt.project.rules;
+const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
 const find = id => opt.buildings.find(b => b.id === id);
 const act = b => b && (b.tiers.find(t => t.id === tier) || b.tiers[0]); // the selected volume of a building
 const snapText = () => JSON.stringify(opt);
@@ -47,6 +49,7 @@ function hint() {
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
   else if (zoneAsk) s = 'Click the side the strip runs along. Esc cancels.';
+  else if (pickAxis) s = pickAxis.length ? 'Click a second point. The line between them is the main direction.' : 'Click two points along the main direction, such as the ends of a side of the site. Esc cancels.';
   else if (zoneOf()) s = zoneOf().strip ? 'Drag the inner edge of the strip, or click its depth to type it. Delete removes the strip. Esc goes back to the building.'
     : 'Drag a side, a corner or the zone. Click a dimension to type it. Double-click a side to add a corner. Delete removes the zone or the selected corner. Esc goes back to the building.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
@@ -85,7 +88,7 @@ function refresh() {
   more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
-  view.sel = sel; view.tier = tier; view.also = more;
+  view.sel = sel; view.tier = tier; view.also = more; setAxis(mainAxis());
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
@@ -552,7 +555,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   refresh(); if (over) track();
 }
 function stopDraw() {
-  pts = []; cur = null; bases = [0]; view.draft = null; view.snap = null; closeDim(); view.draw();
+  pts = []; cur = null; bases = [mainAxis()]; view.draft = null; view.snap = null; view.guide = null; closeDim(); view.draw();
 }
 const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 function nearSegs(p, r, skip) {
@@ -602,6 +605,14 @@ function free(w, r, from, first) {
     const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null);
     return { ...a, dir: u };
   }
+  { // Ortho off: square to the last side, or along the main direction, catches near it, as polar tracking does
+    const u = orthoDir(from, w, [...bases, mainAxis()]), t = (w[0] - from[0]) * u[0] + (w[1] - from[1]) * u[1], on = [from[0] + u[0] * t, from[1] + u[1] * t];
+    if (t > 0 && dist(on, w) < 10 / view.px()) {
+      const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null), last = pts.length > 1 ? unit(pts[pts.length - 2], from) : null;
+      const along = last ? (Math.abs(u[0] * last[0] + u[1] * last[1]) < 0.5 ? 'Perpendicular' : 'In line') : 'Main direction';
+      return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind: along } };
+    }
+  }
   const d = dist(from, w), k = Math.round(d * 10) / 10, u = dirTo(w);
   return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
 }
@@ -612,7 +623,7 @@ function track() {
   cur = aim();
   const n = pts.length, closing = cur.kind === 'Close';
   const bad = n > 0 && !closing && (cur.bad || !pathOk([...pts, cur.p], false));
-  view.snap = cur.kind ? cur : null;
+  view.snap = cur.kind ? cur : null; view.guide = cur.guide || null;
   view.draft = n ? { pts, to: cur.p, bad } : null;
   if (n) {
     showDim(dist(pts[n - 1], cur.p), cur.dir);
@@ -631,7 +642,7 @@ function place() {
   cur = aim();
   if (!cur) return;
   if (cur.kind === 'Close') return finish();
-  if (!pts.length) { bases = cur.angles?.length ? cur.angles : [0]; pts = [cur.p]; }
+  if (!pts.length) { bases = cur.angles?.length ? cur.angles : [mainAxis()]; pts = [cur.p]; }
   else {
     const from = pts[pts.length - 1], d = dist(from, cur.p);
     if (typed() && !(d >= 0.1)) return toast('Lengths are in millimetres. The shortest side is 100 mm.');
@@ -703,7 +714,7 @@ function aimMove() {
     return s || { p: view.toWorld(...mouse, z), z, kind: null };
   }
   const o = mv.p, w = view.toWorld(...mouse, mv.z), go = (u, l) => [o[0] + u[0] * l, o[1] + u[1] * l], dir = p => (dist(o, p) > 1e-6 ? unit(o, p) : null);
-  const s = catchPoint(others), square = shift && orthoDir(o, s && s.kind !== 'On line' ? s.p : w, [0, ...mv.angles]), v = typed();
+  const s = catchPoint(others), square = shift && orthoDir(o, s && s.kind !== 'On line' ? s.p : w, [mainAxis(), ...mv.angles]), v = typed();
   if (v) {
     const u = v.a !== null ? (Number.isFinite(v.a) ? [Math.cos(v.a * Math.PI / 180), Math.sin(v.a * Math.PI / 180)] : null) : square || (!moved && cur?.dir) || dir(s ? s.p : w);
     moved = false;
@@ -757,6 +768,18 @@ function placeMove(e) {
   const before = snapText();
   opt.buildings = list; tool = 'select';
   commit(before); setTool('select');
+}
+
+// ---------- main design direction, from two points of the drawing ----------
+function pickPoint() {
+  const w = view.toWorld(...mouse), r = 11 / view.px(), s = snapTo(w, r, nearSegs(w, r)), p = s ? s.p : w;
+  if (!pickAxis.length) { pickAxis = [p]; return hint(); }
+  const a = pickAxis[0];
+  pickAxis = null; view.snap = null;
+  if (dist(a, p) < 0.1) { toast('The two points are too close.'); return hint(); }
+  const deg = ((Math.atan2(p[1] - a[1], p[0] - a[0]) * 180 / Math.PI) % 180 + 180) % 180;
+  change(() => { opt.project.axis = Math.round(deg * 1000) / 1000; });
+  toast(`Main direction ${Number(opt.project.axis.toFixed(2))}°. Ortho and the arrows now follow it; Settings shows it.`);
 }
 
 // ---------- rotate about a point ----------
@@ -1130,6 +1153,7 @@ function down(e) {
     return;
   }
   if (drag) return;
+  if (pickAxis) { e.preventDefault(); return pickPoint(); }
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
   if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : tool === 'rotate' ? placeRotate(e) : place(); }
   document.activeElement?.blur?.();
@@ -1277,6 +1301,7 @@ addEventListener('keydown', e => {
     if (pts.length) { stopDraw(); return hint(); }
     if (busy()) return refresh();
     if (zoneAsk) { zoneAsk = false; return hint(); }
+    if (pickAxis) { pickAxis = null; view.snap = null; view.draw(); return hint(); }
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
     if (zoneOf()) return pickZone(null);
@@ -1367,18 +1392,21 @@ addEventListener('drop', e => {
 });
 
 const form = $('fset');
-function fill(r) {
+function fill(r, a = opt.project.axis || 0) {
+  form.elements.axis.value = Number(a.toFixed(3));
   const v = { ground: r.floorHeights.ground * 1000, typical: r.floorHeights.typical * 1000, h0: r.homeSizes[0], h1: r.homeSizes[1] ?? r.homeSizes[0] };
   for (const k in r.rates) v[k] = r.rates[k] * 100;
   for (const k in v) form.elements[k].value = Number(v[k].toFixed(4));
 }
 $('settings').onclick = () => { fill(rules()); $('dset').returnValue = ''; $('dset').showModal(); };
-$('setdef').onclick = () => fill(M.defaultRules());
+$('setdef').onclick = () => fill(M.defaultRules(), 0);
+$('axpick').onclick = () => { $('dset').close(''); if (view.mode !== 'plan') mode('plan'); setTool('select'); pickAxis = []; hint(); };
 $('setno').onclick = () => $('dset').close('');
 $('dset').onclose = () => {
   if ($('dset').returnValue !== 'ok') return;
   const v = k => Number(form.elements[k].value);
   change(() => {
+    opt.project.axis = ((v('axis') % 180) + 180) % 180;
     opt.project.rules = {
       floorHeights: { ground: v('ground') / 1000, typical: v('typical') / 1000 },
       rates: { gia: v('gia') / 100, niaResidential: v('niaResidential') / 100, niaResidentialGround: v('niaResidentialGround') / 100, niaOther: v('niaOther') / 100 },
