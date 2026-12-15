@@ -319,6 +319,8 @@ export function makeRestrict(ctx) {
   function move(m) {
     if (!drag) return false;
     if (!drag.live && dist(m, drag.down) < 4) return true;
+    const no = ctx.locked?.(find(drag.id));
+    if (no) { if (!drag.told) { drag.told = true; ctx.toast(no); } return true; } // pinned
     drag.live = true;
     const r = find(drag.id), was = drag.was, w = view.toWorld(...m), s = ctx.catchAt(w), d = [w[0] - drag.at[0], w[1] - drag.at[1]];
     let q = s ? s.p : w;
@@ -482,7 +484,8 @@ export function makeRestrict(ctx) {
       if (sel && !tool) { sel = null; key = ''; refresh(); redraw(); if (view.mode === '3d') view.build3d(); return true; }
       return false;
     },
-    remove() { if (!sel || tool || !find(sel)) return false; if (!removeCorner()) removeId(sel); return true; },
+    remove() { if (!sel || tool || !find(sel)) return false; const no = ctx.locked?.(find(sel)); if (no) { ctx.toast(no); return true; } if (!removeCorner()) removeId(sel); return true; },
+    get sel() { return sel; },
     drop() { if (sel) { sel = null; part = null; key = ''; redraw(); } },
     hint() {
       if (tool === 'setback') return siding ? 'Point to the side the setback goes, type its depth in mm, then Enter or click. Esc cancels.'

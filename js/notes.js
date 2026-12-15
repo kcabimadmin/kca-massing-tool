@@ -330,6 +330,8 @@ export function makeNotes(ctx) {
   function move(m) {
     if (!drag) return false;
     if (!drag.live && dist(m, drag.down) < 4) return true;
+    const no = ctx.locked?.(find(drag.id));
+    if (no) { if (!drag.told) { drag.told = true; ctx.toast(no); } return true; } // pinned
     drag.live = true;
     const n = find(drag.id), w = view.toWorld(...m), d = sub(w, drag.from), was = drag.was;
     if (!n) { drag = null; return false; }
@@ -376,6 +378,8 @@ export function makeNotes(ctx) {
     },
     remove() {
       if (!sel || !plan() || !find(sel)) return false;
+      const no = ctx.locked?.(find(sel));
+      if (no) { ctx.toast(no); return true; }
       const id = sel;
       sel = null; hot = null;
       ctx.change(() => { ctx.opt().notes = list().filter(n => n.id !== id); });

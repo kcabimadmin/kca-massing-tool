@@ -305,7 +305,7 @@ export function readOption(text) {
       if (!Array.isArray(t.groundZones)) t.groundZones = [];
       for (const z of t.groundZones) if (typeof z?.id !== 'string' || !useOf(z.use) || !(z.type === 'strip' ? Number.isInteger(z.side) && z.side >= 0 && z.side < p.length && num(z.depth, 0.1, 500)
         : z.type === 'drawn' && Array.isArray(z.points) && z.points.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) && outlineOk(z.points))) fail();
-      t.groundZones = t.groundZones.map(z => (z.type === 'strip' ? { id: z.id, type: 'drawn', points: zoneShape(t, z), use: z.use } : z)); // strips are no longer offered: drawn zones from now on
+      t.groundZones = t.groundZones.map(z => (z.type === 'strip' ? { id: z.id, type: 'drawn', points: zoneShape(t, z), use: z.use, ...(z.pinned ? { pinned: true } : {}) } : z)); // strips are no longer offered: drawn zones from now on
       seen.add(t.id);
     }
   }

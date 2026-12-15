@@ -34,6 +34,7 @@
     <button id="library" aria-pressed="false" title="Place a building from the library (L)">Library</button>
     <button id="move" aria-pressed="false" title="Move the selection from one point to another (M)">Move</button>
     <button id="rotate" aria-pressed="false" title="Rotate the selection about a point (R)">Rotate</button>
+    <button id="pin" title="Pin the selection so it cannot be moved or changed by accident (PN). Unpin with UP">Pin</button>
     <hr>
     <button id="ndim" aria-pressed="false" title="Dimension between two points, in plan (I)">Dimension</button>
     <button id="nangle" aria-pressed="false" title="Angle between two lines, in plan (G)">Angle</button>
@@ -144,6 +145,7 @@
     <tr><td><b>Move</b> or <kbd>M</kbd></td><td>moves the selection exactly, in plan or 3D: click the point to move from, such as a corner, and the point to move to. It always catches corners, midpoints and lines, also with Snap off. Or point and type the distance. Hold <kbd>Shift</kbd> to move square, also level with a point</td></tr>
     <tr><td><b>Library</b> or <kbd>L</kbd></td><td>building types with their footprint and homes. Click one, then click in plan to place it; it stays on for the next one. <kbd>Space</kbd> turns it 90°, <kbd>Esc</kbd> finishes. Then it is a building like any other. To add your own, select a building, open the library, give it a name and press <b>Add to library</b>. Your types are kept in this browser: <b>Export library</b> saves them to a file for the team, and <b>Import library</b> adds the types of such a file</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
+    <tr><td><b>Pin</b> or <kbd>P</kbd> <kbd>N</kbd></td><td>pins what is selected, as in Revit: a building, a ground floor zone, a restricted area or an annotation. It can still be selected and read, but not moved, reshaped, rotated or deleted, and its storeys stay as they are; its name and use can still change. A small pin shows on the drawing. <kbd>U</kbd> <kbd>P</kbd>, <b>Unpin</b> or a click on the pin frees it. Pins are saved in the option file; a copy starts unpinned</td></tr>
     <tr><td>Drag a box</td><td>from left to right it selects the buildings fully inside; from right to left, all it touches. With <kbd>Shift</kbd> or <kbd>Ctrl</kbd> it adds to the selection</td></tr>
     <tr><td><kbd>Shift</kbd> + click</td><td>select several buildings. Drag one to move them all. <b>Join</b> makes them one: the largest is the base and the others stand on it</td></tr>
     <tr><td>Add volume</td><td>draws a volume on top of the selected building. It can go past the edge of the one below, as a cantilever, but part of it has to stand on it</td></tr>

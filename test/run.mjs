@@ -7,6 +7,7 @@ import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
 import * as NT from '../js/notes.js';
 import * as RS from '../js/restrict.js';
+import * as PN from '../js/pin.js';
 import * as TY from '../js/types.js';
 
 let n = 0;
@@ -318,6 +319,27 @@ test('building library', () => {
   assert.throws(() => TY.readLibrary('{"format":"kca-massing-option"}'), /not a building library/);
 });
 
+test('pinned things stay as they are', () => {
+  const o = M.newOption(), b = { id: 'A', name: 'A', base: 0, tiers: [M.newTier(rect(E, N, 10, 10), 3, 'retail')] };
+  b.tiers[0].groundZones.push({ id: 'z1', type: 'drawn', points: rect(E, N, 4, 4), use: 'retail', pinned: true });
+  o.buildings = [b]; o.project.restricted = [{ id: 'r1', type: 'drawn', name: 'Tunnel', points: rect(E + 20, N, 5, 5) }]; o.notes = [{ id: 'n1', type: 'text', p: [E, N], s: 'Gate' }];
+  const after = f => { const q = structuredClone(o); f(q); return PN.broken(o, q); };
+  assert.equal(after(q => { q.buildings[0].tiers[0].outline.points[0][0] += 1; }), null); // not pinned: free
+  b.pinned = true; o.project.restricted[0].pinned = true; o.notes[0].pinned = true;
+  assert.match(after(q => { q.buildings[0].tiers[0].outline.points[0][0] += 1; }), /A is pinned/);
+  assert.match(after(q => { q.buildings[0].tiers[0].storeys = 4; }), /A is pinned/);
+  assert.match(after(q => { q.buildings = []; }), /A is pinned/);
+  assert.equal(after(q => { q.buildings[0].name = 'B'; q.buildings[0].tiers[0].use = 'office'; q.buildings[0].clearance = { on: true, m: 5 }; }), null); // name, use and clearance stay free
+  assert.equal(after(q => { delete q.buildings[0].pinned; q.buildings[0].tiers[0].storeys = 4; }), null); // unpinned in the same step
+  assert.match(after(q => { q.buildings[0].tiers[0].groundZones[0].points[0][0] += 1; }), /zone is pinned/);
+  assert.equal(after(q => { q.buildings[0].tiers[0].groundZones[0].use = 'office'; }), null);
+  assert.match(after(q => { q.project.restricted[0].points[0][0] += 1; }), /Tunnel is pinned/);
+  assert.equal(after(q => { q.project.restricted[0].name = 'Tunnel 2'; }), null);
+  assert.match(after(q => { q.notes = []; }), /note is pinned/);
+  assert.match(after(q => { q.notes[0].s = 'Way in'; }), /note is pinned/);
+  const back = M.readOption(JSON.stringify(o)); // kept in the file
+  assert.equal(back.buildings[0].pinned, true); assert.equal(back.buildings[0].tiers[0].groundZones[0].pinned, true); assert.equal(back.project.restricted[0].pinned, true); assert.equal(back.notes[0].pinned, true);
+});
 for (const f of process.argv.slice(2)) {
   let t = performance.now();
   const b = readFileSync(f), d = parseDxf(decode(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)));

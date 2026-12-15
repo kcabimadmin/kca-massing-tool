@@ -4,6 +4,7 @@ import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squa
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
+import { makePin } from './pin.js';
 import { makeTypes } from './types.js';
 
 const $ = id => document.getElementById(id);
@@ -31,16 +32,18 @@ const view = new View($('gl'), $('ov'));
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
-  deselect: () => { if (sel) select(null); },
+  deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
 const restrict = makeRestrict({
   view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
-  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
+  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'), locked: o => pin.lock(o),
 });
 view.under = () => restrict.under(); view.ground3d = T => restrict.build3d(T);
+// Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
+const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
 const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
 // Building library: types placed with one click; the team adds its own (types.js)
@@ -92,12 +95,16 @@ function hint() {
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = library.hint() ?? notes.hint() ?? restrict.hint() ?? s;
+  const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
+  if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
 
 // ---------- history and autosave ----------
 function commit(before) {
   if (before === snapText()) return;
   follow(JSON.parse(before));
+  const no = pin.broken(JSON.parse(before), opt);
+  if (no) { opt = JSON.parse(before); if (!find(sel)) sel = null; toast(no); return refresh(); } // what is pinned stays as it was
   undo.push(before); if (undo.length > 200) undo.shift();
   redo = [];
   refresh();
@@ -201,7 +208,7 @@ function selPanel() {
     const join = el('button', { textContent: 'Join', className: 'main' }), del = el('button', { textContent: 'Delete' });
     join.onclick = askJoin; del.onclick = remove; selKey = '';
     const list = [sel, ...more].map(find);
-    return $('sel').replaceChildren(el('p', { textContent: list.map(q => q.name).join(', ') }), el('table', { id: 'bfig' }, ...figRows(M.figures(list, rules()))), clearRow([sel, ...more]), el('p', {}, join, ' ', del));
+    return $('sel').replaceChildren(el('p', { textContent: list.map(q => q.name).join(', ') }), el('table', { id: 'bfig' }, ...figRows(M.figures(list, rules()))), clearRow([sel, ...more]), el('p', {}, join, ' ', pinBtn(list), ' ', del));
   }
   const t = act(b), f = M.figures([b], rules()), many = b.tiers.length > 1;
   const key = [b.id, t.id, ...b.tiers.map(x => x.id)].join();
@@ -238,11 +245,12 @@ function selPanel() {
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
     $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('table', { id: 'bfig' }),
-      el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', del));
+      el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', el('span', { id: 'bpin' }), ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
   $('buse').value = t.use; $('clear').put();
+  $('bst').disabled = !!b.pinned; $('bpin').replaceChildren(pinBtn([b]));
   $('bst').closest('label').hidden = $('buse').closest('label').hidden = isWhole(); // whole: storeys and use belong to each volume
   if (many) {
     $('vols').replaceChildren(el('tr', {}, ...['Volume', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))), ...b.tiers.map((v, i) => {
@@ -316,6 +324,7 @@ function list() {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
     const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: hit.get(b.id) })] : [])), el('td', { textContent: M.storeysOf(b) }),
       el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }));
+    if (b.pinned) r.firstChild.append(pinMark());
     r.onclick = e => (e.shiftKey ? toggleSel(b.id) : select(b.id));
     t.append(r);
   }
@@ -504,11 +513,31 @@ function toggleSel(id) { // Shift+click
 }
 function remove() {
   const b = find(sel), t = act(b);
+  if (pinBlock()) return;
   view.part = null;
   if (!b) return;
   if (t.on && !more.length) return change(() => { const gone = M.above(b, t.id); b.tiers = b.tiers.filter(x => !gone.has(x.id)); tier = t.on; });
   const gone = [sel, ...more];
   change(() => { opt.buildings = opt.buildings.filter(x => !gone.includes(x.id)); sel = null; });
+}
+// ---------- pin ----------
+// What Pin and Unpin act on: the selected note, restricted area or ground floor zone, else the selected buildings
+function pinTargets() {
+  const n = notes.sel && (opt.notes || []).find(x => x.id === notes.sel);
+  if (n) return [{ o: n, name: n.type === 'dim' ? 'The dimension' : n.type === 'angle' ? 'The angle' : 'The note' }];
+  const r = restrict.sel && (opt.project.restricted || []).find(x => x.id === restrict.sel);
+  if (r) return [{ o: r, name: r.name }];
+  const z = zoneOf();
+  if (z) return [{ o: z.z, name: 'The zone' }];
+  return (sel ? [sel, ...more] : []).map(find).filter(Boolean).map(b => ({ o: b, name: b.name }));
+}
+// A pinned building in the selection stops the action and says so
+function pinBlock() { const p = [sel, ...more].map(find).find(q => q?.pinned); if (p) toast(pin.say(p.name)); return !!p; }
+const pinMark = () => el('span', { title: 'Pinned', style: 'color:#374151;margin-left:5px', innerHTML: '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><g transform="rotate(36 6 6)" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"><circle cx="6" cy="3" r="2.3" fill="currentColor" stroke="none"/><path d="M3 5.6h6M6 5.6v5"/></g></svg>' });
+function pinBtn(list) {
+  const on = list.every(b => b.pinned), e = el('button', { textContent: on ? 'Unpin' : 'Pin', title: on ? 'Free it to be moved and changed again (UP)' : 'Stop it being moved or changed by accident (PN)' });
+  e.onclick = () => pin.set(pinTargets(), !on);
+  return e;
 }
 // Why a volume cannot take this outline, or null. Not asked of a building that was already wrong.
 function misfit(b, t, points) {
@@ -587,6 +616,7 @@ function paste(src, w = null) {
   const here = !!n;
   for (let i = 1; !n && i < 500; i++) n = make(i * (b[2] - b[0] + 10), 0);
   if (!n) return toast('There is no free place for the copy here.');
+  delete n.pinned; for (const t of n.tiers) for (const z of t.groundZones || []) delete z.pinned; // a copy starts unpinned, as in Revit
   if (tool !== 'select') setTool('select');
   view.part = null; view.hot = -1;
   change(() => { opt.buildings.push(n); sel = n.id; tier = null; more = []; });
@@ -834,6 +864,7 @@ function placeMove(e) {
     if (id) { if (sel) toggleSel(id); else select(id, h.t ? h.t.id : h.tier); }
     return;
   }
+  if (!mv && pinBlock()) return;
   cur = aimMove();
   if (!cur.kind && !typed() && view.mode === '3d' && view.flatOn) return toast('Look from higher up, or click a corner.');
   if (!mv) {
@@ -920,6 +951,7 @@ function placeRotate(e) {
     if (id) { if (sel) toggleSel(id); else select(id, h.t ? h.t.id : h.tier); }
     return;
   }
+  if (!rt && pinBlock()) return;
   cur = aimRotate();
   if (!rt) {
     if (!cur.kind && view.mode === '3d' && view.flatOn) return toast('Look from higher up, or click a corner.');
@@ -943,6 +975,7 @@ function turnBy(d) {
   commit(before); setTool('select');
 }
 function rotateMiddle() { // Enter before the centre: about the middle of what turns
+  if (pinBlock()) return;
   const ids = movers(), b = bounds(opt.buildings.flatMap(q => q.tiers.filter(t => ids.has(t.id)).flatMap(t => t.outline.points)));
   rt = { c: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], z: level(), from: null }; cur = null; moved = true;
   trackRotate();
@@ -1035,7 +1068,7 @@ $('len').onblur = () => endLen(true);
 let tagged = null;
 function startTag() {
   const t = find(sel) && act(find(sel)), l = t && view.tags.find(q => q.id === sel && q.tier === t.id), e = $('tag');
-  if (!l || more.length) return;
+  if (!l || more.length || pinBlock()) return;
   tagged = { id: sel, t: t.id, was: String(t.storeys) };
   e.hidden = false; e.style.left = l.x + 'px'; e.style.top = l.y + 'px';
   e.value = tagged.was; e.focus({ preventScroll: true }); e.select();
@@ -1102,8 +1135,10 @@ function placeKeep() {
 view.after = () => { restrict.draw(); notes.draw(); library.draw(); placeKeep(); };
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
+const drawn = view.after; view.after = () => { drawn(); pin.draw(); }; // pins over everything
 
 function startPull(e, g) {
+  if (pinBlock()) return;
   document.activeElement?.blur?.();
   const b = find(sel), fresh = g.t.id !== tier; // the dot of another volume selects it
   if (fresh) select(sel, g.t.id);
@@ -1234,6 +1269,7 @@ function down(e) {
     return;
   }
   if (drag) return;
+  if (tool === 'select' && pin.click(mouse)) { e.preventDefault(); return hint(); } // a click on a pin unpins, as in Revit
   if (pickAxis) { e.preventDefault(); return pickPoint(); }
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
   if (NOTES.includes(tool)) { e.preventDefault(); shift = e.shiftKey; notes.track(mouse, shift); notes.click(); return hint(); }
@@ -1252,7 +1288,7 @@ function down(e) {
     let near = 0;
     from.forEach((q, j) => { if (dist(q, w) < dist(from[near], w)) near = j; });
     view.hot = -1;
-    drag = { id: sel, zone: true, k, axis, i: c >= 0 ? c : side, at: w, from, all: [], skip: new Set([zs.z.id]), hit: h, near, before: snapText(), down: mouse, live: false };
+    drag = { pinned: zs.z.pinned && pin.say('This ground floor zone'), id: sel, zone: true, k, axis, i: c >= 0 ? c : side, at: w, from, all: [], skip: new Set([zs.z.id]), hit: h, near, before: snapText(), down: mouse, live: false };
     return;
   }
   // The first click selects, so nothing moves by accident
@@ -1264,7 +1300,7 @@ function down(e) {
   let near = 0;
   from.forEach((q, k) => { if (dist(q, w) < dist(from[near], w)) near = k; });
   view.hot = -1;
-  drag = { id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, all, skip, hit: h, wrong: !!M.stackError(b), near, before: snapText(), down: mouse, live: false };
+  drag = { pinned: pin.lock((group || [sel]).map(find).find(q => q.pinned)), id: b.id, k, axis, i: c >= 0 ? c : side, at: w, from, all, skip, hit: h, wrong: !!M.stackError(b), near, before: snapText(), down: mouse, live: false };
 }
 ov.addEventListener('pointermove', hover);
 function hover(e) {
@@ -1277,11 +1313,13 @@ function hover(e) {
   if (drag?.box) return moveBox();
   if (notes.move(mouse) || restrict.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
+    if (drag.pinned) { if (!drag.told && dist(mouse, drag.down) >= 4) { drag.told = true; toast(drag.pinned); } return; } // pinned: a click still selects
     if (!drag.live && dist(mouse, drag.down) < 4) return;
     drag.live = true;
     return dragTo(view.toWorld(...mouse));
   }
   if (tool !== 'select') return track();
+  if (pin.hover(mouse)) return cursor('side');
   const w = view.toWorld(...mouse), on = under();
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
@@ -1333,6 +1371,7 @@ $('gl').addEventListener('pointerdown', e => {
     }
     setFoot(null); // a click outside finishes, and then selects as usual
   }
+  if (e.button === 0 && !drag && tool === 'select' && pin.click(at(e))) return hint();
   const g = e.button === 0 && !drag ? view.onGrip(...at(e)) : null;
   if (g) startPull(e, g);
   else if (e.button === 0 && !drag) { const v = view.pick(...at(e)); startBox(e, v && { id: v.id, tier: v.tier }); }
@@ -1410,6 +1449,8 @@ addEventListener('keydown', e => {
   }
   if (inDim) return;
   if (k === 'tab' && tool === 'select' && sel && !more.length && find(sel).tiers.length > 1 && !drag) { e.preventDefault(); return nextDown(); }
+  const pk = k.length === 1 && !e.repeat && pin.key(k); // PN pins, UP unpins, as in Revit
+  if (pk && !drag) { e.preventDefault(); return pin.set(pinTargets(), pk === 'pin'); }
   const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), l: () => library.open(), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
@@ -1474,6 +1515,7 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
+$('pin').onclick = () => { $('pin').blur(); const l = pinTargets(); pin.set(l, !(l.length && l.every(t => t.o.pinned))); };
 for (const n of NOTES) $(noteBtn[n]).onclick = () => setTool(n);
 $('nshow').onclick = () => { notes.toggle(); $('nshow').setAttribute('aria-pressed', notes.shown); if (!notes.shown && NOTES.includes(tool)) setTool('select'); hint(); };
 $('nshow').setAttribute('aria-pressed', notes.shown);
