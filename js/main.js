@@ -36,6 +36,9 @@ function turnPlan() {
 }
 const find = id => opt.buildings.find(b => b.id === id);
 const act = b => b && (b.tiers.find(t => t.id === tier) || b.tiers[0]); // the selected volume of a building
+// A building of several volumes is first selected whole, as a group in Revit: it moves and turns whole, with no handles
+let whole = null; // the id of the building selected whole
+const isWhole = () => !!sel && whole === sel && !more.length && find(sel)?.tiers.length > 1;
 const snapText = () => JSON.stringify(opt);
 
 // ---------- messages ----------
@@ -51,7 +54,7 @@ function hint() {
     : 'Click to finish the turn. It catches corners and lines; Shift turns in steps of 15°. Or type the angle, then Enter.';
   else if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
     : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
-  else if (view.mode === '3d' && !view.foot) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
+  else if (view.mode === '3d' && !view.foot && !isWhole()) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw') s = !pts.length && zoneFor ? 'Click the first corner of the zone. Only the part inside the ground floor counts.' : !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
     : pts.length < 3 ? 'Point and type the length in mm, then Enter. Or click.'
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
@@ -61,6 +64,7 @@ function hint() {
   else if (zoneOf()) s = zoneOf().strip ? 'Drag the inner edge of the strip, or click its depth to type it. Delete removes the strip. Esc goes back to the building.'
     : 'Drag a side, a corner or the zone. Click a dimension to type it. Double-click a side to add a corner. Delete removes the zone or the selected corner. Esc goes back to the building.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
+  else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
 }
@@ -96,7 +100,8 @@ function refresh() {
   more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
-  view.sel = sel; view.tier = tier; view.also = more; setAxis(mainAxis()); turnPlan();
+  if (isWhole()) tier = find(sel).tiers[0].id; // the base, which carries everything on it
+  view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); setAxis(mainAxis()); turnPlan();
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
@@ -211,10 +216,11 @@ function selPanel() {
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
   $('buse').value = t.use; $('clear').put();
+  $('bst').closest('label').hidden = $('buse').closest('label').hidden = isWhole(); // whole: storeys and use belong to each volume
   if (many) {
     $('vols').replaceChildren(el('tr', {}, ...['Volume', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))), ...b.tiers.map((v, i) => {
       const d = el('span', { className: 'dot' }); d.style.background = M.useOf(v.use).colour;
-      const q = el('tr', { className: 'pick' + (v.id === t.id ? ' sel' : '') }, el('td', {}, d, v.on ? `Upper ${i}` : 'Base'), el('td', { textContent: (v.on ? '+' : '') + v.storeys }), el('td', { textContent: num(area(v.outline.points) * v.storeys) }));
+      const q = el('tr', { className: 'pick' + (v.id === t.id && !isWhole() ? ' sel' : '') }, el('td', {}, d, v.on ? `Upper ${i}` : 'Base'), el('td', { textContent: (v.on ? '+' : '') + v.storeys }), el('td', { textContent: num(area(v.outline.points) * v.storeys) }));
       q.onclick = () => select(b.id, v.id);
       return q;
     }));
@@ -443,9 +449,24 @@ function mode(m) {
   $('xy').textContent = ''; $('lens').hidden = m !== '3d';
   hint();
 }
-function select(id, tid = null) {
-  if (id === sel && !more.length && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
-  sel = id; tier = tid; more = []; zsel = null; view.part = null; view.hot = -1; refresh();
+function select(id, tid = null, all = false) {
+  if (id === sel && !more.length && isWhole() === all && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
+  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; refresh();
+}
+// A click on a building: first the whole of it, if it has several volumes; then the volume clicked
+function clickSel(id, tid) {
+  const b = id && find(id);
+  if (!b) return select(null);
+  if (b.tiers.length > 1 && (id !== sel || more.length)) return select(id, null, true);
+  return select(id, tid);
+}
+// Tab: the volume below the selected one, under the cursor where there is one; from the lowest, back to the top
+function nextDown() {
+  const b = find(sel), t = act(b), top = M.topStoreys(b), w = view.toWorld(...mouse);
+  const here = b.tiers.filter(q => inside(w, q.outline.points)).sort((p, q) => top.get(q.id) - top.get(p.id));
+  const list = here.some(q => q.id === t.id) ? here : [...b.tiers].sort((p, q) => top.get(q.id) - top.get(p.id));
+  const i = isWhole() ? -1 : list.findIndex(q => q.id === t.id), n = list[(i + 1) % list.length];
+  if (n && (isWhole() || n.id !== t.id)) { select(sel, n.id); toast(`${n.on ? 'Volume' : 'Base'} of ${b.name}, ${n.storeys} storeys. Tab goes on down.`); }
 }
 function toggleSel(id) { // Shift+click
   if (!sel) return select(id);
@@ -910,7 +931,7 @@ function zoneAt(w) { // the zone under a point of the selected volume: the later
   return z ? [...z.parts].reverse().find(q => q.pieces.some(f => inside(w, f)))?.z ?? null : null;
 }
 function pickZone(id) { zsel = id; view.part = null; view.hot = -1; refresh(); }
-const outline = () => (more.length ? undefined : edited()?.points);
+const outline = () => (more.length || isWhole() ? undefined : edited()?.points);
 const hitCorner = (x, y) => (zoneOf()?.strip ? -1 : outline()?.findIndex(q => dist(view.toScreen(q), [x, y]) < 9) ?? -1);
 const segPx = (a, b, p) => segDist(p, view.toScreen(a), view.toScreen(b));
 function hitSide(x, y) {
@@ -1016,7 +1037,7 @@ function endBox(d, keep) {
   view.marquee = null; view.draw();
   if (!keep || (d.live && d.touch)) return;
   if (!d.live && !d.add && view.tagAt(...d.down)) return startTag();
-  if (!d.live) return d.add ? d.hit && toggleSel(d.hit.id) : select(d.hit?.id ?? null, d.hit?.tier);
+  if (!d.live) return d.add ? d.hit && toggleSel(d.hit.id) : clickSel(d.hit?.id ?? null, d.hit?.tier);
   const got = opt.buildings.filter(b => boxTakes(view.shapes(b), d.down, mouse)).map(b => b.id);
   const ids = [...new Set([...(d.add && sel ? [sel, ...more] : []), ...got])];
   if (ids.length < 2) return ids.length || !d.add ? select(ids[0] ?? null) : undefined;
@@ -1028,7 +1049,7 @@ function endBox(d, keep) {
 const kept = () => keepTop !== (!!drag?.pull && shift); // Shift turns it round while dragging
 function placeKeep() {
   const e = $('keep'), b = find(sel), l = b && view.tags.find(q => q.id === sel && q.tier === tier), d = view.mode === '3d' && view.dots.find(q => q.t.id === tier);
-  e.hidden = !l || tool !== 'select' || more.length > 0 || !!view.foot || !b.tiers.some(t => t.on === tier);
+  e.hidden = !l || tool !== 'select' || isWhole() || more.length > 0 || !!view.foot || !b.tiers.some(t => t.on === tier);
   if (e.hidden) return;
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
@@ -1141,7 +1162,8 @@ function endDrag(keep) {
     if (keep) toast('The outline cannot cross or touch itself.');
     opt = JSON.parse(d.before); return refresh();
   }
-  if (d.k === 'body' && more.length && !d.live) return select(d.id, d.hit.t.id); // a click in a group leaves only that one
+  if (d.k === 'body' && more.length && !d.live) return clickSel(d.id, d.hit.t.id); // a click in a group leaves only that one
+  if (d.k === 'body' && !d.live && isWhole()) return clickSel(d.id, d.hit.t.id); // a second click: the volume clicked
   if (d.k === 'body' && !d.live && view.mode === 'plan' && !(d.zone && !zoneOf()?.strip)) { const z = zoneAt(d.at); if ((z?.id ?? null) !== zsel) return pickZone(z?.id ?? null); } // a click on a zone picks it; elsewhere, the building
   const o = d.zone ? edited() : act(find(d.id)).outline;
   if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
@@ -1186,8 +1208,8 @@ function down(e) {
     return;
   }
   // The first click selects, so nothing moves by accident
-  if (k === 'body' && !(h && (group ? group.includes(h.b.id) : h.b.id === sel && h.t.id === tier))) return box();
-  const b = group ? h.b : find(sel), from = (group ? h.t.outline.points : outline()).map(q => [...q]);
+  if (k === 'body' && !(h && (group ? group.includes(h.b.id) : h.b.id === sel && (isWhole() || h.t.id === tier)))) return box();
+  const b = group ? h.b : find(sel), from = (group ? h.t.outline.points : isWhole() ? act(b).outline.points : outline()).map(q => [...q]);
   // A volume takes what stands on it; a group moves whole buildings
   const skip = group ? new Set(group.flatMap(i => find(i).tiers.map(t => t.id))) : k === 'body' ? M.above(b, tier) : new Set([tier]);
   const all = (group || [sel]).flatMap(i => find(i).tiers.filter(t => skip.has(t.id)).map(t => [i, t.id, t.outline.points.map(q => [...q])]));
@@ -1214,7 +1236,7 @@ function hover(e) {
   const w = view.toWorld(...mouse), on = under();
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
-  cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && on.t.id === tier)) ? 'grab' : '');
+  cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && (isWhole() || on.t.id === tier))) ? 'grab' : '');
   coords(w);
 }
 ov.addEventListener('pointerup', e => { if (drag?.pan || e.button === 0) endDrag(true); });
@@ -1319,7 +1341,9 @@ addEventListener('keydown', e => {
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
     if (zoneOf()) return pickZone(null);
-    return view.foot ? setFoot(null) : select(null);
+    if (view.foot) return setFoot(null);
+    if (sel && !more.length && !isWhole() && find(sel).tiers.length > 1) return select(sel, null, true); // from a volume back to the whole building
+    return select(null);
   }
   if (inField || e.altKey) return;
   if (tool === 'rotate' && sel && !rt && k === 'enter' && !inField) { e.preventDefault(); return rotateMiddle(); }
@@ -1331,6 +1355,7 @@ addEventListener('keydown', e => {
     if (inDim && k.length === 1 && !/[0-9.,-]/.test(k)) e.preventDefault();
   }
   if (inDim) return;
+  if (k === 'tab' && tool === 'select' && sel && !more.length && find(sel).tiers.length > 1 && !drag) { e.preventDefault(); return nextDown(); }
   const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });

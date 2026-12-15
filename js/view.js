@@ -36,7 +36,7 @@ export class View {
     this.c = [0, 0]; this.s = 4; this.rot = 0; // plan centre (metres), pixels per metre, and how far the plan is turned (radians, anticlockwise)
     this.o = [0, 0]; // local origin
     this.underlays = []; this.buildings = []; this.rules = null; this.sel = null;
-    this.tier = null; this.also = []; // the selected volume, and other buildings selected with it
+    this.tier = null; this.also = []; this.whole = false; // the selected volume, other buildings selected with it, and whether a building of several volumes is selected whole
     this.tags = []; // storey labels on screen
     this.foot = null; this.footZ = 0; this.after = null; // 3D: id of the volume whose footprint is being edited, and its level; called after each drawing
     this.dots = []; this.gripOn = null; this.pulling = false; // 3D dots: id of the volume whose dot is pointed at; being dragged
@@ -379,7 +379,7 @@ export class View {
         if (signedArea(p) < 0) p = p.reverse();
         const g = new T.ExtrudeGeometry(new T.Shape(p.map(q => new T.Vector2(q[0], q[1]))), { depth: l.to - l.from, bevelEnabled: false });
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-        if (sel) m.material.emissive.set(b.tiers.length > 1 && t.id === this.tier && !this.also.length ? '#555555' : '#333333');
+        if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
         m.position.z = l.from;
@@ -621,7 +621,8 @@ export class View {
     if (z) {
       this.trace(z.points, true); this.g.strokeStyle = '#111827'; this.g.lineWidth = 1.5; this.g.stroke();
       this.edits(z.points, z.strip);
-    } else if (b.id === this.sel && !this.also.length && !this.ghost) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
+    } else if (b.id === this.sel && !this.also.length && !this.ghost && !this.whole) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
+    else if (b.id === this.sel && this.whole && !this.ghost) for (const t of b.tiers) { this.trace(t.outline.points, true); this.g.strokeStyle = '#1d4ed8'; this.g.lineWidth = 2; this.g.stroke(); } // whole: every volume outlined, no handles
     for (const t of b.tiers) {
       const p = t.outline.points, xs = p.map(q => q[0]);
       if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
@@ -647,11 +648,12 @@ export class View {
     }
   }
   // Blue is what can be typed over, as with the dimensions
-  tagColour(b, t) { return b.id === this.sel && t.id === this.tier && !this.also.length ? '#1d4ed8' : this.hit.has(t.id) ? RED : undefined; }
+  tagColour(b, t) { return b.id === this.sel && (t.id === this.tier || this.whole) && !this.also.length ? '#1d4ed8' : this.hit.has(t.id) ? RED : undefined; }
   mark(t) { return this.hit.has(t.id) ? '\u26a0\ufe0e ' : ''; }
   tag(b, t, x, y, down, up = down) { this.tags.push({ id: b.id, tier: t.id, x, y, up, down, half: Math.max(16, this.g.measureText(b.name).width / 2 + 4) }); }
   // The storey label of the selected volume, if that is what is at this point
   tagAt(x, y) {
+    if (this.whole) return null;
     return this.also.length ? null : this.tags.find(q => q.id === this.sel && q.tier === this.tier && Math.abs(q.x - x) < q.half && y > q.y - q.up && y < q.y + q.down) || null;
   }
   place(b, t) {
