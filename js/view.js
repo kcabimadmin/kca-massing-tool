@@ -38,6 +38,7 @@ export class View {
     this.foot = null; this.footZ = 0; this.after = null; // 3D: id of the volume whose footprint is being edited, and its level; called after each drawing
     this.dots = []; this.gripOn = null; this.pulling = false; // 3D dots: id of the volume whose dot is pointed at; being dragged
     this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
+    this.spin = null; // Rotate: { c, z, from, to (degrees; from null for the start line only), r, bad }
     this.ghost = null; this.path = null; // Move: ids of the volumes being moved, and its line { a, za, b, zb, bad }
     this.tight = []; this.auras = new Map(); // buildings closer than the clearance, and clearance outlines already worked out
     this.zoneCache = new Map();
@@ -477,6 +478,19 @@ export class View {
       }
       g.setLineDash([]);
       g.beginPath(); g.arc(...p, 3.5, 0, 2 * Math.PI); g.fillStyle = '#1d4ed8'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke();
+    }
+    if (this.spin) {
+      const { c, z, from, to, r, bad } = this.spin, o = this.toScreen(c, z), at = a => this.toScreen([c[0] + Math.cos(a * Math.PI / 180) * r, c[1] + Math.sin(a * Math.PI / 180) * r], z);
+      const arc = from === null ? [] : Array.from({ length: 33 }, (_, i) => at(from + (to - from) * i / 32));
+      for (const [w, col] of [[4, 'rgba(255,255,255,.85)'], [1.5, bad ? '#c02626' : '#1d4ed8']]) {
+        g.strokeStyle = col; g.lineWidth = w; g.setLineDash(w > 2 ? [] : [6, 4]);
+        g.beginPath();
+        for (const a of from === null ? [to] : [from, to]) { g.moveTo(...o); g.lineTo(...at(a)); }
+        if (arc.length) { g.moveTo(...arc[0]); for (const q of arc.slice(1)) g.lineTo(...q); }
+        g.stroke();
+      }
+      g.setLineDash([]);
+      g.beginPath(); g.arc(...o, 3.5, 0, 2 * Math.PI); g.fillStyle = '#1d4ed8'; g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke();
     }
     if (this.snap) this.marker(this.snap);
   }

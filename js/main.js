@@ -14,6 +14,9 @@ let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let mv = null; // Move, once its first point is clicked: { p, z, angles }
+let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the start line in degrees, or null, r }
+const busy = () => !!(mv || rt);
+const shifting = t => t === 'move' || t === 'rotate';
 let zsel = null; // the ground floor zone being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
@@ -32,7 +35,10 @@ function toast(s, ms = 4500) {
 }
 function hint() {
   let s;
-  if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
+  if (tool === 'rotate') s = !sel ? 'Click the building to rotate.' : !rt ? `Click the centre of rotation, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. Or press Enter to turn about its middle.`
+    : rt.from === null ? 'Click a point to start the angle from. Or type the angle in degrees, anticlockwise, then Enter.'
+    : 'Click to finish the turn. It catches corners and lines; Shift turns in steps of 15°. Or type the angle, then Enter.';
+  else if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
     : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
   else if (view.mode === '3d' && !view.foot) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw') s = !pts.length && zoneFor ? 'Click the first corner of the zone. Only the part inside the ground floor counts.' : !pts.length ? onto ? `Click the first corner of the new volume. It stands on ${find(onto)?.name} and can go past its edge.` : 'Click the first corner.'
@@ -79,8 +85,8 @@ function refresh() {
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
   view.sel = sel; view.tier = tier; view.also = more;
-  if (mv) { mv = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
-  view.path = null; view.ghost = tool === 'move' && sel ? movers() : null;
+  if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
+  view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
   if (document.activeElement !== $('name')) $('name').value = opt.name;
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
@@ -418,7 +424,7 @@ function mode(m) {
   if (m === view.mode) return;
   if (view.foot) setFoot(null);
   endLen(false); endTag(false); view.part = null; view.hot = -1; zsel = null;
-  if (m === '3d' || tool === 'move') { stopDraw(); setTool('select'); }
+  if (m === '3d' || shifting(tool)) { stopDraw(); setTool('select'); }
   view.snap = null;
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
@@ -512,7 +518,7 @@ function copy() {
 }
 // Centred on w if it is free there, else in the next free place to the right of the original
 function paste(src, w = null) {
-  if (!src || drag || pts.length || mv) return;
+  if (!src || drag || pts.length || busy()) return;
   const b = bounds(src.tiers.flatMap(t => t.outline.points)), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], r = v => Math.round(v * 10) / 10;
   const make = (dx, dy) => { const n = M.copyBuilding(opt, src, r(dx), r(dy)); return opt.buildings.some(q => M.overlaps([q, n]).length) ? null : n; };
   let n = w && make(w[0] - c[0], w[1] - c[1]);
@@ -537,10 +543,10 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   if (t === 'select' && zoneFor && !sel) { sel = zoneFor.b; tier = zoneFor.t; }
   if (t !== 'select') zsel = null;
   tool = t; onto = t === 'draw' ? id : null; zoneFor = t === 'draw' ? zone : null; zoneAsk = false;
-  if (t === 'move') { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
+  if (shifting(t)) { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
-  $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move');
-  $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = t === 'move' ? 'crosshair' : '';
+  $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move'); $('rotate').setAttribute('aria-pressed', t === 'rotate');
+  $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = shifting(t) ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
 }
@@ -597,6 +603,7 @@ function free(w, r, from, first) {
 }
 function track() {
   if (tool === 'move') return trackMove();
+  if (tool === 'rotate') return trackRotate();
   if (view.mode !== 'plan' || tool !== 'draw') return;
   cur = aim();
   const n = pts.length, closing = cur.kind === 'Close';
@@ -615,7 +622,7 @@ function showDim(l, dir) { // length and angle beside the cursor, ready to type
   $('dl').placeholder = fmtMm(l); $('da').placeholder = String(Number(a.toFixed(2)) % 360);
   d.style.left = Math.min(view.w - 290, mouse[0] + 20) + 'px'; d.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
 }
-function closeDim() { $('dl').value = ''; $('da').value = ''; $('dim').hidden = true; if ($('dim').contains(document.activeElement)) document.activeElement.blur(); }
+function closeDim() { $('dl').value = ''; $('da').value = ''; $('dim').hidden = true; $('dim').classList.remove('turn'); if ($('dim').contains(document.activeElement)) document.activeElement.blur(); }
 function place() {
   cur = aim();
   if (!cur) return;
@@ -746,6 +753,92 @@ function placeMove(e) {
   const before = snapText();
   opt.buildings = list; tool = 'select';
   commit(before); setTool('select');
+}
+
+// ---------- rotate about a point ----------
+// As in Revit: the centre, a start line, then the end line or a typed angle. Catches points like Move.
+const level = () => (more.length ? 0 : M.tierLevels(find(sel), rules()).get(act(find(sel)).id).from);
+const norm = a => ((a % 360) + 540) % 360 - 180; // -180 to 180
+function aimRotate() {
+  const others = sides(false);
+  if (!rt) { const s = catchPoint(sides(true)) || catchPoint(others), z = level(); return s || { p: view.toWorld(...mouse, z), z, kind: null }; }
+  const c = rt.c, w = view.toWorld(...mouse, rt.z), v = typed();
+  if (v && v.a !== null) return Number.isFinite(v.a) ? { p: w, z: rt.z, turn: v.a, ang: (rt.from ?? 0) + v.a, kind: null, typed: true } : { p: w, z: rt.z, bad: true, kind: null };
+  const s = catchPoint(rt.from === null ? [...sides(true), ...others] : others), p = s ? s.p : w;
+  if (dist(c, p) < 1e-6) return { p, z: rt.z, ang: null, kind: s?.kind ?? null };
+  const a = Math.atan2(p[1] - c[1], p[0] - c[0]) * 180 / Math.PI;
+  if (rt.from === null) return { p, z: rt.z, ang: a, kind: s?.kind ?? null };
+  let d = norm(a - rt.from);
+  if (!s) d = shift ? Math.round(d / 15) * 15 : Math.round(d * 10) / 10;
+  return { p, z: rt.z, ang: rt.from + d, turn: d, kind: s?.kind ?? null };
+}
+// All buildings with the chosen volumes turned about c, with their drawn zones
+function rotatedBy(c, deg) {
+  const ids = movers(), r = deg * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
+  const f = q => [c[0] + (q[0] - c[0]) * cs - (q[1] - c[1]) * sn, c[1] + (q[0] - c[0]) * sn + (q[1] - c[1]) * cs];
+  return opt.buildings.map(b => (b.tiers.some(t => ids.has(t.id)) ? { ...b, tiers: b.tiers.map(t => (ids.has(t.id) ? { ...t, outline: { ...t.outline, points: t.outline.points.map(f) },
+    groundZones: (t.groundZones || []).map(z => (z.type === 'drawn' ? { ...z, points: z.points.map(f) } : z)) } : t)) } : b));
+}
+function showTurn(deg) { // the angle box beside the cursor, ready to type
+  const d = $('dim');
+  d.classList.add('turn'); d.hidden = false;
+  if (!d.contains(document.activeElement)) $('da').focus({ preventScroll: true });
+  $('da').placeholder = String(Number((deg ?? 0).toFixed(2)));
+  d.style.left = Math.min(view.w - 160, mouse[0] + 20) + 'px'; d.style.top = Math.min(view.h - 80, mouse[1] + 26) + 'px';
+}
+function trackRotate() {
+  if (!sel) return view.draw();
+  cur = aimRotate();
+  view.snap = cur.kind ? cur : null;
+  view.spin = null;
+  if (rt) {
+    const r = rt.r ?? (cur.p && dist(rt.c, cur.p)) ?? 0;
+    if (rt.from === null) {
+      if (cur.turn !== undefined) { const list = rotatedBy(rt.c, cur.turn); view.setBuildings(list, rules()); view.spin = { c: rt.c, z: rt.z, from: 0, to: cur.turn, r: Math.max(r, 10 / view.px() * 4), bad: !!moveError(list) }; }
+      else { view.setBuildings(opt.buildings, rules()); if (cur.ang !== null) view.spin = { c: rt.c, z: rt.z, from: null, to: cur.ang, r }; }
+      showTurn(cur.turn ?? 0);
+    } else if (!cur.bad && cur.turn !== undefined) {
+      const list = rotatedBy(rt.c, cur.turn);
+      view.setBuildings(list, rules());
+      view.spin = { c: rt.c, z: rt.z, from: rt.from, to: cur.ang, r: rt.r, bad: !!moveError(list) };
+      showTurn(cur.turn);
+    }
+  }
+  if (cur.p) coords(cur.p);
+  hint(); view.draw();
+}
+function placeRotate(e) {
+  if (!sel || (e && !rt && (e.shiftKey || e.ctrlKey || e.metaKey))) { // what to rotate
+    const h = view.mode === '3d' ? view.pick(...mouse) : hitVolume(view.toWorld(...mouse)), id = h && (h.id || h.b.id);
+    if (id) { if (sel) toggleSel(id); else select(id, h.t ? h.t.id : h.tier); }
+    return;
+  }
+  cur = aimRotate();
+  if (!rt) {
+    if (!cur.kind && view.mode === '3d' && view.flatOn) return toast('Look from higher up, or click a corner.');
+    rt = { c: cur.p, z: cur.z, from: null }; cur = null; moved = true;
+    return trackRotate();
+  }
+  if (cur.bad) return toast('Type the angle in degrees.');
+  if (rt.from === null && !cur.typed) {
+    if (cur.ang === null) return;
+    rt.from = cur.ang; rt.r = dist(rt.c, cur.p); $('da').value = '';
+    return trackRotate();
+  }
+  turnBy(cur.turn);
+}
+function turnBy(d) {
+  if (!d || !Number.isFinite(d) || Math.abs(norm(d)) < 1e-9) return;
+  const list = rotatedBy(rt.c, d), no = moveError(list);
+  if (no) return toast(no);
+  const before = snapText();
+  opt.buildings = list; tool = 'select';
+  commit(before); setTool('select');
+}
+function rotateMiddle() { // Enter before the centre: about the middle of what turns
+  const ids = movers(), b = bounds(opt.buildings.flatMap(q => q.tiers.filter(t => ids.has(t.id)).flatMap(t => t.outline.points)));
+  rt = { c: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], z: level(), from: null }; cur = null; moved = true;
+  trackRotate();
 }
 
 // ---------- editing ----------
@@ -1032,7 +1125,7 @@ function down(e) {
   }
   if (drag) return;
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
-  if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : place(); }
+  if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : tool === 'rotate' ? placeRotate(e) : place(); }
   document.activeElement?.blur?.();
   const h = under(), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
   if (e.shiftKey || e.ctrlKey || e.metaKey) { e.preventDefault(); return box(); }
@@ -1112,7 +1205,7 @@ $('gl').addEventListener('mousedown', e => { if (e.button === 1) e.preventDefaul
 $('gl').addEventListener('pointerdown', e => {
   const mod = e.shiftKey || e.ctrlKey || e.metaKey;
   turn3 = null;
-  if (tool === 'move' && e.button === 0 && e.pointerType !== 'touch') return down(e);
+  if (shifting(tool) && e.button === 0 && e.pointerType !== 'touch') return down(e);
   if (view.foot && e.button !== 0) endLen(true);
   if (zoneAsk && view.foot && e.button === 0) { mouse = at(e); return down(e); }
   if (view.foot && e.button === 0 && !drag) {
@@ -1130,7 +1223,7 @@ $('gl').addEventListener('pointerdown', e => {
 $('gl').addEventListener('pointermove', e => {
   const p = at(e);
   shift = e.shiftKey;
-  if ((view.foot || tool === 'move') && !turn3 && !(e.buttons & ~1)) return hover(e);
+  if ((view.foot || shifting(tool)) && !turn3 && !(e.buttons & ~1)) return hover(e);
   if (drag?.box) { mouse = p; moveBox(); }
   else if (drag?.pull) { mouse = p; pull(); }
   else if (tool === 'select') { const on = (!view.turning && view.onGrip(...p)?.t.id) || null; $('gl').style.cursor = on ? 'ns-resize' : view.tagAt(...p) ? 'pointer' : ''; if (on !== view.gripOn) { view.gripOn = on; view.draw(); } }
@@ -1159,8 +1252,8 @@ addEventListener('keydown', e => {
   const inDim = $('dim').contains(e.target), inField = !inDim && e.target.matches?.('input, select');
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl) {
-    const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : mv ? refresh() : step(undo, redo)), y: () => step(redo, undo) }[k];
-    if (!inField && !inDim && !pts.length && !mv && !drag && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
+    const f = { s: save, o: open, z: () => (e.shiftKey ? step(redo, undo) : pts.length ? back() : busy() ? refresh() : step(undo, redo)), y: () => step(redo, undo) }[k];
+    if (!inField && !inDim && !pts.length && !busy() && !drag && (k === 'c' || k === 'v') && !e.shiftKey && !e.repeat) {
       e.preventDefault();
       if (k === 'c') return copy();
       return clip ? paste(clip, over && view.mode === 'plan' ? view.toWorld(...mouse) : null) : toast('Nothing to paste yet. Select a building and press Ctrl+C.');
@@ -1170,13 +1263,13 @@ addEventListener('keydown', e => {
   }
   if (k === 'f3') { e.preventDefault(); return flipSnap(); }
   if (k === 'f8') { e.preventDefault(); return flipOrtho(); }
-  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw' || mv) { moved = true; track(); } return; }
+  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw' || busy()) { moved = true; track(); } return; }
   if (k === 'escape') {
     if (drag) return endDrag(false);
     if (inField) return e.target.blur();
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
-    if (mv) return refresh();
+    if (busy()) return refresh();
     if (zoneAsk) { zoneAsk = false; return hint(); }
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
@@ -1184,17 +1277,19 @@ addEventListener('keydown', e => {
     return view.foot ? setFoot(null) : select(null);
   }
   if (inField || e.altKey) return;
-  if (pts.length || mv) {
-    if (k === 'enter') { e.preventDefault(); return mv ? typed() && placeMove() : typed() ? place() : finish(); }
+  if (tool === 'rotate' && sel && !rt && k === 'enter' && !inField) { e.preventDefault(); return rotateMiddle(); }
+  if (pts.length || busy()) {
+    if (k === 'enter') { e.preventDefault(); return rt ? typed() && placeRotate() : mv ? typed() && placeMove() : typed() ? place() : finish(); }
+    if (k === 'tab' && rt) { e.preventDefault(); return; }
     if (k === 'tab') { e.preventDefault(); const i = document.activeElement === $('dl') ? $('da') : $('dl'); i.focus(); return i.select(); }
-    if (k === 'backspace' && !(inDim && e.target.value)) { e.preventDefault(); return mv ? refresh() : back(); }
+    if (k === 'backspace' && !(inDim && e.target.value)) { e.preventDefault(); return busy() ? refresh() : back(); }
     if (inDim && k.length === 1 && !/[0-9.,-]/.test(k)) e.preventDefault();
   }
   if (inDim) return;
-  const f = { d: () => setTool('draw'), m: () => setTool('move'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
-addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || mv) { moved = true; track(); } } });
+addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || busy()) { moved = true; track(); } } });
 addEventListener('blur', () => { shift = false; });
 
 // ---------- buttons ----------
@@ -1206,7 +1301,7 @@ $('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo,
 $('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
 const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
-$('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
+$('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();

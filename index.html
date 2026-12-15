@@ -32,6 +32,7 @@
     <button id="select" aria-pressed="true" title="Select and edit (V)">Select</button>
     <button id="draw" aria-pressed="false" title="Draw a footprint (D)">Draw</button>
     <button id="move" aria-pressed="false" title="Move the selection from one point to another (M)">Move</button>
+    <button id="rotate" aria-pressed="false" title="Rotate the selection about a point (R)">Rotate</button>
     <hr>
     <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
     <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
@@ -122,6 +123,7 @@
     <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td><b>Rotate</b> or <kbd>R</kbd></td><td>turns the selection about a point, in plan or 3D, as in Revit: click the centre, such as a corner (or press <kbd>Enter</kbd> for its middle), then a point to start the angle from, then a point to finish. It catches corners, midpoints and lines, so a side can be turned onto another one. Or type the angle in degrees, anticlockwise, then <kbd>Enter</kbd>. Hold <kbd>Shift</kbd> to turn in steps of 15°</td></tr>
     <tr><td><b>Move</b> or <kbd>M</kbd></td><td>moves the selection exactly, in plan or 3D: click the point to move from, such as a corner, and the point to move to. It always catches corners, midpoints and lines, also with Snap off. Or point and type the distance. Hold <kbd>Shift</kbd> to move square, also level with a point</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
     <tr><td>Drag a box</td><td>from left to right it selects the buildings fully inside; from right to left, all it touches. With <kbd>Shift</kbd> or <kbd>Ctrl</kbd> it adds to the selection</td></tr>
