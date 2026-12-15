@@ -7,6 +7,7 @@ import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
 import { makeSite, GAP } from './site.js';
 import { makePin } from './pin.js';
 import { makeTypes } from './types.js';
+import { makeCube, fly } from './cube.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -1557,7 +1558,7 @@ $('views').onchange = () => {
   }
   if (v === '') { picked = null; return viewList(); }
   const w = opt.views[+v];
-  view.setView(w); picked = +v;
+  fly(view, w); picked = +v;
   $('axo').setAttribute('aria-pressed', w.kind === 'axo'); $('persp').setAttribute('aria-pressed', w.kind !== 'axo');
   viewList(); $('views').blur();
 };
@@ -1585,6 +1586,7 @@ $('vdel').onclick = () => {
 };
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
+makeCube(view, { axis: mainAxis, fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;

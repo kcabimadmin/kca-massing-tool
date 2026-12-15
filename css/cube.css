@@ -1,0 +1,10 @@
+/* View cube of the 3D view (js/cube.js) */
+#cube { position: absolute; right: 8px; top: 50px; width: 150px; height: 150px; }
+#cube[hidden] { display: none; }
+#cube canvas { position: static; width: 150px; height: 150px; cursor: pointer; touch-action: none; }
+#chome { position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; padding: 4px; border-radius: 5px; color: var(--soft); background: rgba(255,255,255,.85); }
+#chome:hover { color: var(--on); }
+#chome svg { width: 16px; height: 16px; display: block; }
+#cmenu { position: absolute; display: flex; flex-direction: column; min-width: 180px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.15); z-index: 5; transform: translateX(-60%); }
+#cmenu[hidden] { display: none; }
+#cmenu button { border: 0; text-align: left; padding: 6px 10px; }
