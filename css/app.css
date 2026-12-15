@@ -62,6 +62,7 @@ aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover
 .warn { color: #991b1b; background: #fef2f2; border: 1px solid #dc2626; border-radius: 6px; padding: 8px 10px; margin: 0 0 12px; }
 .warn .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; } .warn button { padding: 2px 8px; } .warn small { display: block; }
 #zones h3 { font-size: 13px; margin: 12px 0 4px; } #ztab { width: 100%; border-collapse: collapse; } #ztab td, #ztab th { padding: 2px 2px; text-align: left; font-weight: 400; } #ztab th { color: var(--soft); font-size: 12px; }
+#ztab tr.on td { background: #dbeafe; } #ztab tr { cursor: pointer; }
 #ztab select { width: 108px; padding: 2px; } #ztab .zd { width: 64px; text-align: right; padding: 2px 4px; } #ztab td:nth-child(3) { text-align: right; } #ztab .x { padding: 0 7px; border: 0; color: var(--soft); }
 #clear { display: flex; align-items: center; justify-content: space-between; } #clear label { display: flex; align-items: center; gap: 6px; } #clear input[type=checkbox] { width: auto; margin: 0; } #bclear { width: 84px; text-align: right; }
 .hit, #figs.bad .homes b, #figs.bad .total td { color: #b91c1c; }

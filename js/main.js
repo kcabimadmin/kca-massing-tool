@@ -14,6 +14,7 @@ let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
 let mv = null; // Move, once its first point is clicked: { p, z, angles }
+let zsel = null; // the ground floor zone being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
@@ -39,6 +40,8 @@ function hint() {
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
   else if (zoneAsk) s = 'Click the side the strip runs along. Esc cancels.';
+  else if (zoneOf()) s = zoneOf().strip ? 'Drag the inner edge of the strip, or click its depth to type it. Delete removes the strip. Esc goes back to the building.'
+    : 'Drag a side, a corner or the zone. Click a dimension to type it. Double-click a side to add a corner. Delete removes the zone or the selected corner. Esc goes back to the building.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
   $('hint').textContent = s;
@@ -219,7 +222,9 @@ function zonesPanel(b, t) {
     }
     const x = el('button', { textContent: '\u00d7', className: 'x', title: 'Remove this zone' });
     x.onclick = () => change(() => { const q = find(id).tiers.find(v => v.id === tid); q.groundZones = q.groundZones.filter(v => v.id !== z.id); });
-    return el('tr', {}, el('td', {}, d, use), el('td', {}, how), el('td', { textContent: num(a) }), el('td', {}, x));
+    const row = el('tr', { className: z.id === zsel ? 'on' : '', title: 'Click to edit this zone on the drawing' }, el('td', {}, d, use), el('td', {}, how), el('td', { textContent: num(a) }), el('td', {}, x));
+    row.onclick = e => { if (!e.target.closest('select, input, button') && view.mode === 'plan') pickZone(z.id === zsel ? null : z.id); };
+    return row;
   });
   const strip = el('button', { textContent: 'Strip along a side', title: 'A band of another use along one side of the ground floor' }), draw = el('button', { textContent: 'Draw a zone' });
   strip.onclick = () => { strip.blur(); askStrip(); }; draw.onclick = () => { draw.blur(); setTool('draw', null, { b: id, t: tid }); };
@@ -240,8 +245,9 @@ function addStrip(i) {
   const b = find(sel), t = act(b);
   if (!t || t.on) return hint();
   const use = last.zone || (t.use === 'retail' ? 'residential' : 'retail');
-  change(() => { t.groundZones.push({ id: M.zoneId(), type: 'strip', side: i, depth: last.depth || 10, use }); });
-  view.part = null; hint();
+  const id = M.zoneId();
+  change(() => { t.groundZones.push({ id, type: 'strip', side: i, depth: last.depth || 10, use }); });
+  view.part = null; view.hot = -1; if (view.mode === 'plan') pickZone(id); hint();
 }
 const line2 = (a, v) => el('tr', {}, el('td', { textContent: a }), el('td', { textContent: v }));
 // Figures of the whole selection; parking stays apart unless it is all there is
@@ -411,7 +417,7 @@ function setFoot(id) { // edit the footprint of the selected volume in 3D, or st
 function mode(m) {
   if (m === view.mode) return;
   if (view.foot) setFoot(null);
-  endLen(false); endTag(false); view.part = null; view.hot = -1;
+  endLen(false); endTag(false); view.part = null; view.hot = -1; zsel = null;
   if (m === '3d' || tool === 'move') { stopDraw(); setTool('select'); }
   view.snap = null;
   view.setMode(m, here());
@@ -421,7 +427,7 @@ function mode(m) {
 }
 function select(id, tid = null) {
   if (id === sel && !more.length && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
-  sel = id; tier = tid; more = []; view.part = null; view.hot = -1; refresh();
+  sel = id; tier = tid; more = []; zsel = null; view.part = null; view.hot = -1; refresh();
 }
 function toggleSel(id) { // Shift+click
   if (!sel) return select(id);
@@ -477,7 +483,14 @@ function split() {
 }
 // Delete key: the selected corner if there is one, else the building
 function removeKey() {
-  const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1;
+  const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1, s = zoneOf();
+  if (s && i < 0) { zsel = null; view.part = null; return change(() => { s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
+  if (s) {
+    if (p.length < 4) return toast('A zone needs at least three corners.');
+    const q = p.filter((_, k) => k !== i);
+    if (!outlineOk(q)) return toast('Without this corner the zone would cross or touch itself.');
+    view.part = null; view.hot = -1; change(() => { s.z.points = q; }); return hint();
+  }
   if (i < 0 || !p) return remove();
   if (p.length < 4) return toast('An outline needs at least three corners.');
   const q = p.filter((_, k) => k !== i);
@@ -522,6 +535,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
   if (t === 'select' && zoneFor && !sel) { sel = zoneFor.b; tier = zoneFor.t; }
+  if (t !== 'select') zsel = null;
   tool = t; onto = t === 'draw' ? id : null; zoneFor = t === 'draw' ? zone : null; zoneAsk = false;
   if (t === 'move') { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
@@ -627,8 +641,9 @@ function finish() {
     if (!t) return setTool('select');
     if (!M.zoneParts({ ...t, groundZones: [{ id: 'x', type: 'drawn', points: p, use: 'retail' }] }).parts[0].area) return toast('The zone has to be at least in part inside the ground floor.');
     const before = snapText();
-    t.groundZones.push({ id: M.zoneId(), type: 'drawn', points: p, use: last.zone || (t.use === 'retail' ? 'residential' : 'retail') });
-    stopDraw(); commit(before); setTool('select'); return refresh();
+    const id = M.zoneId();
+    t.groundZones.push({ id, type: 'drawn', points: p, use: last.zone || (t.use === 'retail' ? 'residential' : 'retail') });
+    stopDraw(); commit(before); setTool('select'); zsel = id; return refresh();
   }
   const before = snapText(), host = find(onto);
   let b, t = null;
@@ -734,14 +749,41 @@ function placeMove(e) {
 }
 
 // ---------- editing ----------
-const outline = () => (more.length ? undefined : act(find(sel))?.outline.points);
-const hitCorner = (x, y) => outline()?.findIndex(q => dist(view.toScreen(q), [x, y]) < 9) ?? -1;
+// The selected ground floor zone, in plan only
+function zoneOf() {
+  if (!zsel || more.length || view.mode !== 'plan' || tool !== 'select') return null;
+  const t = act(find(sel)), z = !t?.on && t?.groundZones.find(q => q.id === zsel);
+  return z ? { t, z, strip: z.type === 'strip' } : null;
+}
+// What the handles change: a drawn zone, a strip (its inner edge sets the depth) or the volume
+function edited() {
+  const s = zoneOf();
+  if (!s) return act(find(sel))?.outline;
+  if (!s.strip) return s.z;
+  const { t, z } = s;
+  return {
+    get points() { return M.zoneShape(t, z); },
+    set points(q) {
+      const p = M.zoneShape(t, z), n = [(p[3][0] - p[0][0]) / z.depth, (p[3][1] - p[0][1]) / z.depth];
+      const d = (q[3][0] - p[0][0]) * n[0] + (q[3][1] - p[0][1]) * n[1];
+      z.depth = Math.min(500, Math.max(0.1, Math.round(d * 1000) / 1000));
+    },
+  };
+}
+view.zoneEdit = () => { const s = zoneOf(); return s && { points: edited().points, strip: s.strip }; };
+function zoneAt(w) { // the zone under a point of the selected volume: the later one wins
+  const t = act(find(sel)), z = t && !t.on && view.zones(t);
+  return z ? [...z.parts].reverse().find(q => q.pieces.some(f => inside(w, f)))?.z ?? null : null;
+}
+function pickZone(id) { zsel = id; view.part = null; view.hot = -1; refresh(); }
+const outline = () => (more.length ? undefined : edited()?.points);
+const hitCorner = (x, y) => (zoneOf()?.strip ? -1 : outline()?.findIndex(q => dist(view.toScreen(q), [x, y]) < 9) ?? -1);
 const segPx = (a, b, p) => segDist(p, view.toScreen(a), view.toScreen(b));
 function hitSide(x, y) {
   const p = outline();
   let best = -1, d = 7;
   if (p) edges(p).forEach(([a, b], i) => { const e = segPx(a, b, [x, y]); if (e < d) { d = e; best = i; } });
-  return best;
+  return zoneOf()?.strip && best !== 2 ? -1 : best; // a strip moves only by its inner edge
 }
 function hitArrow(x, y) {
   const p = outline();
@@ -755,7 +797,7 @@ const hitLabel = (x, y) => (sel ? view.labels.find(l => Math.abs(l.x - x) < 25 &
 let len = null;
 function startLen(i) {
   const n = outline().length, s = view.part?.k === 'side' ? view.part.i : -1;
-  len = { id: sel, i, far: s !== (i + n - 1) % n || n < 3 };
+  len = { id: sel, i, far: s !== (i + n - 1) % n || n < 3, zone: zoneOf() };
   const l = view.labels.find(v => v.i === i), e = $('len'), p = outline();
   e.hidden = false;
   e.style.left = l.x + 'px'; e.style.top = l.y + 'px';
@@ -772,8 +814,9 @@ function endLen(keep) {
   e.hidden = true; view.hot = -1;
   const b = find(l.id);
   if (keep && b && e.value.trim() !== l.was) {
-    const t = act(b), o = t.outline, p = v >= 100 ? setLength(o.points, l.i, v / 1000, l.far) : null, no = p && misfit(b, t, p);
-    if (no) toast(no);
+    const t = act(b), o = l.zone ? edited() : t.outline, p = v >= 100 ? setLength(o.points, l.i, v / 1000, l.far) : null, no = p && !l.zone && misfit(b, t, p);
+    if (l.zone?.strip) { if (v >= 100 && v <= 500000) change(() => { l.zone.z.depth = v / 1000; }); else toast('The depth goes from 100 to 500,000 mm.'); }
+    else if (no) toast(no);
     else if (p) change(() => { o.points = p; });
     else toast(v >= 100 ? 'That length does not fit this outline.' : 'Lengths are in millimetres. The shortest side is 100 mm.');
   }
@@ -887,7 +930,7 @@ function pull() {
 
 function dragTo(w) {
   drag.was ??= JSON.parse(drag.before);
-  const b = find(drag.id), o = act(b).outline, r = 11 / view.px(), was = b.tiers.map(t => t.outline.points);
+  const b = find(drag.id), o = drag.zone ? edited() : act(b).outline, r = 11 / view.px(), was = b.tiers.map(t => t.outline.points);
   view.snap = null; view.guide = null; view.squares = [];
   if (drag.k === 'side') dragSide(w, r, b, o);
   else if (drag.k === 'corner') {
@@ -919,6 +962,7 @@ function dragTo(w) {
     const k = drag.from[drag.near], t = [k[0] + w[0] - drag.at[0], k[1] + w[1] - drag.at[1]];
     const s = snapOn && snapTo(t, r, nearSegs(t, r, drag.skip));
     if (s) { d = [s.p[0] - k[0], s.p[1] - k[1]]; view.snap = s; }
+    if (drag.zone) o.points = drag.from.map(v => [v[0] + d[0], v[1] + d[1]]);
     for (const [i, q, from] of drag.all) find(i).tiers.find(x => x.id === q).outline.points = from.map(v => [v[0] + d[0], v[1] + d[1]]);
   }
   const no = !drag.wrong && M.stackError(b);
@@ -962,7 +1006,8 @@ function endDrag(keep) {
     opt = JSON.parse(d.before); return refresh();
   }
   if (d.k === 'body' && more.length && !d.live) return select(d.id, d.hit.t.id); // a click in a group leaves only that one
-  const o = act(find(d.id)).outline;
+  if (d.k === 'body' && !d.live && view.mode === 'plan' && !(d.zone && !zoneOf()?.strip)) { const z = zoneAt(d.at); if ((z?.id ?? null) !== zsel) return pickZone(z?.id ?? null); } // a click on a zone picks it; elsewhere, the building
+  const o = d.zone ? edited() : act(find(d.id)).outline;
   if (!d.live) view.part = d.k === 'body' ? null : { k: d.k, i: d.i }; // a click selects the side or corner
   else if (d.k !== 'body') {
     view.part = o.points.length === d.from.length ? { k: d.k, i: d.i } : null; // pulling part of a side adds corners
@@ -994,7 +1039,15 @@ function down(e) {
   const l = hitLabel(...mouse);
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
-  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null;
+  const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null, zs = zoneOf();
+  if (zs && (k !== 'body' || (!zs.strip && inside(w, zs.z.points)))) { // the handles, or the inside, of the zone
+    const from = outline().map(q => [...q]);
+    let near = 0;
+    from.forEach((q, j) => { if (dist(q, w) < dist(from[near], w)) near = j; });
+    view.hot = -1;
+    drag = { id: sel, zone: true, k, axis, i: c >= 0 ? c : side, at: w, from, all: [], skip: new Set(), hit: h, near, before: snapText(), down: mouse, live: false };
+    return;
+  }
   // The first click selects, so nothing moves by accident
   if (k === 'body' && !(h && (group ? group.includes(h.b.id) : h.b.id === sel && h.t.id === tier))) return box();
   const b = group ? h.b : find(sel), from = (group ? h.t.outline.points : outline()).map(q => [...q]);
@@ -1034,12 +1087,12 @@ function addCorner(e) { // on a side
   mouse = at(e);
   if (tool !== 'select' || drag || len || e.shiftKey || hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse)) return;
   const i = hitSide(...mouse), p = outline();
-  if (i < 0) return;
+  if (i < 0 || zoneOf()?.strip) return;
   const a = p[i], b = p[(i + 1) % p.length], u = unit(a, b), l = dist(a, b), w = nearestOnSeg(view.toWorld(...mouse), a, b);
   const d = Math.abs(dist(a, w) - l / 2) < 11 / view.px() ? l / 2 : Math.round(dist(a, w) * 10) / 10; // the middle catches, else every 100 mm
   if (d < 0.1 || l - d < 0.1) return toast('This side is too short for another corner.');
   const q = [...p.slice(0, i + 1), [a[0] + u[0] * d, a[1] + u[1] * d], ...p.slice(i + 1)];
-  change(() => { act(find(sel)).outline.points = q; });
+  change(() => { edited().points = q; });
   view.part = { k: 'corner', i: i + 1 }; view.hot = -1;
   hint(); view.draw();
 }
@@ -1127,6 +1180,7 @@ addEventListener('keydown', e => {
     if (zoneAsk) { zoneAsk = false; return hint(); }
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
+    if (zoneOf()) return pickZone(null);
     return view.foot ? setFoot(null) : select(null);
   }
   if (inField || e.altKey) return;

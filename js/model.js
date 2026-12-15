@@ -49,7 +49,10 @@ export function newBuilding(opt, points, storeys, use) {
 // The same building again, moved, with its own ids and the next free name
 export function copyBuilding(opt, src, dx, dy) {
   const b = newBuilding(opt, [], 1, 'residential'), tiers = freshTiers(src);
-  for (const t of tiers) t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
+  for (const t of tiers) {
+    t.outline.points = t.outline.points.map(([x, y]) => [x + dx, y + dy]);
+    for (const z of t.groundZones || []) { z.id = zoneId(); if (z.type === 'drawn') z.points = z.points.map(([x, y]) => [x + dx, y + dy]); }
+  }
   return { ...structuredClone(src), id: b.id, name: b.name, tiers };
 }
 function freshTiers(src) {
@@ -167,9 +170,16 @@ export function zoneParts(t) {
   return { parts, rest: Math.max(0, total - used) };
 }
 // After an edit that adds or takes away corners, each strip stays on the side that matches its old one:
-// the same direction, the nearest. old is the tier before the edit.
+// the same direction, the nearest. When the whole volume has moved, drawn zones go with it.
+// old is the tier before the edit.
 export function followSides(t, old) {
-  if (!old || old.outline.points.length === t.outline.points.length) return;
+  if (!old) return;
+  if (old.outline.points.length === t.outline.points.length) {
+    const p = old.outline.points, q = t.outline.points, d = [q[0][0] - p[0][0], q[0][1] - p[0][1]];
+    if ((d[0] || d[1]) && q.every((v, i) => Math.abs(v[0] - p[i][0] - d[0]) < 1e-9 && Math.abs(v[1] - p[i][1] - d[1]) < 1e-9))
+      for (const z of t.groundZones || []) { const w = old.groundZones?.find(x => x.id === z.id); if (z.type === 'drawn' && w?.points) z.points = w.points.map(v => [v[0] + d[0], v[1] + d[1]]); }
+    return;
+  }
   const p = old.outline.points, q = t.outline.points, mid = (r, i) => { const a = r[i], b = r[(i + 1) % r.length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
   for (const z of t.groundZones || []) {
     if (z.type !== 'strip') continue;

@@ -563,8 +563,12 @@ export class View {
     }
     return true;
   }
-  names(b) { // with the handles of the selected volume
-    if (b.id === this.sel && !this.also.length && !this.ghost) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
+  names(b) { // with the handles of the selected volume, or of its selected ground floor zone
+    const z = b.id === this.sel && this.zoneEdit?.();
+    if (z) {
+      this.trace(z.points, true); this.g.strokeStyle = '#111827'; this.g.lineWidth = 1.5; this.g.stroke();
+      this.edits(z.points, z.strip);
+    } else if (b.id === this.sel && !this.also.length && !this.ghost) for (const t of b.tiers) if (t.id === this.tier) this.edits(t.outline.points);
     for (const t of b.tiers) {
       const p = t.outline.points, xs = p.map(q => q[0]);
       if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) continue;
@@ -576,9 +580,10 @@ export class View {
       this.tag(b, t, x, y + 8, 11, 14);
     }
   }
-  edits(p) { // handles and dimensions of the outline being edited
+  edits(p, strip = false) { // handles and dimensions of the outline being edited; of a strip, only its inner edge and depth
     const g = this.g, side = this.hot >= 0 ? this.hot : this.part?.k === 'side' ? this.part.i : -1;
     if (side >= 0 && side < p.length) { this.trace([p[side], p[(side + 1) % p.length]]); g.strokeStyle = '#1d4ed8'; g.lineWidth = 5; g.stroke(); }
+    if (strip) { this.trace([p[2], p[3]]); g.strokeStyle = '#1d4ed8'; g.lineWidth = side === 2 ? 5 : 2.5; g.stroke(); return this.dims(p, true, true, [1]); }
     const corner = this.part?.k === 'corner' && this.part.i < p.length ? this.part.i : -1;
     if (corner >= 0) this.arrows(p, corner);
     this.dims(p, true, true);
@@ -612,11 +617,11 @@ export class View {
       if (colour !== '#1d4ed8') this.text(kind[0], b[0] + u[0] * 17, b[1] + u[1] * 17, { bold: true, colour });
     }
   }
-  dims(p, closed, live) {
+  dims(p, closed, live, only = null) {
     const s = closed ? Math.sign(signedArea(p)) || 1 : 1, n = closed ? p.length : p.length - 1;
     for (let i = 0; i < n; i++) {
       const a = this.toScreen(p[i]), b = this.toScreen(p[(i + 1) % p.length]), l = dist(a, b);
-      if (l < 44) continue;
+      if (l < 44 || (only && !only.includes(i))) continue;
       const nx = -(b[1] - a[1]) / l * s, ny = (b[0] - a[0]) / l * s; // outwards
       const off = Math.abs(nx) * 24 + Math.abs(ny) * 9 + 9; // clear of the side at any angle
       const x = (a[0] + b[0]) / 2 + nx * off, y = (a[1] + b[1]) / 2 + ny * off;

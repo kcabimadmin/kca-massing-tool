@@ -37,6 +37,8 @@ test('ground floor zones', () => {
   t.groundZones.push({ id: 'z3', type: 'drawn', points: rect(E + 35, N + 15, 10, 10), use: 'retail' }); f = M.figures([b], r); near(f.byUse.retail.gea, 325); near(f.total.gea, 4800);
   near(M.figures([{ ...b, tiers: [{ ...t, outline: { type: 'drawn', points: [...t.outline.points].reverse() }, groundZones: [{ id: 'q', type: 'strip', side: 2, depth: 5, use: 'retail' }] }] }], r).byUse.retail.gea, 200); // drawn the other way round
   const old = structuredClone(t); t.outline.points = [[E, N], [E + 20, N], [E + 20, N - 3], [E + 40, N - 3], [E + 40, N + 20], [E, N + 20]]; M.followSides(t, old); assert.equal(t.groundZones[0].side, 0); assert.equal(t.groundZones[1].side, 5);
+  const t0 = structuredClone(t); t.outline.points = t.outline.points.map(v => [v[0] + 5, v[1] - 2]); M.followSides(t, t0); near(t.groundZones[2].points[0][0], t0.groundZones[2].points[0][0] + 5); near(t.groundZones[2].points[0][1], t0.groundZones[2].points[0][1] - 2); // a drawn zone moves with the volume
+  const cp = M.copyBuilding(M.newOption(), b, 100, 0); near(cp.tiers[0].groundZones[2].points[0][0], t.groundZones[2].points[0][0] + 100); assert.notEqual(cp.tiers[0].groundZones[0].id, t.groundZones[0].id);
   const o = M.newOption(); o.buildings = [b]; assert.equal(M.readOption(JSON.stringify(o)).buildings[0].tiers[0].groundZones.length, 3);
   o.buildings[0].tiers[0].groundZones[0].side = 9; assert.throws(() => M.readOption(JSON.stringify(o)));
   const k = G.pieces([rect(E, N, 10, 10), rect(E + 5, N, 10, 10), rect(E + 2, N + 2, 2, 2)], f => (f[0] || f[1]) && !f[2]); near(k.reduce((s, p) => s + G.area(p), 0), 146, 1e-6);
