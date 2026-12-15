@@ -2,6 +2,7 @@ import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
 import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
+import { makeNotes, TOOLS as NOTES } from './notes.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -24,6 +25,13 @@ let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; wai
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
+// Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
+const notes = makeNotes({
+  view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); },
+  deselect: () => { if (sel) select(null); },
+});
+const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
 const rules = () => opt.project.rules;
 const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
 // The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
@@ -66,7 +74,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = s;
+  $('hint').textContent = notes.hint() ?? s;
 }
 
 // ---------- history and autosave ----------
@@ -451,7 +459,7 @@ function mode(m) {
 }
 function select(id, tid = null, all = false) {
   if (id === sel && !more.length && isWhole() === all && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
-  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; refresh();
+  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; if (id) notes.drop(); refresh();
 }
 // A click on a building: first the whole of it, if it has several volumes; then the volume clicked
 function clickSel(id, tid) {
@@ -522,6 +530,7 @@ function split() {
 }
 // Delete key: the selected corner if there is one, else the building
 function removeKey() {
+  if (notes.remove()) return hint();
   const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1, s = zoneOf();
   if (s && i < 0) { zsel = null; view.part = null; return change(() => { s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
   if (s) {
@@ -570,7 +579,7 @@ function paste(src, w = null) {
 
 // ---------- drawing ----------
 function setTool(t, id = null, zone = null) { // id: the building a new volume goes on
-  if (t === 'draw' && view.mode === '3d') mode('plan');
+  if ((t === 'draw' || NOTES.includes(t)) && view.mode === '3d') mode('plan');
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
   if (t === 'select' && zoneFor && !sel) { sel = zoneFor.b; tier = zoneFor.t; }
@@ -579,6 +588,8 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   if (shifting(t)) { endLen(false); document.activeElement?.blur?.(); if (view.foot) setFoot(null); view.part = null; view.hot = -1; view.gripOn = null; }
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move'); $('rotate').setAttribute('aria-pressed', t === 'rotate');
+  for (const n of NOTES) $(noteBtn[n]).setAttribute('aria-pressed', t === n);
+  notes.setTool(NOTES.includes(t) ? t : null); $('nshow').setAttribute('aria-pressed', notes.shown);
   $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = shifting(t) ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
@@ -662,6 +673,7 @@ function polar(w, r, from, first, segs) {
   return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind }, par: c.kind === 'ref' && k % 2 === 0 ? c.s : null };
 }
 function track() {
+  if (NOTES.includes(tool)) { if (view.mode === 'plan') { coords(notes.track(mouse, shift)); hint(); } return; }
   if (tool === 'move') return trackMove();
   if (tool === 'rotate') return trackRotate();
   if (view.mode !== 'plan' || tool !== 'draw') return;
@@ -1064,7 +1076,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = placeKeep;
+view.after = () => { notes.draw(); placeKeep(); };
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 
@@ -1201,6 +1213,7 @@ function down(e) {
   if (drag) return;
   if (pickAxis) { e.preventDefault(); return pickPoint(); }
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
+  if (NOTES.includes(tool)) { e.preventDefault(); shift = e.shiftKey; notes.track(mouse, shift); notes.click(); return hint(); }
   if (tool !== 'select') { moved = true; shift = e.shiftKey; e.preventDefault(); return tool === 'move' ? placeMove(e) : tool === 'rotate' ? placeRotate(e) : place(); }
   document.activeElement?.blur?.();
   const h = under(), box = () => startBox(e, h && { id: h.b.id, tier: h.t.id });
@@ -1209,6 +1222,7 @@ function down(e) {
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
   const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null, zs = zoneOf();
+  if (k === 'body' && !axis && view.mode === 'plan' && notes.down(mouse)) { e.preventDefault(); return hint(); } // a dimension, angle or note
   if (zs && (k !== 'body' || (!zs.strip && inside(w, zs.z.points)))) { // the handles, or the inside, of the zone
     const from = outline().map(q => [...q]);
     let near = 0;
@@ -1237,6 +1251,7 @@ function hover(e) {
     return view.draw();
   }
   if (drag?.box) return moveBox();
+  if (notes.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
     if (!drag.live && dist(mouse, drag.down) < 4) return;
     drag.live = true;
@@ -1247,13 +1262,15 @@ function hover(e) {
   const grip = hitArrow(...mouse) || hitCorner(...mouse) >= 0, label = !grip && hitLabel(...mouse), side = grip || label ? -1 : hitSide(...mouse);
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
   cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && (isWhole() || on.t.id === tier))) ? 'grab' : '');
+  if (view.mode === 'plan' && notes.hover(grip || label || side >= 0 ? [-1e6, -1e6] : mouse)) cursor('grab');
   coords(w);
 }
-ov.addEventListener('pointerup', e => { if (drag?.pan || e.button === 0) endDrag(true); });
-ov.addEventListener('pointercancel', () => endDrag(false));
+ov.addEventListener('pointerup', e => { if (e.button === 0 && notes.up()) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
+ov.addEventListener('pointercancel', () => { notes.esc(); endDrag(false); });
 ov.addEventListener('dblclick', addCorner);
 function addCorner(e) { // on a side
   mouse = at(e);
+  if (tool === 'select' && !drag && view.mode === 'plan' && notes.dbl(mouse)) return hint();
   if (tool !== 'select' || drag || len || e.shiftKey || hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse)) return;
   const i = hitSide(...mouse), p = outline();
   if (i < 0 || zoneOf()?.strip) return;
@@ -1339,10 +1356,11 @@ addEventListener('keydown', e => {
   }
   if (k === 'f3') { e.preventDefault(); return flipSnap(); }
   if (k === 'f8') { e.preventDefault(); return flipOrtho(); }
-  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw' || busy()) { moved = true; track(); } return; }
+  if (k === 'shift' && !e.repeat) { shift = true; if (drag?.pull) pull(); if (tool === 'draw' || busy() || NOTES.includes(tool)) { moved = true; track(); } return; }
   if (k === 'escape') {
     if (drag) return endDrag(false);
     if (inField) return e.target.blur();
+    if (notes.esc()) return hint();
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
     if (busy()) return refresh();
@@ -1366,10 +1384,10 @@ addEventListener('keydown', e => {
   }
   if (inDim) return;
   if (k === 'tab' && tool === 'select' && sel && !more.length && find(sel).tiers.length > 1 && !drag) { e.preventDefault(); return nextDown(); }
-  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
-addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || busy()) { moved = true; track(); } } });
+addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || busy() || NOTES.includes(tool)) { moved = true; track(); } } });
 addEventListener('blur', () => { shift = false; });
 
 // ---------- buttons ----------
@@ -1429,6 +1447,9 @@ for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
+for (const n of NOTES) $(noteBtn[n]).onclick = () => setTool(n);
+$('nshow').onclick = () => { notes.toggle(); $('nshow').setAttribute('aria-pressed', notes.shown); if (!notes.shown && NOTES.includes(tool)) setTool('select'); hint(); };
+$('nshow').setAttribute('aria-pressed', notes.shown);
 $('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();

@@ -5,6 +5,7 @@ import * as G from '../js/geom.js';
 import * as M from '../js/model.js';
 import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
+import * as NT from '../js/notes.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -28,6 +29,20 @@ test('clearance between buildings', () => {
   const l = G.around(a, 4).line; assert.equal(l.length, 1); near(G.area(l[0]), 100 + 160 + Math.PI * 16, 0.1);
   const o = M.newOption(); o.buildings = [mk('A', a, on(20))]; assert.equal(M.readOption(JSON.stringify(o)).buildings[0].clearance.m, 20);
   o.buildings[0].clearance = { on: true, m: -1 }; assert.throws(() => M.readOption(JSON.stringify(o)));
+});
+test('annotations in plan', () => {
+  const d = { a: [E, N], b: [E + 30, N + 40], u: NT.dimDir([E, N], [E + 30, N + 40], [E, N + 10], false, 0), at: [E - 5, N + 5] };
+  near(NT.dimLine(d).len, 50); near(NT.dimLine({ ...d, u: NT.dimDir(d.a, d.b, [E + 15, N + 60], true, 0) }).len, 30); // beside it above: along the main direction
+  near(NT.dimLine({ ...d, u: NT.dimDir(d.a, d.b, [E + 60, N + 20], true, 0) }).len, 40); // beside it to the side: square to it
+  const t = NT.dimLine({ ...d, u: [1, 0], at: [E, N - 7] }); near(t.A[1], N - 7); near(t.B[1], N - 7); near(t.B[0], E + 30);
+  near(NT.dimLine({ ...d, u: NT.dimDir(d.a, d.b, [E + 15 - 50, N + 20 + 86.6], true, Math.PI / 6) }).len, 30 * Math.cos(Math.PI / 6) + 40 * Math.sin(Math.PI / 6), 1e-9); // a turned main direction
+  const c = [E, N], q = (x, y) => NT.angleAt(c, 0, Math.PI / 3, [E + x, N + y]);
+  near(q(10, 2).sweep, Math.PI / 3); near(q(-10, 2).sweep, 2 * Math.PI / 3); near(q(-10, -2).sweep, Math.PI / 3); near(q(10, -2).a0, 4 * Math.PI / 3); // the side clicked picks the angle
+  near(q(10, 2).r, Math.hypot(10, 2)); assert.equal(NT.angleAt(c, 0, Math.PI, [E + 1, N + 1]), null); assert.equal(NT.degrees(Math.PI / 2), '90°'); assert.equal(NT.degrees(0.6544984694978736), '37.5°');
+  const o = M.newOption(); o.notes = [{ id: 'n1', type: 'dim', ...d }, { id: 'n2', type: 'angle', c, ...q(10, 2) }, { id: 'n3', type: 'text', p: c, s: 'Main entrance' },
+    { id: 'n4', type: 'text', p: c, s: '  ' }, { id: 'n5', type: 'dim', a: c }, { type: 'text', p: c, s: 'x' }];
+  assert.deepEqual(M.readOption(JSON.stringify(o)).notes.map(n => n.id), ['n1', 'n2', 'n3']); // what cannot be read is left out
+  delete o.notes; assert.deepEqual(M.readOption(JSON.stringify(o)).notes, []); // files from before annotations
 });
 test('ground floor zones', () => {
   const t = M.newTier(rect(E, N, 40, 20), 6, 'residential'), b = { id: 'b', name: 'B', base: 0, tiers: [t] }, r = M.defaultRules();

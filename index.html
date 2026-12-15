@@ -34,6 +34,11 @@
     <button id="move" aria-pressed="false" title="Move the selection from one point to another (M)">Move</button>
     <button id="rotate" aria-pressed="false" title="Rotate the selection about a point (R)">Rotate</button>
     <hr>
+    <button id="ndim" aria-pressed="false" title="Dimension between two points, in plan (I)">Dimension</button>
+    <button id="nangle" aria-pressed="false" title="Angle between two lines, in plan (G)">Angle</button>
+    <button id="ntext" aria-pressed="false" title="Text note, in plan (T)">Text</button>
+    <button id="nshow" aria-pressed="true" title="Show or hide the dimensions, angles and notes">Annotations</button>
+    <hr>
     <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
     <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
     <hr>
@@ -51,6 +56,7 @@
     <button id="keep" aria-pressed="false" aria-label="Keep the height above" hidden><svg viewBox="0 0 10 12" aria-hidden="true"><path class="shackle" d="M2.5 6V3.5a2.5 2.5 0 0 1 5 0V6" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="1" y="5.5" width="8" height="6" rx="1" fill="currentColor"/></svg><span>Keep the height above</span></button>
     <input id="len" inputmode="decimal" autocomplete="off" aria-label="Side length in millimetres" hidden>
     <input id="tag" inputmode="numeric" autocomplete="off" aria-label="Storeys of this volume" hidden>
+    <input id="note" autocomplete="off" maxlength="500" aria-label="Text of the note" hidden>
     <div id="empty">
       <p>Load a DXF underlay, or start drawing.</p>
       <button id="under2">Load underlay</button> <button id="draw2">Draw a footprint</button>
@@ -144,6 +150,10 @@
     <tr><td>Blue storeys</td><td>click them on the label of the selected volume, in plan or 3D, and type the number</td></tr>
     <tr><td>Blue dimension</td><td>click it and type the length. The highlighted side moves; <kbd>Tab</kbd> moves the other end instead</td></tr>
     <tr><td>Corner</td><td>drag it, or click it and drag an arrow to move it only along X, Y or one of its sides. With Snap on it catches right angles. <kbd>Delete</kbd> removes the corner you clicked</td></tr>
+    <tr><td><b>Dimension</b> or <kbd>I</kbd></td><td>in plan, as in Revit: click two points, then where the dimension line goes. It catches corners, midpoints and lines. It measures along the two points; hold <kbd>Shift</kbd> to measure along the main direction or square to it. The tool stays on for the next one; <kbd>Esc</kbd> stops</td></tr>
+    <tr><td><b>Angle</b> or <kbd>G</kbd></td><td>click a corner where two lines meet, or the vertex and a point on each side, then where the arc goes. The side you click on picks which angle is measured</td></tr>
+    <tr><td><b>Text</b> or <kbd>T</kbd></td><td>click and type the note, then <kbd>Enter</kbd>. Double-click a note to change it</td></tr>
+    <tr><td>Annotations</td><td>are saved with the option and shown in plan only. Click one to select it, drag it to move its line, arc or note, and press <kbd>Delete</kbd> to remove it. They stay where they are put: a dimension does not follow a building that moves. <b>Annotations</b> shows or hides them all</td></tr>
     <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>
     <tr><td>3D</td><td>click to select. Drag the dot on top of a volume of the selected building to add or take away storeys. Double-click a volume to edit its footprint as in plan; <kbd>Esc</kbd> or a click outside finishes. Right drag, or <kbd>Shift</kbd> + middle drag, orbits around the selected building (or all of them if none is selected). Middle drag, or <kbd>Shift</kbd> + right drag, pans. Wheel zooms</td></tr>
   </table>

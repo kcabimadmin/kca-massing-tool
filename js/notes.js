@@ -1,0 +1,318 @@
+// Annotations in plan, as in Revit: dimensions, angles and text notes. They are kept in the option
+// (opt.notes, real coordinates in metres) and only shown in plan for now. They do not follow the
+// buildings: a dimension stays where it was put when a building moves.
+//   dim   - a, b: the points measured; u: the direction measured along; at: a point on the dimension line
+//   angle - c: the vertex; a0: where the arc starts and sweep: how far it turns anticlockwise (radians); r: its radius
+//   text  - p: its middle; s: the words
+import { dist, unit, segDist } from './geom.js';
+
+const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
+
+export const TOOLS = ['dim', 'angle', 'text'];
+const INK = '#374151', ON = '#1d4ed8', TAU = 2 * Math.PI, FONT = '400 13px "Segoe UI", system-ui, sans-serif';
+let seq = 0;
+const nid = () => 'n' + Date.now().toString(36) + (seq++).toString(36);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const add = (p, u, k = 1) => [p[0] + u[0] * k, p[1] + u[1] * k];
+const wrap = a => ((a % TAU) + TAU) % TAU;
+const clean = u => u.map(v => (Math.abs(v) < 1e-12 ? 0 : v));
+const polar = a => [Math.cos(a), Math.sin(a)];
+
+// ---------- geometry, kept apart so it can be tested ----------
+// The ends of the dimension line and the length measured
+export function dimLine(n) {
+  const v = [-n.u[1], n.u[0]];
+  return { A: add(n.a, v, dot(sub(n.at, n.a), v)), B: add(n.b, v, dot(sub(n.at, n.b), v)), len: Math.abs(dot(sub(n.b, n.a), n.u)) };
+}
+// What a dimension placed at w measures: along a to b or, when square, along the main direction or
+// square to it, whichever the cursor is beside (as AutoCAD's linear dimension)
+export function dimDir(a, b, w, square, axis) {
+  if (!square) return unit(a, b);
+  const x = clean(polar(axis)), y = [-x[1], x[0]], d = sub(w, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  return Math.abs(dot(d, y)) >= Math.abs(dot(d, x)) ? x : y;
+}
+// The angle between two lines through c (directions d1 and d2, radians) on the side where q is: any of the
+// four, as in Revit. Null when the lines are parallel.
+export function angleAt(c, d1, d2, q) {
+  if (Math.abs(Math.sin(d1 - d2)) < 1e-6 || dist(c, q) < 1e-6) return null;
+  const rays = [d1, d2, d1 + Math.PI, d2 + Math.PI].map(wrap).sort((x, y) => x - y), t = wrap(Math.atan2(q[1] - c[1], q[0] - c[0]));
+  for (let i = 0; i < 4; i++) {
+    const a0 = rays[i], sweep = wrap(rays[(i + 1) % 4] - a0);
+    if (wrap(t - a0) < sweep) return { a0, sweep, r: dist(c, q) };
+  }
+  return null;
+}
+export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}°`;
+// Two directions that are not the same line, from the angles of the lines met at a corner
+function twoLines(angles) {
+  const out = [];
+  for (const a of angles || []) if (!out.some(b => Math.abs(Math.sin(a - b)) < 1e-6)) out.push(a);
+  return out.length === 2 ? out : null;
+}
+// Reads the notes of a saved file: what cannot be read is left out
+export function readNotes(list) {
+  const n = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+  const p = q => Array.isArray(q) && q.length === 2 && q.every(v => n(v, -1e9, 1e9));
+  return (Array.isArray(list) ? list : []).filter(x => typeof x?.id === 'string' && (
+    x.type === 'dim' ? p(x.a) && p(x.b) && p(x.u) && Math.abs(Math.hypot(...x.u) - 1) < 1e-6 && p(x.at)
+    : x.type === 'angle' ? p(x.c) && n(x.a0, -10, 10) && n(x.sweep, 1e-6, Math.PI) && n(x.r, 1e-4, 1e7)
+    : x.type === 'text' && p(x.p) && typeof x.s === 'string' && !!x.s.trim() && x.s.length <= 500));
+}
+
+// ---------- the tools ----------
+// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w), axis(), deselect(), toast(s), input }
+export function makeNotes(ctx) {
+  const { view } = ctx;
+  let tool = null, pts = [], rays = null, cur = null, snap = null, square = false;
+  let sel = null, hot = null, drag = null, editing = null;
+  let shown = localStorage.getItem('kca-notes') !== '0';
+  const list = () => (ctx.opt().notes ??= []);
+  const find = id => list().find(n => n.id === id);
+  const S = p => view.toScreen(p);
+  const plan = () => view.mode === 'plan';
+  const redraw = () => view.draw();
+
+  // ---------- drawing ----------
+  function line(a, b, w = 1, dash = null) {
+    const g = view.g;
+    g.lineWidth = w; g.setLineDash(dash || []);
+    g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.setLineDash([]);
+  }
+  function tick(p, d) { // the short slanted stroke at each end, as on Revit's dimensions
+    const t = [(d[0] - d[1]) * 3.5, (d[1] + d[0]) * 3.5];
+    line([p[0] - t[0], p[1] - t[1]], [p[0] + t[0], p[1] + t[1]], 2);
+  }
+  // Where the words of a dimension go, on screen: above the middle of its line, turned with it
+  function dimText(n) {
+    const { A, B, len } = dimLine(n), a = S(A), b = S(B), l = dist(a, b), d = l > 0.5 ? unit(a, b) : view.dir(n.a, n.u);
+    let ang = Math.atan2(d[1], d[0]);
+    if (ang > Math.PI / 2 + 1e-9) ang -= Math.PI; else if (ang <= -Math.PI / 2 + 1e-9) ang += Math.PI;
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], up = [Math.sin(ang), -Math.cos(ang)];
+    return { a, b, d, ang, at: add(m, up, 9), s: fmtMm(len) };
+  }
+  function drawDim(n, col) {
+    const g = view.g, { a: A, b: B, d, ang, at, s } = dimText(n);
+    g.strokeStyle = col;
+    for (const [p, q] of [[S(n.a), A], [S(n.b), B]]) if (dist(p, q) > 4) { const e = unit(p, q); line(add(p, e, 3), add(q, e, 4)); } // extension lines, a gap from the point measured
+    line(add(A, d, -4), add(B, d, 4));
+    tick(A, d); tick(B, d);
+    g.save(); g.translate(...at); g.rotate(ang); view.text(s, 0, 0, { size: 12, colour: col }); g.restore();
+  }
+  function angleText(n) {
+    const c = S(n.c), m = S(add(n.c, polar(n.a0 + n.sweep / 2), n.r)), u = dist(c, m) > 0.5 ? unit(c, m) : [0, -1];
+    return { c, at: add(m, u, 14), s: degrees(n.sweep) };
+  }
+  function drawAngle(n, col) {
+    const g = view.g, { c, at, s } = angleText(n), arc = Array.from({ length: 41 }, (_, i) => S(add(n.c, polar(n.a0 + n.sweep * i / 40), n.r)));
+    g.strokeStyle = col;
+    for (const e of [arc[0], arc[40]]) if (dist(c, e) > 6) { const u = unit(c, e); line(add(c, u, 3), add(e, u, 5)); } // the two sides, out to the arc
+    g.lineWidth = 1; g.beginPath(); g.moveTo(...arc[0]); for (const q of arc.slice(1)) g.lineTo(...q); g.stroke();
+    for (const [e, f] of [[arc[0], arc[1]], [arc[40], arc[39]]]) if (dist(e, f) > 0.01) tick(e, unit(f, e));
+    view.text(s, ...at, { size: 12, colour: col });
+  }
+  function textBox(n) {
+    const g = view.g, [x, y] = S(n.p);
+    g.font = FONT;
+    return { x, y, w: g.measureText(n.s).width / 2 + 4, h: 10 };
+  }
+  function drawText(n, col, on) {
+    const { x, y, w, h } = textBox(n), g = view.g;
+    if (on) { g.strokeStyle = ON; g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(x - w - 2, y - h - 2, 2 * w + 4, 2 * h + 4); g.setLineDash([]); }
+    view.text(n.s, x, y, { size: 13, colour: col });
+  }
+  function drawNote(n, col, on = false) {
+    if (n.type === 'dim') drawDim(n, col); else if (n.type === 'angle') drawAngle(n, col); else drawText(n, col, on);
+  }
+  function preview() {
+    const g = view.g;
+    g.strokeStyle = ON;
+    if (tool === 'dim' && cur) {
+      if (pts.length === 1) { line(S(pts[0]), S(cur), 1.5, [6, 4]); if (dist(S(pts[0]), S(cur)) > 40) view.text(fmtMm(dist(pts[0], cur)), ...add(S(pts[0]), sub(S(cur), S(pts[0])), 0.5), { size: 12, colour: ON }); }
+      if (pts.length === 2) drawDim({ a: pts[0], b: pts[1], u: dimDir(pts[0], pts[1], cur, square, ctx.axis()), at: cur }, ON);
+    }
+    if (tool === 'angle' && cur) {
+      if (rays) {
+        for (const a of rays.d) { const u = view.dir(rays.c, polar(a)), c = S(rays.c); g.strokeStyle = 'rgba(29,78,216,.45)'; line(add(c, u, -3000), add(c, u, 3000), 1, [6, 4]); }
+        const n = angleAt(rays.c, ...rays.d, cur);
+        if (n) drawAngle({ c: rays.c, ...n }, ON);
+      } else if (pts.length) { for (const q of [...pts.slice(1), cur]) line(S(pts[0]), S(q), 1.5, [6, 4]); }
+    }
+  }
+  function draw() {
+    if (!plan()) return;
+    if (shown) for (const n of list()) if (n.id !== editing?.id) drawNote(n, n.id === sel || n.id === hot || n.id === drag?.id ? ON : INK, n.id === sel);
+    if (tool) preview();
+    if (snap?.kind) view.marker(snap);
+  }
+
+  // ---------- picking ----------
+  function hit(m) {
+    if (!shown || !plan()) return null;
+    let best = null, bd = 7;
+    const take = (id, d) => { if (d < bd) { bd = d; best = id; } };
+    for (const n of list()) {
+      if (n.type === 'dim') {
+        const { a, b, d, at } = dimText(n);
+        take(n.id, Math.min(segDist(m, add(a, d, -4), add(b, d, 4)), dist(m, at) * 0.5));
+      } else if (n.type === 'angle') {
+        const { c, at } = angleText(n), w = view.toWorld(...m), r = n.r * view.px();
+        if (wrap(Math.atan2(w[1] - n.c[1], w[0] - n.c[0]) - n.a0) <= n.sweep) take(n.id, Math.abs(dist(m, c) - r));
+        take(n.id, dist(m, at) * 0.5);
+      } else {
+        const { x, y, w, h } = textBox(n);
+        if (Math.abs(m[0] - x) < w + 3 && Math.abs(m[1] - y) < h + 3) take(n.id, 0);
+      }
+    }
+    return best;
+  }
+
+  // ---------- placing ----------
+  function track(m, sh) {
+    square = sh;
+    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'angle' && !rays;
+    snap = point ? ctx.catchAt(w) : null;
+    cur = snap ? snap.p : w;
+    redraw();
+    return cur;
+  }
+  function make(n) {
+    const id = nid();
+    ctx.change(() => { list().push({ id, ...n }); });
+    return id;
+  }
+  function click() {
+    if (!cur) return;
+    if (tool === 'text') return startEdit(null, cur);
+    if (tool === 'dim') {
+      if (pts.length < 2) { if (!pts.length || dist(pts[0], cur) > 0.0005) pts.push(cur); return redraw(); }
+      const n = { type: 'dim', a: pts[0], b: pts[1], u: dimDir(pts[0], pts[1], cur, square, ctx.axis()), at: cur };
+      if (dimLine(n).len < 0.0005) { ctx.toast('Those two points are level in this direction: there is nothing to measure.'); return; }
+      pts = []; snap = null; make(n);
+      return;
+    }
+    if (rays) {
+      const n = angleAt(rays.c, ...rays.d, cur);
+      if (!n) return;
+      const c = rays.c; rays = null; make({ type: 'angle', c, ...n });
+      return;
+    }
+    if (!pts.length) {
+      const two = snap?.kind === 'Corner' && twoLines(snap.angles);
+      if (two) { rays = { c: cur, d: two }; return redraw(); } // a corner where two lines meet: straight to the arc
+      pts = [cur]; return redraw();
+    }
+    if (dist(pts[pts.length - 1], cur) < 0.0005 || dist(pts[0], cur) < 0.0005) return;
+    pts.push(cur);
+    if (pts.length === 3) {
+      const [c, p, q] = pts, d = [Math.atan2(p[1] - c[1], p[0] - c[0]), Math.atan2(q[1] - c[1], q[0] - c[0])];
+      pts = [];
+      if (Math.abs(Math.sin(d[0] - d[1])) < 1e-6) return ctx.toast('The two sides are in line: there is no angle between them.');
+      rays = { c, d };
+    }
+    redraw();
+  }
+
+  // ---------- text ----------
+  function startEdit(id, p) {
+    const n = id && find(id), i = ctx.input, [x, y] = S(n ? n.p : p);
+    editing = { id, p: n ? n.p : p };
+    i.value = n ? n.s : ''; i.hidden = false;
+    i.style.left = x + 'px'; i.style.top = y + 'px';
+    i.focus(); i.select(); redraw();
+  }
+  function endEdit(keep) {
+    if (!editing) return;
+    const e = editing, s = ctx.input.value.trim().slice(0, 500), n = e.id && find(e.id);
+    editing = null; ctx.input.hidden = true;
+    if (document.activeElement === ctx.input) ctx.input.blur();
+    if (keep && n && s !== n.s) ctx.change(() => { if (s) n.s = s; else ctx.opt().notes = list().filter(x => x !== n); });
+    else if (keep && !n && s) make({ type: 'text', p: e.p, s });
+    redraw(); ctx.hint();
+  }
+  ctx.input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endEdit(e.key === 'Enter'); }
+  });
+  ctx.input.addEventListener('blur', () => endEdit(true));
+
+  // ---------- selecting and moving ----------
+  function down(m) {
+    const id = hit(m);
+    if (!id) { if (sel) { sel = null; redraw(); } return false; }
+    ctx.deselect();
+    sel = id;
+    drag = { id, from: view.toWorld(...m), down: m, was: structuredClone(find(id)), before: ctx.snap(), live: false };
+    redraw();
+    return true;
+  }
+  function move(m) {
+    if (!drag) return false;
+    if (!drag.live && dist(m, drag.down) < 4) return true;
+    drag.live = true;
+    const n = find(drag.id), w = view.toWorld(...m), d = sub(w, drag.from), was = drag.was;
+    if (!n) { drag = null; return false; }
+    if (n.type === 'dim') n.at = add(was.at, d);
+    else if (n.type === 'angle') n.r = Math.max(1e-3, was.r + dist(was.c, w) - dist(was.c, drag.from));
+    else n.p = add(was.p, d);
+    redraw();
+    return true;
+  }
+  function up() {
+    if (!drag) return false;
+    const d = drag;
+    drag = null;
+    if (d.live) ctx.commit(d.before);
+    redraw();
+    return true;
+  }
+  function stopDrag() { // Esc while dragging: back where it was
+    const n = drag && find(drag.id);
+    if (n) Object.assign(n, drag.was);
+    drag = null; redraw();
+  }
+
+  return {
+    TOOLS, draw, track, click,
+    get shown() { return shown; },
+    get sel() { return sel; },
+    setTool(t) {
+      tool = t; pts = []; rays = null; cur = null; snap = null;
+      if (t && !shown) this.toggle();
+      if (t) sel = null;
+      redraw();
+    },
+    toggle() { shown = !shown; localStorage.setItem('kca-notes', shown ? '1' : '0'); if (!shown) { sel = null; hot = null; } redraw(); },
+    busy: () => !!(pts.length || rays || drag || editing),
+    down, move, up,
+    hover(m) { const h = drag ? hot : hit(m); if (h !== hot) { hot = h; redraw(); } return !!h; },
+    dbl(m) { const id = hit(m), n = id && find(id); if (n?.type !== 'text') return false; sel = id; startEdit(id); return true; },
+    esc() {
+      if (drag) { stopDrag(); return true; }
+      if (pts.length || rays) { pts = []; rays = null; redraw(); return true; }
+      if (sel && !tool) { sel = null; redraw(); return true; }
+      return false;
+    },
+    remove() {
+      if (!sel || !plan() || !find(sel)) return false;
+      const id = sel;
+      sel = null; hot = null;
+      ctx.change(() => { ctx.opt().notes = list().filter(n => n.id !== id); });
+      return true;
+    },
+    drop() { if (sel) { sel = null; redraw(); } },
+    cancel() { pts = []; rays = null; drag = null; endEdit(false); },
+    hint() {
+      if (editing) return 'Type the note, then Enter. Esc cancels.';
+      if (tool === 'dim') return !pts.length ? 'Click the first point to measure from. It catches corners, midpoints and lines.' : pts.length === 1 ? 'Click the second point.'
+        : 'Click where the dimension line goes. Hold Shift to measure along the main direction or square to it.';
+      if (tool === 'angle') return rays ? 'Click where the arc goes. The side you click on picks which of the four angles is measured.'
+        : !pts.length ? 'Click a corner where two lines meet. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
+      if (tool === 'text') return 'Click where the note goes and type it. Enter finishes; the tool stays on for the next one.';
+      const n = sel && find(sel);
+      if (n && plan()) return n.type === 'text' ? 'Drag the note to move it. Double-click it to change the words. Delete removes it.'
+        : n.type === 'dim' ? 'Drag the dimension to move its line. Delete removes it.' : 'Drag the angle to move its arc in or out. Delete removes it.';
+      return null;
+    },
+  };
+}

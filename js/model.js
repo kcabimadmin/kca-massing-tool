@@ -5,6 +5,7 @@
 //              floorHeights (null = project heights), groundZones (uses on part of the ground floor)
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
+import { readNotes } from './notes.js';
 
 export const FORMAT = 'kca-massing-option';
 export const VERSION = 1;
@@ -29,6 +30,7 @@ export const newOption = () => ({
   project: { name: '', units: 'm', underlays: [], rules: defaultRules(), axis: 0 }, // axis: main design direction, degrees from east, anticlockwise
   buildings: [],
   views: [], // saved 3D views: { name, kind: 'axo' | 'persp', pos, tgt (real coordinates, metres), half, zoom }
+  notes: [], // dimensions, angles and text in plan; see notes.js
 });
 
 let seq = 0;
@@ -281,6 +283,7 @@ export function readOption(text) {
   if (!num(o.project.axis, -360, 360)) o.project.axis = 0;
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
+  o.notes = readNotes(o.notes);
   const ids = new Set();
   for (const b of o.buildings) {
     const fail = () => bad(`Building ${b?.name ?? ''} in this file cannot be read.`);
