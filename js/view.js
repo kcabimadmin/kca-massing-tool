@@ -63,7 +63,7 @@ export class View {
     this.half = 100; // metres from the centre to the top of the axonometric view
     this.cam = this.axo;
     this.orbit = new OrbitControls(this.cam, gl);
-    this.orbit.maxPolarAngle = Math.PI / 2 - 0.01;
+    this.orbit.maxPolarAngle = Math.PI - 0.01; // all the way round, also from below, as in Rhino
     this.orbit.zoomToCursor = true;
     this.orbit.enableRotate = false; // turn() does it, around the selected building
     this.orbit.mouseButtons = { LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: T.MOUSE.ROTATE }; // with Shift, RIGHT pans
