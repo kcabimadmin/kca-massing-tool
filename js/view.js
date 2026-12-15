@@ -46,7 +46,7 @@ export class View {
     this.tight = []; this.auras = new Map(); // buildings closer than the clearance, and clearance outlines already worked out
     this.zoneCache = new Map();
     this.places = new Map(); // label positions already worked out
-    this.draft = null; this.snap = null; this.marquee = null; // marquee: [corner, corner] of the selection box
+    this.draft = null; this.snap = null; this.par = null; this.marquee = null; // marquee: [corner, corner] of the selection box
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true, stencil: true });
     this.r.setPixelRatio(devicePixelRatio);
@@ -497,6 +497,12 @@ export class View {
     this.text('N', x + u * 29, y + v * 29, { size: 12, colour: '#111827' });
   }
   aids() { // guide line, right angles and snap
+    for (const [a, b] of this.par || []) { // two short strokes across each of two parallel lines
+      const p = this.toScreen(a), q = this.toScreen(b), l = dist(p, q) || 1, d = [(q[0] - p[0]) / l, (q[1] - p[1]) / l], n = [-d[1], d[0]], m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], g = this.g;
+      g.strokeStyle = '#dc2626'; g.lineWidth = 2; g.beginPath();
+      for (const o of [-4, 4]) { const c = [m[0] + d[0] * o, m[1] + d[1] * o], e = [n[0] * 8 + d[0] * 4, n[1] * 8 + d[1] * 4]; g.moveTo(c[0] - e[0], c[1] - e[1]); g.lineTo(c[0] + e[0], c[1] + e[1]); }
+      g.stroke();
+    }
     const g = this.g;
     if (this.guide) {
       const { p, u, colour } = this.guide, [x, y] = this.toScreen(p), d = this.dir(p, u);

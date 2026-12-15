@@ -584,7 +584,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   refresh(); if (over) track();
 }
 function stopDraw() {
-  pts = []; cur = null; bases = [mainAxis()]; view.draft = null; view.snap = null; view.guide = null; closeDim(); view.draw();
+  pts = []; cur = null; bases = [mainAxis()]; view.draft = null; view.snap = null; view.guide = null; view.par = null; closeDim(); view.draw();
 }
 const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 function nearSegs(p, r, skip) {
@@ -639,17 +639,27 @@ function free(w, r, from, first) {
   const d = dist(from, w), k = Math.round(d * 10) / 10, u = dirTo(w);
   return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
 }
-// Ortho off: square to the last side, in line with it, or along the main direction catches near it, as polar tracking does
+// Ortho off: square to the last side, in line with it, along the main direction, or parallel or square to a line
+// nearby (or to a side of the volume a zone is drawn in) catches near it, as polar tracking does
 function polar(w, r, from, first, segs) {
-  {
-    const u = orthoDir(from, w, [...bases, mainAxis()]), t = (w[0] - from[0]) * u[0] + (w[1] - from[1]) * u[1], on = [from[0] + u[0] * t, from[1] + u[1] * t];
-    if (t > 0 && dist(on, w) < 10 / view.px()) {
-      const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null), last = pts.length > 1 ? unit(pts[pts.length - 2], from) : null;
-      const along = last ? (Math.abs(u[0] * last[0] + u[1] * last[1]) < 0.5 ? 'Perpendicular' : 'In line') : 'Main direction';
-      return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind: along } };
+  const px = view.px(), tol = 10 / px, list = [];
+  for (const a of bases) list.push({ a, kind: pts.length > 1 ? 'last' : 'start' });
+  list.push({ a: mainAxis(), kind: 'main' });
+  const zt = zoneFor && find(zoneFor.b)?.tiers.find(t => t.id === zoneFor.t), refs = [...(zt ? edges(zt.outline.points) : []), ...(snapOn ? nearSegs(w, 60 / px) : [])];
+  for (const s of refs) if (dist(s[0], s[1]) > 0.5) list.push({ a: Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]), kind: 'ref', s });
+  let best = null;
+  list.forEach((c, n) => {
+    for (let k = 0; k < 4; k++) {
+      const u = [Math.cos(c.a + k * Math.PI / 2), Math.sin(c.a + k * Math.PI / 2)], t = (w[0] - from[0]) * u[0] + (w[1] - from[1]) * u[1];
+      const off = Math.abs((w[0] - from[0]) * u[1] - (w[1] - from[1]) * u[0]) + (c.kind === 'ref' ? 1 / px : 0); // the drawing's own directions win a tie
+      if (t > 0 && off < tol && (!best || off < best.off)) best = { u: u.map(v => (Math.abs(v) < 1e-12 ? 0 : v)), off, c, k };
     }
-  }
-  return null;
+  });
+  if (!best) return null;
+  const { u, c, k } = best, on = [from[0] + u[0] * dist(from, w), from[1] + u[1] * dist(from, w)];
+  const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null);
+  const kind = c.kind === 'last' ? (k % 2 ? 'Perpendicular' : 'In line') : c.kind === 'main' ? 'Main direction' : c.kind === 'start' ? (k % 2 ? 'Square' : 'Along') : k % 2 ? 'Square to line' : 'Parallel';
+  return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind }, par: c.kind === 'ref' && k % 2 === 0 ? c.s : null };
 }
 function track() {
   if (tool === 'move') return trackMove();
@@ -658,7 +668,7 @@ function track() {
   cur = aim();
   const n = pts.length, closing = cur.kind === 'Close';
   const bad = n > 0 && !closing && (cur.bad || !pathOk([...pts, cur.p], false));
-  view.snap = cur.kind ? cur : null; view.guide = cur.guide || null;
+  view.snap = cur.kind ? cur : null; view.guide = cur.guide || null; view.par = cur.par && pts.length ? [cur.par, [pts[pts.length - 1], cur.p]] : null;
   view.draft = n ? { pts, to: cur.p, bad } : null;
   if (n) {
     showDim(dist(pts[n - 1], cur.p), cur.dir);
