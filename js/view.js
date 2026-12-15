@@ -2,7 +2,7 @@
 // in plan the buildings, snaps and dimensions are drawn on a 2D canvas at full precision.
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
-import { clearPoint, signedArea, dist, unit, isFlat, around } from './geom.js';
+import { clearPoint, signedArea, dist, unit, isFlat, around, inside, onEdge } from './geom.js';
 import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, overlaps, tooClose, clearOf } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
@@ -607,6 +607,29 @@ export class View {
       g.stroke();
     }
   }
+  // The parts of the edges of p that are not inside or along another of the same use: zones of one use read as one
+  seams(p, others) {
+    const out = [], n = p.length;
+    for (let i = 0; i < n; i++) {
+      const a = p[i], b = p[(i + 1) % n], d = [b[0] - a[0], b[1] - a[1]], l2 = d[0] * d[0] + d[1] * d[1];
+      if (l2 < 1e-12) continue;
+      const ts = [0, 1], at = k => [a[0] + d[0] * k, a[1] + d[1] * k];
+      for (const o of others) o.forEach((c, j) => {
+        const e = o[(j + 1) % o.length], f = [e[0] - c[0], e[1] - c[1]], den = d[0] * f[1] - d[1] * f[0];
+        for (const q of [c, e]) { const k = ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / l2, r = at(k); if (k > 0 && k < 1 && dist(r, q) < 1e-6) ts.push(k); }
+        if (Math.abs(den) < 1e-12) return;
+        const k = ((c[0] - a[0]) * f[1] - (c[1] - a[1]) * f[0]) / den, u = ((c[0] - a[0]) * d[1] - (c[1] - a[1]) * d[0]) / den;
+        if (k > 0 && k < 1 && u >= -1e-9 && u <= 1 + 1e-9) ts.push(k);
+      });
+      ts.sort((x, y) => x - y);
+      for (let k = 1; k < ts.length; k++) {
+        if (ts[k] - ts[k - 1] < 1e-9) continue;
+        const m = at((ts[k] + ts[k - 1]) / 2);
+        if (!others.some(o => inside(m, o) || onEdge(m, o))) out.push([at(ts[k - 1]), at(ts[k])]);
+      }
+    }
+    return out;
+  }
   zones2d(t, sel) {
     const z = this.zones(t), g = this.g;
     if (!z) return false;
@@ -616,7 +639,8 @@ export class View {
       for (const f of pieces) { f.forEach((v, i) => { const [x, y] = this.toScreen(v); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
       g.fillStyle = '#fff'; g.globalAlpha = 0.6; g.fill(); g.fillStyle = useOf(use).colour; g.globalAlpha = sel ? 0.5 : 0.38; g.fill(); g.globalAlpha = 1;
       g.save(); this.trace(t.outline.points, true); g.clip();
-      this.trace(zoneShape(t, q), true); g.strokeStyle = useOf(use).colour; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+      g.beginPath(); for (const [a, b] of this.seams(zoneShape(t, q), z.parts.filter(o => o.z !== q && o.use === use).map(o => zoneShape(t, o.z)))) { const s = this.toScreen(a), e = this.toScreen(b); g.moveTo(...s); g.lineTo(...e); }
+      g.strokeStyle = useOf(use).colour; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
       g.restore();
       const big = pieces.reduce((m, f) => (Math.abs(signedArea(f)) > Math.abs(signedArea(m)) ? f : m)), xs = big.map(v => this.toScreen(v)), cx = xs.reduce((s, v) => s + v[0], 0) / xs.length, cy = xs.reduce((s, v) => s + v[1], 0) / xs.length;
       const w = Math.max(...xs.map(v => v[0])) - Math.min(...xs.map(v => v[0])), h = Math.max(...xs.map(v => v[1])) - Math.min(...xs.map(v => v[1]));

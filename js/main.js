@@ -264,17 +264,17 @@ function zonesPanel(b, t) {
     }
     const x = el('button', { textContent: '\u00d7', className: 'x', title: 'Remove this zone' });
     x.onclick = () => change(() => { const q = find(id).tiers.find(v => v.id === tid); q.groundZones = q.groundZones.filter(v => v.id !== z.id); });
-    const row = el('tr', { className: z.id === zsel ? 'on' : '', title: 'Click to edit this zone on the drawing' }, el('td', {}, d, use), el('td', {}, how), el('td', { textContent: num(a) }), el('td', {}, x));
+    const row = el('tr', { className: z.id === zsel ? 'on' : '', title: 'Click to edit this zone on the drawing' }, el('td', {}, d, use), el('td', { textContent: num(a) }), el('td', {}, x));
     row.onclick = e => { if (!e.target.closest('select, input, button') && view.mode === 'plan') pickZone(z.id === zsel ? null : z.id); };
     return row;
   });
-  const strip = el('button', { textContent: 'Strip along a side', title: 'A band of another use along one side of the ground floor' }), draw = el('button', { textContent: 'Draw a zone' });
-  strip.onclick = () => { strip.blur(); askStrip(); }; draw.onclick = () => { draw.blur(); setTool('draw', null, { b: id, t: tid }); };
+  const draw = el('button', { textContent: 'Draw a zone', title: 'Draw it a little past the facade: only the part inside counts, so it still reaches the facade when the outline is stretched' });
+  draw.onclick = () => { draw.blur(); setTool('draw', null, { b: id, t: tid }); };
   $('zones').replaceChildren(el('h3', { textContent: 'Ground floor' }),
-    ...(rows.length ? [el('table', { id: 'ztab' }, el('tr', {}, ...['Use', 'Size', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows),
+    ...(rows.length ? [el('table', { id: 'ztab' }, el('tr', {}, ...['Use', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows),
       el('p', { className: 'note', textContent: `The other ${num(rest)} m² are ${M.useOf(t.use).name.toLowerCase()}.` })]
       : [el('p', { className: 'note', textContent: `All ${M.useOf(t.use).name.toLowerCase()}. Give part of it another use:` })]),
-    el('p', {}, strip, ' ', draw));
+    el('p', {}, draw));
 }
 // A strip along the selected side, or along the next side clicked
 function askStrip() {
