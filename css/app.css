@@ -29,6 +29,7 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 20px; padding: 5px 12px; background: rgba(255,255,255,.93); border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); pointer-events: none; }
 #xy { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #dim { position: absolute; display: flex; gap: 10px; padding: 6px 8px; background: #fff; border: 1px solid var(--on); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15); pointer-events: none; font-size: 13px; }
+#views { margin-left: 8px; min-height: 32px; border-radius: 4px; padding: 0 6px; font: inherit; } #vname { margin-left: 8px; width: 150px; } #vdel { margin-left: 4px; padding: 0 9px; }
 #dim.turn label:first-child { display: none; }
 #dim input { width: 76px; text-align: right; } #da { width: 56px !important; }
 #ov.side { cursor: pointer; }

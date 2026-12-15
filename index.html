@@ -56,6 +56,7 @@
     </div>
     <div id="lens" class="seg" role="group" aria-label="3D view" hidden>
       <button id="axo" aria-pressed="true">Axonometric</button><button id="persp" aria-pressed="false">Perspective</button>
+      <select id="views" title="Saved views"><option value="">Views…</option></select><input id="vname" autocomplete="off" aria-label="Name of the view" hidden><button id="vdel" title="Delete this view" hidden>×</button>
     </div>
     <div id="toast" role="status" hidden></div>
     <div id="bar"><span id="hint"></span><span id="xy"></span></div>
@@ -123,6 +124,7 @@
     <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
+    <tr><td>Views</td><td>in 3D, <b>Views… › Save this view</b> keeps the camera with a name, such as "From the park"; pick it again from the list to come back to it. The views are saved in the option file. <b>×</b> beside the list deletes the view just picked</td></tr>
     <tr><td><b>Rotate</b> or <kbd>R</kbd></td><td>turns the selection about a point, in plan or 3D, as in Revit: click the centre, such as a corner (or press <kbd>Enter</kbd> for its middle), then a point to start the angle from, then a point to finish. It catches corners, midpoints and lines, so a side can be turned onto another one. Or type the angle in degrees, anticlockwise, then <kbd>Enter</kbd>. Hold <kbd>Shift</kbd> to turn in steps of 15°</td></tr>
     <tr><td><b>Move</b> or <kbd>M</kbd></td><td>moves the selection exactly, in plan or 3D: click the point to move from, such as a corner, and the point to move to. It always catches corners, midpoints and lines, also with Snap off. Or point and type the distance. Hold <kbd>Shift</kbd> to move square, also level with a point</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>

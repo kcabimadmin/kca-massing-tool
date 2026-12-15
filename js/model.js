@@ -28,6 +28,7 @@ export const newOption = () => ({
   format: FORMAT, version: VERSION, name: 'Option 1',
   project: { name: '', units: 'm', underlays: [], rules: defaultRules() },
   buildings: [],
+  views: [], // saved 3D views: { name, kind: 'axo' | 'persp', pos, tgt (real coordinates, metres), half, zoom }
 });
 
 let seq = 0;
@@ -277,6 +278,8 @@ export function readOption(text) {
   if (!rulesOk(o.project?.rules)) bad('The settings in this file are incomplete.');
   if (typeof o.name !== 'string' || !Array.isArray(o.buildings)) bad('This option file is incomplete.');
   if (!Array.isArray(o.project.underlays)) o.project.underlays = [];
+  const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
+  o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
   const ids = new Set();
   for (const b of o.buildings) {
     const fail = () => bad(`Building ${b?.name ?? ''} in this file cannot be read.`);

@@ -17,6 +17,7 @@ let mv = null; // Move, once its first point is clicked: { p, z, angles }
 let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the start line in degrees, or null, r }
 const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
+let picked = null; // the saved view just picked, until the camera moves
 let zsel = null; // the ground floor zone being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
@@ -94,7 +95,7 @@ function refresh() {
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
   $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw');
-  figs(); selPanel(); list(); hint(); remember();
+  figs(); selPanel(); list(); hint(); remember(); viewList();
 }
 function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs');
@@ -1300,6 +1301,52 @@ $('open').onclick = open; $('save').onclick = save;
 $('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo, undo);
 $('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
 const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
+
+// ---------- saved 3D views ----------
+function viewList() {
+  const s = $('views'), list = opt.views || [];
+  s.replaceChildren(el('option', { value: '', textContent: list.length ? 'Views…' : 'Views' }), ...list.map((v, i) => el('option', { value: String(i), textContent: v.name })),
+    el('option', { value: 'save', textContent: 'Save this view…' }));
+  s.value = picked !== null && list[picked] ? String(picked) : '';
+  $('vdel').hidden = picked === null || !list[picked];
+}
+$('views').onchange = () => {
+  const v = $('views').value;
+  if (v === 'save') {
+    const n = $('vname'); n.hidden = false; $('views').hidden = true; $('vdel').hidden = true;
+    let k = (opt.views || []).length + 1; while ((opt.views || []).some(x => x.name === `View ${k}`)) k++;
+    n.value = `View ${k}`; n.focus(); n.select();
+    return;
+  }
+  if (v === '') { picked = null; return viewList(); }
+  const w = opt.views[+v];
+  view.setView(w); picked = +v;
+  $('axo').setAttribute('aria-pressed', w.kind === 'axo'); $('persp').setAttribute('aria-pressed', w.kind !== 'axo');
+  viewList(); $('views').blur();
+};
+function endName(keep) {
+  const n = $('vname'), name = n.value.trim();
+  if (n.hidden) return;
+  n.hidden = true; $('views').hidden = false;
+  if (keep && name) {
+    const v = { name, ...view.getView() }, i = (opt.views || []).findIndex(x => x.name === name);
+    change(() => { opt.views ??= []; if (i >= 0) opt.views[i] = v; else opt.views.push(v); });
+    picked = i >= 0 ? i : opt.views.length - 1;
+    toast(i >= 0 ? `View "${name}" updated.` : `View "${name}" saved. Save the option to keep it.`);
+  }
+  viewList();
+}
+$('vname').onkeydown = e => { if (e.key === 'Enter') endName(true); else if (e.key === 'Escape') endName(false); else return; e.preventDefault(); e.stopPropagation(); };
+$('vname').onblur = () => endName(true);
+$('vdel').onclick = () => {
+  const i = picked;
+  if (i === null || !opt.views?.[i]) return;
+  const name = opt.views[i].name;
+  picked = null;
+  change(() => { opt.views.splice(i, 1); });
+  toast(`View "${name}" deleted. Ctrl+Z brings it back.`);
+};
+for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;

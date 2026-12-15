@@ -164,6 +164,22 @@ export class View {
     this.lens(); this.orbit.update(); this.draw();
   }
 
+  // The 3D camera, in real coordinates, to save as a view, and back
+  getView() {
+    const o = [this.o[0], this.o[1], 0], p = this.cam.position, t = this.orbit.target;
+    return { kind: this.cam === this.axo ? 'axo' : 'persp', pos: [p.x + o[0], p.y + o[1], p.z], tgt: [t.x + o[0], t.y + o[1], t.z], half: this.half, zoom: this.axo.zoom };
+  }
+  setView(v) {
+    this.near(v.tgt);
+    const to = v.kind === 'axo' ? this.axo : this.persp;
+    this.cam = this.orbit.object = to;
+    to.position.set(v.pos[0] - this.o[0], v.pos[1] - this.o[1], v.pos[2]);
+    this.orbit.target.set(v.tgt[0] - this.o[0], v.tgt[1] - this.o[1], v.tgt[2]);
+    this.half = v.half; this.axo.zoom = v.zoom;
+    this.placed = true;
+    this.lens(); this.orbit.update(); this.draw();
+  }
+
   // What the 3D view turns around: the selected building, else the middle of all of them
   pivot() {
     const list = this.buildings.filter(b => b.id === this.sel), all = list.length ? list : this.buildings;
