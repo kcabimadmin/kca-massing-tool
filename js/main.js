@@ -37,7 +37,7 @@ const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
 const restrict = makeRestrict({
   view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
-  levels: b => M.tierLevels(b, rules()), panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
+  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
 });
 view.under = () => restrict.under(); view.ground3d = T => restrict.build3d(T);
 const rules = () => opt.project.rules;
@@ -1236,7 +1236,7 @@ function down(e) {
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
   const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null, zs = zoneOf();
-  if (k === 'body' && !axis && view.mode === 'plan' && notes.down(mouse)) { e.preventDefault(); return hint(); } // a dimension, angle or note
+  if (k === 'body' && !axis && view.mode === 'plan' && (notes.down(mouse) || restrict.down(mouse, !!h))) { e.preventDefault(); return hint(); } // a dimension, angle or note; a restricted area
   if (zs && (k !== 'body' || (!zs.strip && inside(w, zs.z.points)))) { // the handles, or the inside, of the zone
     const from = outline().map(q => [...q]);
     let near = 0;
@@ -1265,7 +1265,7 @@ function hover(e) {
     return view.draw();
   }
   if (drag?.box) return moveBox();
-  if (notes.move(mouse)) return coords(view.toWorld(...mouse));
+  if (notes.move(mouse) || restrict.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
     if (!drag.live && dist(mouse, drag.down) < 4) return;
     drag.live = true;
@@ -1277,14 +1277,15 @@ function hover(e) {
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
   cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && (isWhole() || on.t.id === tier))) ? 'grab' : '');
   if (view.mode === 'plan' && notes.hover(grip || label || side >= 0 ? [-1e6, -1e6] : mouse)) cursor('grab');
+  else if (view.mode === 'plan' && tool === 'select') { const c = restrict.hover(grip || label || side >= 0 ? [-1e6, -1e6] : mouse); if (c) cursor(c); }
   coords(w);
 }
-ov.addEventListener('pointerup', e => { if (e.button === 0 && notes.up()) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
-ov.addEventListener('pointercancel', () => { notes.esc(); endDrag(false); });
+ov.addEventListener('pointerup', e => { if (e.button === 0 && (notes.up() || restrict.up())) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
+ov.addEventListener('pointercancel', () => { notes.esc(); restrict.esc(); endDrag(false); });
 ov.addEventListener('dblclick', addCorner);
 function addCorner(e) { // on a side
   mouse = at(e);
-  if (tool === 'select' && !drag && view.mode === 'plan' && notes.dbl(mouse)) return hint();
+  if (tool === 'select' && !drag && view.mode === 'plan' && (notes.dbl(mouse) || restrict.dbl(mouse))) return hint();
   if (tool !== 'select' || drag || len || e.shiftKey || hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse)) return;
   const i = hitSide(...mouse), p = outline();
   if (i < 0 || zoneOf()?.strip) return;

@@ -4,7 +4,7 @@
 //   setback - name; line: the boundary, two points or more; side: 1 left of the line, -1 right; depth
 //   drawn   - name; points: any outline (an easement, a tunnel, a protected tree)
 // Any volume of a building inside one, also one that overhangs, is reported. Nothing is stopped.
-import { dist, unit, area, pieces, segDist, outlineOk, pathOk, innerPoint, overlap, bounds } from './geom.js';
+import { dist, unit, area, pieces, segDist, outlineOk, pathOk, innerPoint, overlap, bounds, moveSide } from './geom.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
@@ -169,8 +169,9 @@ export function makeRestrict(ctx) {
     conflicts2d();
     if (!plan()) return;
     for (const r of list()) label(r);
+    handles();
     if (tool) preview();
-    if (snap?.kind && !siding) view.marker(snap);
+    if (tool && snap?.kind && !siding) view.marker(snap);
   }
   // On the ground in 3D, under the buildings: grey and hatched
   let tex = null;
@@ -260,6 +261,113 @@ export function makeRestrict(ctx) {
     else if (e.key.length === 1 && !/[0-9.,\s]/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault();
   });
 
+  // ---------- editing, in plan ----------
+  // A click on an area selects it; then, as a footprint: drag a corner, a side or the area itself. A setback
+  // has the points of its line and its far edge, which sets the depth. Double-click a side to add a corner.
+  let drag = null, part = null, hot = null;
+  const far = r => { const s = shapeOf(r); return s.slice(r.line.length); }; // the far edge of a strip, as a path
+  // What of the selected area is under the mouse (screen point m): { k: 'corner' | 'side' | 'depth' | 'body', i }
+  function partAt(m) {
+    const r = sel && find(sel);
+    if (!r || !plan()) return null;
+    const p = r.type === 'drawn' ? r.points : r.line, i = p.findIndex(q => dist(S(q), m) < 9);
+    if (i >= 0) return { k: 'corner', i };
+    if (r.type === 'drawn') { const j = p.findIndex((q, k) => segDist(m, S(q), S(p[(k + 1) % p.length])) < 7); if (j >= 0) return { k: 'side', i: j }; }
+    else { const f = far(r).map(q => S(q)); if (f.slice(1).some((q, k) => segDist(m, f[k], q) < 7)) return { k: 'depth' }; }
+    return pointIn(shapeOf(r), view.toWorld(...m)) || r.type === 'setback' && r.line.slice(1).some((q, k) => segDist(m, S(r.line[k]), S(q)) < 7) ? { k: 'body' } : null;
+  }
+  const pointIn = (p, w) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > w[1]) !== (p[j][1] > w[1]) && w[0] < (p[j][0] - p[i][0]) * (w[1] - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+  // Mouse down in plan with Select; building says whether a building is under it. True if this took the click.
+  function down(m, building) {
+    if (tool || !plan()) return false;
+    const h = partAt(m);
+    if (h && (h.k !== 'body' || !building)) {
+      part = h.k === 'corner' ? h : null;
+      drag = { id: sel, k: h.k, i: h.i, at: view.toWorld(...m), down: m, was: structuredClone(find(sel)), before: ctx.snap(), live: false };
+      redraw(); return true;
+    }
+    if (!building) { // a click on an area that is not selected: select it, nothing moves yet
+      const w = view.toWorld(...m), r = [...list()].reverse().find(q => pointIn(shapeOf(q), w));
+      if (r) { ctx.select(null); sel = r.id; part = null; key = ''; refresh(); redraw(); ctx.hint(); return true; }
+    }
+    if (sel) { sel = null; part = null; key = ''; refresh(); redraw(); }
+    return false;
+  }
+  function move(m) {
+    if (!drag) return false;
+    if (!drag.live && dist(m, drag.down) < 4) return true;
+    drag.live = true;
+    const r = find(drag.id), was = drag.was, w = view.toWorld(...m), s = ctx.catchAt(w), q = s ? s.p : w, d = [w[0] - drag.at[0], w[1] - drag.at[1]];
+    if (!r) { drag = null; return false; }
+    const round = v => Math.round(v * 10) / 10, go = p => p.map(v => [v[0] + round(d[0]), v[1] + round(d[1])]);
+    snap = s && drag.k !== 'body' ? s : null;
+    if (r.type === 'drawn') {
+      let p = was.points;
+      if (drag.k === 'corner') p = p.map((v, i) => (i === drag.i ? q : v));
+      else if (drag.k === 'side') p = moveSide(was.points, drag.i, q) || r.points;
+      else p = go(p);
+      if (outlineOk(p)) r.points = p;
+    } else {
+      const t = { ...was, line: was.line };
+      if (drag.k === 'corner') t.line = was.line.map((v, i) => (i === drag.i ? q : v));
+      else if (drag.k === 'body') t.line = go(was.line);
+      else { const e = Math.min(...was.line.slice(1).map((v, k) => segDist(q, was.line[k], v))); t.depth = Math.min(500, Math.max(0.1, s ? Math.round(e * 1000) / 1000 : round(e))); }
+      if (pathOk(t.line, false) && outlineOk(stripShape(t))) { r.line = t.line; r.depth = t.depth; }
+    }
+    refresh(); redraw();
+    return true;
+  }
+  function up() {
+    if (!drag) return false;
+    const d = drag;
+    drag = null; snap = null;
+    if (d.live) { if (find(d.id)?.depth) last = find(d.id).depth; ctx.commit(d.before); }
+    redraw();
+    return true;
+  }
+  function dbl(m) { // a corner on a side of a drawn area, or on the line of a setback
+    const r = sel && find(sel);
+    if (!r || tool || !plan()) return false;
+    const p = r.type === 'drawn' ? r.points : r.line, n = r.type === 'drawn' ? p.length : p.length - 1;
+    for (let i = 0; i < n; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      if (segDist(m, S(a), S(b)) >= 7) continue;
+      const w = view.toWorld(...m), u = unit(a, b), l = dist(a, b), t = Math.max(0, Math.min(l, (w[0] - a[0]) * u[0] + (w[1] - a[1]) * u[1])), k = Math.abs(t - l / 2) < 11 / view.px() ? l / 2 : Math.round(t * 10) / 10;
+      if (k < 0.1 || l - k < 0.1) { ctx.toast('This side is too short for another corner.'); return true; }
+      const q = [...p.slice(0, i + 1), add(a, u, k), ...p.slice(i + 1)];
+      ctx.change(() => { const x = find(r.id); if (x.type === 'drawn') x.points = q; else x.line = q; });
+      part = { k: 'corner', i: i + 1 };
+      return true;
+    }
+    return false;
+  }
+  function removeCorner() { // Delete with a corner picked
+    const r = sel && find(sel), p = r && (r.type === 'drawn' ? r.points : r.line);
+    if (!part || !p || part.i >= p.length) return false;
+    const q = p.filter((_, k) => k !== part.i), ok = r.type === 'drawn' ? q.length >= 3 && outlineOk(q) : q.length >= 2 && pathOk(q, false) && outlineOk(stripShape({ ...r, line: q }));
+    if (!ok) { ctx.toast(r.type === 'drawn' ? 'An area needs at least three corners, and cannot cross or touch itself.' : 'A setback line needs at least two points.'); return true; }
+    part = null;
+    ctx.change(() => { const x = find(r.id); if (x.type === 'drawn') x.points = q; else x.line = q; });
+    return true;
+  }
+  function handles() { // of the selected area, over the buildings
+    const r = sel && find(sel), g = view.g;
+    if (!r || tool || !plan()) return;
+    const h = drag ? { k: drag.k, i: drag.i } : hot;
+    if (h?.k === 'side') { path([r.points[h.i], r.points[(h.i + 1) % r.points.length]]); g.strokeStyle = ON; g.lineWidth = 5; g.stroke(); }
+    if (h?.k === 'depth' || drag?.k === 'depth') {
+      path(far(r)); g.strokeStyle = ON; g.lineWidth = 4; g.stroke();
+      const f = far(r), c = f[Math.floor(f.length / 2)];
+      view.text(`${fmtMm(r.depth)} mm`, ...add(S(c), [0, -14]), { size: 13, colour: ON, bold: true });
+    }
+    for (const [i, q] of (r.type === 'drawn' ? r.points : r.line).entries()) {
+      const [x, y] = S(q);
+      g.fillStyle = part?.i === i || (h?.k === 'corner' && h.i === i) ? ON : '#fff'; g.strokeStyle = '#111827'; g.lineWidth = 1.5;
+      g.fillRect(x - 4, y - 4, 8, 8); g.strokeRect(x - 4, y - 4, 8, 8);
+    }
+    if (drag && snap?.kind) view.marker(snap);
+  }
+
   // ---------- panel ----------
   // The list of restricted areas, and a warning above the figures for each building inside one
   function refresh() {
@@ -320,9 +428,10 @@ export function makeRestrict(ctx) {
   }
 
   return {
-    TOOLS, under, draw, build3d, track, click, refresh,
+    TOOLS, under, draw, build3d, track, click, refresh, down, move, up, dbl,
+    hover(m) { const h = drag ? hot : partAt(m); if (JSON.stringify(h) !== JSON.stringify(hot)) { hot = h; redraw(); } return h ? (h.k === 'body' ? 'grab' : 'side') : null; },
     hits,
-    segs: () => list().flatMap(r => { const s = shapeOf(r); return s.map((a, i) => [a, s[(i + 1) % s.length]]); }), // they catch while drawing
+    segs: () => list().filter(r => r.id !== drag?.id).flatMap(r => { const s = shapeOf(r); return s.map((a, i) => [a, s[(i + 1) % s.length]]); }), // they catch while drawing
     setTool(t) { stop(); tool = t; if (t) sel = null; key = ''; redraw(); },
     key(k) {
       if (!tool || siding) return false;
@@ -331,12 +440,14 @@ export function makeRestrict(ctx) {
       return false;
     },
     esc() {
+      if (drag) { const r = find(drag.id); if (r) Object.assign(r, drag.was); drag = null; snap = null; refresh(); redraw(); return true; }
+      if (part) { part = null; redraw(); return true; }
       if (pts.length || siding) { stop(); redraw(); return true; }
       if (sel && !tool) { sel = null; key = ''; refresh(); redraw(); if (view.mode === '3d') view.build3d(); return true; }
       return false;
     },
-    remove() { if (!sel || tool || !find(sel)) return false; removeId(sel); return true; },
-    drop() { if (sel) { sel = null; key = ''; redraw(); } },
+    remove() { if (!sel || tool || !find(sel)) return false; if (!removeCorner()) removeId(sel); return true; },
+    drop() { if (sel) { sel = null; part = null; key = ''; redraw(); } },
     hint() {
       if (tool === 'setback') return siding ? 'Point to the side the setback goes, type its depth in mm, then Enter or click. Esc cancels.'
         : !pts.length ? 'Click a line of the underlay to take it whole, or click points along the boundary. Shift+click puts a point on a line.'
@@ -344,7 +455,9 @@ export function makeRestrict(ctx) {
       if (tool === 'nobuild') return !pts.length ? 'Click the first corner of the restricted area. It catches corners, midpoints and lines.'
         : 'Click the next corner. Click the first corner or press Enter to close; Backspace removes the last one.';
       const r = sel && find(sel);
-      if (r) return `${r.name} is selected. Rename it${r.type === 'setback' ? ' or change its depth' : ''} on the right; Delete removes it. Esc deselects.`;
+      if (r && part) return 'Drag the corner, or press Delete to remove it. Esc lets it go.';
+      if (r) return r.type === 'setback' ? `${r.name}: drag a point of its line, its far edge to change the depth, or the area to move it. Double-click the line to add a point. Delete removes it.`
+        : `${r.name}: drag a corner, a side or the area. Double-click a side to add a corner. Click a corner and press Delete to remove it; Delete alone removes the area.`;
       return null;
     },
   };
