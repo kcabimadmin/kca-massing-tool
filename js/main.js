@@ -558,7 +558,10 @@ const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 function nearSegs(p, r, skip) {
   const out = [];
   for (const u of underlays) if (u.on) out.push(...u.near(p, r));
-  for (const b of opt.buildings) for (const t of b.tiers) if (!skip?.has(t.id)) out.push(...edges(t.outline.points));
+  for (const b of opt.buildings) for (const t of b.tiers) {
+    if (!skip?.has(t.id)) out.push(...edges(t.outline.points));
+    if (!t.on && !skip?.has(t.id)) for (const z of t.groundZones || []) if (!skip?.has(z.id)) out.push(...edges(M.zoneShape(t, z))); // ground floor zones catch too
+  }
   return out;
 }
 const ortho = () => orthoOn !== shift;
@@ -1034,7 +1037,9 @@ function dragTo(w) {
     const off = ({ u }) => Math.abs((w[0] - c[0]) * u[1] - (w[1] - c[1]) * u[0]);
     let s = !drag.axis && snapOn && snapTo(w, r, nearSegs(w, r, drag.skip)), q = w;
     // A corner or midpoint of the drawing wins; then right angles; then anything else
-    const sq = !drag.axis && snapOn && (!s || s.kind === 'On line') && squareSnap(drag.from, drag.i, w, 8 / view.px());
+    // On a line: the right angle where the line allows one, else just the line; free: any right angle
+    const ln = s?.kind === 'On line' && s.angles?.length ? { o: s.p, u: [Math.cos(s.angles[0]), Math.sin(s.angles[0])] } : null;
+    const sq = !drag.axis && snapOn && (!s || ln) && squareSnap(drag.from, drag.i, w, 8 / view.px(), ln);
     if (sq) s = { p: sq, kind: 'Perpendicular' };
     // Held to an arrow, or close enough to one of the directions to follow it
     const ax = drag.axis || (!s && axesAt(drag.from, drag.i).filter(a => off(a) < 8 / view.px()).sort((a, b2) => off(a) - off(b2))[0]);
@@ -1139,7 +1144,7 @@ function down(e) {
     let near = 0;
     from.forEach((q, j) => { if (dist(q, w) < dist(from[near], w)) near = j; });
     view.hot = -1;
-    drag = { id: sel, zone: true, k, axis, i: c >= 0 ? c : side, at: w, from, all: [], skip: new Set(), hit: h, near, before: snapText(), down: mouse, live: false };
+    drag = { id: sel, zone: true, k, axis, i: c >= 0 ? c : side, at: w, from, all: [], skip: new Set([zs.z.id]), hit: h, near, before: snapText(), down: mouse, live: false };
     return;
   }
   // The first click selects, so nothing moves by accident
