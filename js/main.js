@@ -603,17 +603,24 @@ function free(w, r, from, first) {
   const dirTo = p => { const d = dist(from, p); return d > 1e-6 ? [(p[0] - from[0]) / d, (p[1] - from[1]) / d] : null; };
   if (pts.length > 2 && dist(w, first) < r) return { p: first, kind: 'Close', dir: dirTo(first) };
   const segs = snapOn ? nearSegs(w, r) : [];
+  const pol = !ortho() && polar(w, r, from, first, segs);
   if (snapOn) {
     const s = snapTo(w, r, [...segs, ...pts.slice(1).map((q, i) => [pts[i], q])]);
-    // With ortho on, only corners and midpoints win over the square direction
-    if (s && dist(s.p, from) > 0.001 && (!ortho() || s.kind !== 'On line')) return { ...s, dir: dirTo(s.p) };
+    // Only corners and midpoints win over the square direction; a line is caught where the direction meets it
+    if (s && dist(s.p, from) > 0.001 && ((!ortho() && !pol) || s.kind !== 'On line')) return { ...s, dir: dirTo(s.p) };
   }
+  if (pol) return pol;
   if (ortho()) {
     const u = orthoDir(from, w, bases), on = [from[0] + u[0] * dist(from, w), from[1] + u[1] * dist(from, w)];
     const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null);
     return { ...a, dir: u };
   }
-  { // Ortho off: square to the last side, or along the main direction, catches near it, as polar tracking does
+  const d = dist(from, w), k = Math.round(d * 10) / 10, u = dirTo(w);
+  return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
+}
+// Ortho off: square to the last side, in line with it, or along the main direction catches near it, as polar tracking does
+function polar(w, r, from, first, segs) {
+  {
     const u = orthoDir(from, w, [...bases, mainAxis()]), t = (w[0] - from[0]) * u[0] + (w[1] - from[1]) * u[1], on = [from[0] + u[0] * t, from[1] + u[1] * t];
     if (t > 0 && dist(on, w) < 10 / view.px()) {
       const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null), last = pts.length > 1 ? unit(pts[pts.length - 2], from) : null;
@@ -621,8 +628,7 @@ function free(w, r, from, first) {
       return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind: along } };
     }
   }
-  const d = dist(from, w), k = Math.round(d * 10) / 10, u = dirTo(w);
-  return u ? { p: [from[0] + u[0] * k, from[1] + u[1] * k], dir: u, kind: null } : { p: w, dir: null };
+  return null;
 }
 function track() {
   if (tool === 'move') return trackMove();
@@ -688,7 +694,7 @@ function finish() {
   stopDraw(); commit(before); setTool('select'); sel = b.id; tier = t?.id ?? null; refresh();
   $('bst').focus(); $('bst').select();
 }
-function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [0]; cur = null; track(); } }
+function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [mainAxis()]; cur = null; track(); } }
 
 // ---------- move from one point to another ----------
 // Always snaps, also with Snap off: it is the tool for exact moves. The option does not change until
