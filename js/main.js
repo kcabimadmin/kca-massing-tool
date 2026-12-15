@@ -37,7 +37,7 @@ const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
 const restrict = makeRestrict({
   view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
-  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
+  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'),
 });
 view.under = () => restrict.under(); view.ground3d = T => restrict.build3d(T);
 const rules = () => opt.project.rules;

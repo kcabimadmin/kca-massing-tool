@@ -267,9 +267,32 @@ export function makeRestrict(ctx) {
   let drag = null, part = null, hot = null;
   const far = r => { const s = shapeOf(r); return s.slice(r.line.length); }; // the far edge of a strip, as a path
   // What of the selected area is under the mouse (screen point m): { k: 'corner' | 'side' | 'depth' | 'body', i }
+  // The direction arrows of a corner, as on a footprint: X and Y (or the main direction and square to it) and
+  // along its sides. A point of a setback line looks only at its own neighbours.
+  function axesOf(r, i) {
+    const l = r.type === 'drawn' ? r.points : r.line, n = l.length;
+    const [p, k] = r.type === 'drawn' ? [l, i] : i === 0 ? [[l[0], l[1]], 0] : i === n - 1 ? [[l[i - 1], l[i]], 1] : [l.slice(i - 1, i + 2), 1];
+    return ctx.axesAt(p, k).filter(a => Math.hypot(...a.u) > 0.5);
+  }
+  function arrowAt(r, i, m) {
+    const q = (r.type === 'drawn' ? r.points : r.line)[i], c = S(q), on = (u, k) => add(c, u, k);
+    return axesOf(r, i).find(a => { const u = view.dir(q, a.u); return segDist(m, on(u, ctx.ARROW[0]), on(u, ctx.ARROW[1] + 8)) < 8; }) || null;
+  }
+  function arrows(r, i) {
+    const g = view.g, q = (r.type === 'drawn' ? r.points : r.line)[i], [x, y] = S(q), [a0, a1] = ctx.ARROW;
+    for (const { u: w, colour, kind } of axesOf(r, i)) {
+      const u = view.dir(q, w), a = [x + u[0] * a0, y + u[1] * a0], b = [x + u[0] * a1, y + u[1] * a1];
+      g.strokeStyle = g.fillStyle = colour; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      g.beginPath(); g.moveTo(b[0] + u[0] * 8, b[1] + u[1] * 8); g.lineTo(b[0] + u[1] * 5, b[1] - u[0] * 5); g.lineTo(b[0] - u[1] * 5, b[1] + u[0] * 5); g.closePath(); g.fill();
+      if (colour !== ON) view.text(kind[0], b[0] + u[0] * 17, b[1] + u[1] * 17, { bold: true, colour });
+    }
+  }
   function partAt(m) {
     const r = sel && find(sel);
     if (!r || !plan()) return null;
+    const axis = part && part.i < (r.type === 'drawn' ? r.points : r.line).length && arrowAt(r, part.i, m);
+    if (axis) return { k: 'corner', i: part.i, axis };
     const p = r.type === 'drawn' ? r.points : r.line, i = p.findIndex(q => dist(S(q), m) < 9);
     if (i >= 0) return { k: 'corner', i };
     if (r.type === 'drawn') { const j = p.findIndex((q, k) => segDist(m, S(q), S(p[(k + 1) % p.length])) < 7); if (j >= 0) return { k: 'side', i: j }; }
@@ -282,8 +305,8 @@ export function makeRestrict(ctx) {
     if (tool || !plan()) return false;
     const h = partAt(m);
     if (h && (h.k !== 'body' || !building)) {
-      part = h.k === 'corner' ? h : null;
-      drag = { id: sel, k: h.k, i: h.i, at: view.toWorld(...m), down: m, was: structuredClone(find(sel)), before: ctx.snap(), live: false };
+      part = h.k === 'corner' ? { k: 'corner', i: h.i } : null;
+      drag = { id: sel, k: h.k, i: h.i, axis: h.axis || null, at: view.toWorld(...m), down: m, was: structuredClone(find(sel)), before: ctx.snap(), live: false };
       redraw(); return true;
     }
     if (!building) { // a click on an area that is not selected: select it, nothing moves yet
@@ -297,10 +320,21 @@ export function makeRestrict(ctx) {
     if (!drag) return false;
     if (!drag.live && dist(m, drag.down) < 4) return true;
     drag.live = true;
-    const r = find(drag.id), was = drag.was, w = view.toWorld(...m), s = ctx.catchAt(w), q = s ? s.p : w, d = [w[0] - drag.at[0], w[1] - drag.at[1]];
+    const r = find(drag.id), was = drag.was, w = view.toWorld(...m), s = ctx.catchAt(w), d = [w[0] - drag.at[0], w[1] - drag.at[1]];
+    let q = s ? s.p : w;
     if (!r) { drag = null; return false; }
     const round = v => Math.round(v * 10) / 10, go = p => p.map(v => [v[0] + round(d[0]), v[1] + round(d[1])]);
     snap = s && drag.k !== 'body' ? s : null;
+    view.guide = null;
+    if (drag.k === 'corner') { // held to an arrow, or close enough to one of the directions to follow it
+      const c = (was.type === 'drawn' ? was.points : was.line)[drag.i], v = drag.axis ? [w[0] - drag.at[0] + c[0], w[1] - drag.at[1] + c[1]] : w;
+      const along = (u, x) => (x[0] - c[0]) * u[0] + (x[1] - c[1]) * u[1], off = u => Math.abs((v[0] - c[0]) * u[1] - (v[1] - c[1]) * u[0]);
+      const t = drag.axis ? ctx.catchAt(v) : s, ax = drag.axis || (!s && axesOf(was, drag.i).filter(a => off(a.u) < 8 / view.px()).sort((a, b) => off(a.u) - off(b.u))[0]);
+      if (ax) {
+        q = add(c, ax.u, t ? along(ax.u, t.p) : round(along(ax.u, v)));
+        snap = { p: q, kind: t?.kind || ax.kind }; view.guide = { p: c, u: ax.u, colour: ax.colour };
+      }
+    }
     if (r.type === 'drawn') {
       let p = was.points;
       if (drag.k === 'corner') p = p.map((v, i) => (i === drag.i ? q : v));
@@ -320,7 +354,7 @@ export function makeRestrict(ctx) {
   function up() {
     if (!drag) return false;
     const d = drag;
-    drag = null; snap = null;
+    drag = null; snap = null; view.guide = null;
     if (d.live) { if (find(d.id)?.depth) last = find(d.id).depth; ctx.commit(d.before); }
     redraw();
     return true;
@@ -360,6 +394,7 @@ export function makeRestrict(ctx) {
       const f = far(r), c = f[Math.floor(f.length / 2)];
       view.text(`${fmtMm(r.depth)} mm`, ...add(S(c), [0, -14]), { size: 13, colour: ON, bold: true });
     }
+    if (part && !drag?.live && part.i < (r.type === 'drawn' ? r.points : r.line).length) arrows(r, part.i);
     for (const [i, q] of (r.type === 'drawn' ? r.points : r.line).entries()) {
       const [x, y] = S(q);
       g.fillStyle = part?.i === i || (h?.k === 'corner' && h.i === i) ? ON : '#fff'; g.strokeStyle = '#111827'; g.lineWidth = 1.5;
@@ -372,8 +407,9 @@ export function makeRestrict(ctx) {
   // The list of restricted areas, and a warning above the figures for each building inside one
   function refresh() {
     const h = hits();
-    if (h.length) ctx.figs.prepend(Object.assign(document.createElement('div'), { className: 'warn', id: 'rwarn' }));
-    const w = ctx.figs.querySelector('#rwarn');
+    let w = ctx.figs.querySelector('#rwarn'); // there already when only the areas are being dragged
+    if (h.length && !w) ctx.figs.prepend(w = Object.assign(document.createElement('div'), { className: 'warn', id: 'rwarn' }));
+    if (!h.length && w) { w.remove(); w = null; }
     if (w) {
       const b = Object.assign(document.createElement('b'), { textContent: '⚠︎ In restricted areas' });
       w.replaceChildren(b, ...h.map(c => {
@@ -440,7 +476,7 @@ export function makeRestrict(ctx) {
       return false;
     },
     esc() {
-      if (drag) { const r = find(drag.id); if (r) Object.assign(r, drag.was); drag = null; snap = null; refresh(); redraw(); return true; }
+      if (drag) { const r = find(drag.id); if (r) Object.assign(r, drag.was); drag = null; snap = null; view.guide = null; refresh(); redraw(); return true; }
       if (part) { part = null; redraw(); return true; }
       if (pts.length || siding) { stop(); redraw(); return true; }
       if (sel && !tool) { sel = null; key = ''; refresh(); redraw(); if (view.mode === '3d') view.build3d(); return true; }
@@ -455,7 +491,7 @@ export function makeRestrict(ctx) {
       if (tool === 'nobuild') return !pts.length ? 'Click the first corner of the restricted area. It catches corners, midpoints and lines.'
         : 'Click the next corner. Click the first corner or press Enter to close; Backspace removes the last one.';
       const r = sel && find(sel);
-      if (r && part) return 'Drag the corner, or press Delete to remove it. Esc lets it go.';
+      if (r && part) return 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it; Esc lets it go.';
       if (r) return r.type === 'setback' ? `${r.name}: drag a point of its line, its far edge to change the depth, or the area to move it. Double-click the line to add a point. Delete removes it.`
         : `${r.name}: drag a corner, a side or the area. Double-click a side to add a corner. Click a corner and press Delete to remove it; Delete alone removes the area.`;
       return null;
