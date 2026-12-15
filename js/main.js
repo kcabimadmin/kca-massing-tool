@@ -4,6 +4,7 @@ import { area, bounds, joinBounds, clean, dist, inside, moveSide, isSquare, squa
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
+import { makeTypes } from './types.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -42,6 +43,14 @@ const restrict = makeRestrict({
 view.under = () => restrict.under(); view.ground3d = T => restrict.build3d(T);
 const rules = () => opt.project.rules;
 const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
+// Building library: types placed with one click; the team adds its own (types.js)
+const library = makeTypes({
+  view, opt: () => opt, rules, axis: mainAxis, toast, hint, button: $('library'),
+  selected: () => (!more.length && find(sel)) || null,
+  add: b => change(() => { opt.buildings.push(b); }),
+  plan: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); select(null); },
+  done: id => select(id),
+});
 // The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
 let turned = localStorage.getItem('kca-plan-turned') === '1';
 function turnPlan() {
@@ -82,7 +91,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = notes.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = library.hint() ?? notes.hint() ?? restrict.hint() ?? s;
 }
 
 // ---------- history and autosave ----------
@@ -127,7 +136,7 @@ function refresh() {
   const dirty = snapText() !== saved;
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
-  $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw');
+  $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw' || library.placing);
   figs(); selPanel(); list(); hint(); remember(); viewList();
 }
 function figs() {
@@ -590,6 +599,7 @@ function paste(src, w = null) {
 
 // ---------- drawing ----------
 function setTool(t, id = null, zone = null) { // id: the building a new volume goes on
+  library.stop();
   if ((t === 'draw' || NOTES.includes(t) || RESTRICT.includes(t)) && view.mode === '3d') mode('plan');
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
@@ -1089,7 +1099,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { restrict.draw(); notes.draw(); placeKeep(); };
+view.after = () => { restrict.draw(); notes.draw(); library.draw(); placeKeep(); };
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 
@@ -1400,7 +1410,7 @@ addEventListener('keydown', e => {
   }
   if (inDim) return;
   if (k === 'tab' && tool === 'select' && sel && !more.length && find(sel).tiers.length > 1 && !drag) { e.preventDefault(); return nextDown(); }
-  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), l: () => library.open(), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
 addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || busy() || NOTES.includes(tool)) { moved = true; track(); } } });
@@ -1461,6 +1471,7 @@ $('vdel').onclick = () => {
 };
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
+$('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
 for (const n of NOTES) $(noteBtn[n]).onclick = () => setTool(n);

@@ -7,6 +7,7 @@ import { parseDxf, decode, aci, onPaper } from '../js/dxf.js';
 import { Underlay, snapTo, orthoDir, alongRay } from '../js/snap.js';
 import * as NT from '../js/notes.js';
 import * as RS from '../js/restrict.js';
+import * as TY from '../js/types.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -296,6 +297,25 @@ test('restricted areas', () => {
   opt.project.restricted = [...list, { id: 'r3', name: '', type: 'drawn', points: rect(E, N, 5, 5) }, { id: 'r4', name: 'X', type: 'setback', line, side: 2, depth: 5 }];
   assert.deepEqual(M.readOption(JSON.stringify(opt)).project.restricted.map(r => r.id), ['r1', 'r2']); // what cannot be read is left out
   delete opt.project.restricted; assert.deepEqual(M.readOption(JSON.stringify(opt)).project.restricted, []); // files from before
+});
+test('building library', () => {
+  const rules = M.defaultRules(), [sq, re, el, pe] = TY.SAMPLES;
+  near(TY.typeFigures(sq, rules).footprint, 400); near(TY.typeFigures(re, rules).footprint, 600); near(TY.typeFigures(el, rules).footprint, 30 * 12 + 18 * 12);
+  near(TY.typeFigures(pe, rules).footprint, 1.25 * 225 / Math.tan(Math.PI / 5), 0.05); // corners kept to the millimetre
+  const f = TY.typeFigures(sq, rules); assert.equal(f.storeys, 6); near(f.homes[0].n, (400 * 0.5 + 2000 * 0.75) / 90); // ground floor at 50 %, the rest at 75 %
+  for (const t of TY.SAMPLES) { const b = G.bounds(t.building.tiers[0].outline.points); near(b[0] + b[2], 0); near(b[1] + b[3], 0); } // centred
+  const opt = M.newOption(), b = TY.placed(opt, sq, [E, N], Math.PI / 4);
+  near(G.area(b.tiers[0].outline.points), 400, 0.01); assert.equal(b.name, 'B01'); near(b.tiers[0].outline.points[0][0], E, 1e-3); // a corner turned onto the axis
+  opt.buildings.push(b); assert.equal(TY.placed(opt, re, [E + 100, N], 0).name, 'B02'); assert.notEqual(TY.placed(opt, sq, [E, N], 0).tiers[0].id, b.tiers[0].id);
+  // A building drawn becomes a type: two volumes and a ground floor zone, centred, and back through a library file
+  const base = M.newTier(rect(E, N, 30, 20), 3, 'residential'), top = M.newTier(rect(E + 5, N + 5, 10, 10), 4, 'residential', base.id);
+  base.groundZones = [{ id: 'z1', type: 'drawn', points: rect(E - 1, N - 1, 10, 22), use: 'retail' }];
+  const own = TY.typeFrom({ id: 'x', name: 'B09', base: 0, tiers: [base, top] }, '  Podium and tower ');
+  assert.equal(own.name, 'Podium and tower'); near(G.bounds(own.building.tiers[0].outline.points)[0], -15);
+  const back = TY.readLibrary(TY.writeLibrary([own, { id: 'bad', name: 'Bad', building: { tiers: [{ id: 't', on: null, outline: { type: 'drawn', points: [[0, 0], [1, 0]] }, storeys: 2, use: 'residential' }] } }]));
+  assert.equal(back.types.length, 1); assert.equal(back.skipped, 1); assert.equal(TY.typeFigures(back.types[0], rules).storeys, 7);
+  const p = TY.placed(opt, back.types[0], [E + 200, N], 0); assert.equal(p.tiers[1].on, p.tiers[0].id); near(G.area(p.tiers[0].groundZones[0].points), 220);
+  assert.throws(() => TY.readLibrary('{"format":"kca-massing-option"}'), /not a building library/);
 });
 
 for (const f of process.argv.slice(2)) {

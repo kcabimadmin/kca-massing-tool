@@ -31,6 +31,7 @@
   <nav aria-label="Tools">
     <button id="select" aria-pressed="true" title="Select and edit (V)">Select</button>
     <button id="draw" aria-pressed="false" title="Draw a footprint (D)">Draw</button>
+    <button id="library" aria-pressed="false" title="Place a building from the library (L)">Library</button>
     <button id="move" aria-pressed="false" title="Move the selection from one point to another (M)">Move</button>
     <button id="rotate" aria-pressed="false" title="Rotate the selection about a point (R)">Rotate</button>
     <hr>
@@ -141,6 +142,7 @@
     <tr><td>Views</td><td>in 3D, <b>Views… › Save this view</b> keeps the camera with a name, such as "From the park"; pick it again from the list to come back to it. The views are saved in the option file. <b>×</b> beside the list deletes the view just picked</td></tr>
     <tr><td><b>Rotate</b> or <kbd>R</kbd></td><td>turns the selection about a point, in plan or 3D, as in Revit: click the centre, such as a corner (or press <kbd>Enter</kbd> for its middle), then a point to start the angle from, then a point to finish. It catches corners, midpoints and lines, so a side can be turned onto another one. Or type the angle in degrees, anticlockwise, then <kbd>Enter</kbd>. Hold <kbd>Shift</kbd> to turn in steps of 15°</td></tr>
     <tr><td><b>Move</b> or <kbd>M</kbd></td><td>moves the selection exactly, in plan or 3D: click the point to move from, such as a corner, and the point to move to. It always catches corners, midpoints and lines, also with Snap off. Or point and type the distance. Hold <kbd>Shift</kbd> to move square, also level with a point</td></tr>
+    <tr><td><b>Library</b> or <kbd>L</kbd></td><td>building types with their footprint and homes. Click one, then click in plan to place it; it stays on for the next one. <kbd>Space</kbd> turns it 90°, <kbd>Esc</kbd> finishes. Then it is a building like any other. To add your own, select a building, open the library, give it a name and press <b>Add to library</b>. Your types are kept in this browser: <b>Export library</b> saves them to a file for the team, and <b>Import library</b> adds the types of such a file</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
     <tr><td>Drag a box</td><td>from left to right it selects the buildings fully inside; from right to left, all it touches. With <kbd>Shift</kbd> or <kbd>Ctrl</kbd> it adds to the selection</td></tr>
     <tr><td><kbd>Shift</kbd> + click</td><td>select several buildings. Drag one to move them all. <b>Join</b> makes them one: the largest is the base and the others stand on it</td></tr>
