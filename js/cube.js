@@ -1,7 +1,9 @@
 // View cube for the 3D view, as in Revit: click a face, edge or corner to look from there; the house goes Home.
-// The cube is square to the main direction (Revit's project north); the ring under it shows true north.
+// The cube is square to the main direction (Revit's project north), or to true north or another direction
+// picked under it; the ring shows true north. Looking straight down or up, two arrows turn the view 90°.
 // Also fly(), the smooth camera move used by the cube, Home and the saved views.
 import * as T from '../lib/three.module.js';
+import { tierLevels } from './model.js';
 
 const SIZE = 150, S = 30, C = 0.6, RING = 1.75; // canvas (px), pixels per half cube, where the edge strips start, ring radius
 const TIME = 500; // ms
@@ -63,25 +65,29 @@ export function fly(view, to, done) {
 }
 
 // ---------- the cube ----------
-// opts: axis() main direction (radians, from east anticlockwise), fit() box to fit for Home,
-// home() / setHome(v) the saved Home view, moved() after the camera moves, toast(text)
+// opts: axis() main direction (radians, from east anticlockwise), others() further directions (degrees),
+// fit() box to fit for Home, home() / setHome(v) the saved Home view, moved() after the camera moves,
+// settings() opens Settings, toast(text)
 export function makeCube(view, opts) {
   const box = document.createElement('div'); box.id = 'cube'; box.hidden = true;
   const cv = document.createElement('canvas'); cv.width = cv.height = SIZE * devicePixelRatio;
   const home = document.createElement('button'); home.id = 'chome'; home.title = 'Home: the whole scheme from the front left corner. Right-click the cube to set your own';
   home.setAttribute('aria-label', 'Home view');
   home.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.2 8 2.8l6 5.4M4 7v6.2h3V9.6h2v3.6h3V7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  const pick = document.createElement('button'); pick.id = 'calign'; pick.title = 'Turn the cube to true north or to a design direction';
+  pick.setAttribute('aria-label', 'Direction of the cube');
+  pick.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>';
   const menu = document.createElement('div'); menu.id = 'cmenu'; menu.hidden = true;
-  box.append(cv, home, menu);
+  box.append(cv, home, pick, menu);
   view.ov.parentElement.append(box);
   const g = cv.getContext('2d');
-  let cells = [], hover = null, press = null;
+  let cells = [], knobs = [], hover = null, press = null;
+  let align = null; // the direction the cube is square to, radians; null: the main direction
 
-  const turnOf = () => { // the main direction as the smaller turn, as the plan does
-    let a = (opts.axis() || 0) % Math.PI; if (a > Math.PI / 2) a -= Math.PI; if (a <= -Math.PI / 2) a += Math.PI;
-    return a;
-  };
+  const small = a => { a %= Math.PI; if (a > Math.PI / 2) a -= Math.PI; if (a <= -Math.PI / 2) a += Math.PI; return a; }; // the smaller turn, as the plan does
+  const turnOf = () => small(align ?? (opts.axis() || 0));
   const toWorld = (d, a) => [d[0] * Math.cos(a) - d[1] * Math.sin(a), d[0] * Math.sin(a) + d[1] * Math.cos(a), d[2]];
+  const Z = new T.Vector3(0, 0, 1);
 
   function draw() {
     const on = view.mode === '3d';
@@ -141,21 +147,65 @@ export function makeCube(view, opts) {
       g.fillText(f.name, 0, 0); g.restore();
     }
     ringPart(false);
+
+    // straight down or up: two arrows turn the view a quarter, as in Revit
+    knobs = [];
+    if (Math.abs(B[2]) > 0.999) {
+      const down = B[2] > 0;
+      for (const [x, cw] of [[SIZE - 44, false], [SIZE - 16, true]]) {
+        const y = 15, key = cw ? 'cw' : 'ccw', on = hover === key;
+        knobs.push({ x, y, key, title: cw ? 'Turn the view 90° clockwise' : 'Turn the view 90° anticlockwise', go: () => spin((cw ? 1 : -1) * (down ? 1 : -1) * Math.PI / 2) });
+        g.beginPath(); g.arc(x, y, 11, 0, 2 * Math.PI); g.fillStyle = on ? '#bcd3f7' : 'rgba(255,255,255,.9)'; g.fill();
+        g.strokeStyle = on ? '#1d4ed8' : '#9aa3ae'; g.lineWidth = 1; g.stroke();
+        const s = cw ? 1 : -1, a0 = -Math.PI / 2 - s * 1.9, a1 = -Math.PI / 2 + s * 0.9; // an arc over the top with a head at its end
+        g.beginPath(); g.arc(x, y + 1, 5.5, Math.min(a0, a1), Math.max(a0, a1)); g.strokeStyle = on ? '#1d4ed8' : '#4b5563'; g.lineWidth = 1.6; g.stroke();
+        const hx = x + 5.5 * Math.cos(a1), hy = y + 1 + 5.5 * Math.sin(a1), tx = -Math.sin(a1) * s, ty = Math.cos(a1) * s; // the tangent where it ends
+        g.beginPath(); g.moveTo(hx + tx * 3.5, hy + ty * 3.5); g.lineTo(hx - ty * 3, hy + tx * 3); g.lineTo(hx + ty * 3, hy - tx * 3); g.closePath();
+        g.fillStyle = on ? '#1d4ed8' : '#4b5563'; g.fill();
+      }
+    }
   }
 
-  // the view of a part of the cube: around the selection, as far away as now
+  // ---------- views ----------
+  const real = (p, t, half = view.half, zoom = view.axo.zoom) => { const o = view.o; return { pos: [p.x + o[0], p.y + o[1], p.z], tgt: [t.x + o[0], t.y + o[1], t.z], half, zoom }; };
+  // The view from direction n: the selection fitted, or the whole scheme when nothing is selected (zoom extents, as in Revit)
+  function fitFrom(n, all = false) {
+    const ids = new Set(all ? [] : [view.sel, ...(view.also || [])].filter(Boolean)), sel = view.buildings.filter(b => ids.has(b.id)), list = sel.length ? sel : view.buildings;
+    const r0 = view.cam.position.distanceTo(view.orbit.target);
+    if (!list.length) { const t = view.orbit.target.clone(); return real(t.clone().addScaledVector(n, r0), t); }
+    const bb = new T.Box3();
+    for (const q of list) {
+      const lv = tierLevels(q, view.rules);
+      for (const t of q.tiers) for (const p of t.outline.points) for (const z of [lv.get(t.id).from, lv.get(t.id).to])
+        bb.expandByPoint(new T.Vector3(p[0] - view.o[0], p[1] - view.o[1], z));
+    }
+    const c = bb.getCenter(new T.Vector3()), x = new T.Vector3().crossVectors(Z, n).normalize(), y = new T.Vector3().crossVectors(n, x);
+    let w = 0, h = 0, d = 0;
+    for (const i of [0, 1]) for (const j of [0, 1]) for (const k of [0, 1]) {
+      const p = new T.Vector3(i ? bb.max.x : bb.min.x, j ? bb.max.y : bb.min.y, k ? bb.max.z : bb.min.z).sub(c);
+      w = Math.max(w, Math.abs(p.dot(x))); h = Math.max(h, Math.abs(p.dot(y))); d = Math.max(d, Math.abs(p.dot(n)));
+    }
+    const half = Math.max(h, w / (view.w / view.h), 5) * 1.15;
+    if (view.cam === view.axo) return real(c.clone().addScaledVector(n, r0), c, half, 1);
+    return real(c.clone().addScaledVector(n, half / Math.tan(Math.PI / 9) + d), c); // perspective: 20° half field of view, as view.js
+  }
   function viewFor(d) {
     const a = turnOf(), n = new T.Vector3(...toWorld(d, a)).normalize();
     if (Math.abs(n.z) > 0.999) n.add(new T.Vector3(...toWorld([0, -EPS, 0], a))).normalize(); // straight above or below: front to the bottom of the screen
-    const t = view.pivot(), r = view.cam.position.distanceTo(view.orbit.target), o = view.o, p = t.clone().addScaledVector(n, r);
-    return { pos: [p.x + o[0], p.y + o[1], p.z], tgt: [t.x + o[0], t.y + o[1], t.z], half: view.half, zoom: view.axo.zoom };
+    return fitFrom(n);
   }
   const go = v => { fly(view, v); opts.moved?.(); };
+  // Turns the camera about the upright through what it looks at
+  function spin(by) {
+    const t = view.orbit.target, p = view.cam.position.clone().sub(t).applyAxisAngle(Z, by).add(t);
+    go(real(p, t.clone()));
+  }
   const okView = v => v && ['pos', 'tgt'].every(q => Array.isArray(v[q]) && v[q].length === 3 && v[q].every(Number.isFinite)) && v.half > 0 && v.zoom > 0;
   // Home: the saved one, else the whole scheme fitted and seen from the front left corner
   function goHome() {
     const h = opts.home?.();
     if (okView(h)) return go(h);
+    if (view.buildings.length) return go(fitFrom(new T.Vector3(...toWorld([-1, -1, 1], turnOf())).normalize(), true));
     const now = view.getView();
     view.fit(opts.fit()); // works out the fit, then flies there from where the camera was
     const f = view.getView(), a = turnOf(), n = new T.Vector3(...toWorld([-1, -1, 1], a)).normalize(), r = Math.hypot(...[0, 1, 2].map(q => f.pos[q] - f.tgt[q]));
@@ -163,11 +213,36 @@ export function makeCube(view, opts) {
     view.setView(now);
     go(f);
   }
+  // Turns the cube to another direction, and the view with it, so it still looks from the same side of the cube
+  function turnTo(a) {
+    const from = turnOf(); align = a; const to = turnOf();
+    if (Math.abs(to - from) > 1e-9) spin(to - from); else view.draw();
+  }
+
+  // ---------- menus ----------
+  const deg = a => `${Number((a * 180 / Math.PI).toFixed(2))}°`;
+  function openMenu(items, x, y, right) {
+    menu.replaceChildren(...items.map(([t, f, on]) => {
+      const b = document.createElement('button'); b.textContent = t; if (on) b.className = 'on';
+      if (f) b.onclick = () => { menu.hidden = true; f(); }; else b.disabled = true;
+      return b;
+    }));
+    menu.className = right ? 'up' : ''; menu.style.left = `${x}px`; menu.style.top = `${y}px`; menu.hidden = false;
+  }
+  pick.onclick = e => {
+    e.stopPropagation(); pick.blur();
+    if (!menu.hidden && menu.className === 'up') { menu.hidden = true; return; }
+    const main = opts.axis() || 0, cur = turnOf(), same = a => Math.abs(small(a) - cur) < 1e-9;
+    const items = [['True north', () => turnTo(0), same(0)], [`Main direction, ${deg(main)}`, () => turnTo(null), same(main)]];
+    for (const d of opts.others?.() || []) { const a = d * Math.PI / 180; items.push([`Direction ${deg(a)}`, () => turnTo(a), same(a)]); }
+    items.push(['Add or change directions in Settings…', () => opts.settings?.()]);
+    openMenu(items, SIZE, SIZE + 4, true);
+  };
 
   // ---------- mouse ----------
   const at = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   const inPoly = (p, poly) => { let o = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) o = !o; } return o; };
-  const pick = p => cells.find(q => inPoly(p, q.poly)) || null;
+  const hit = p => knobs.find(q => Math.hypot(p[0] - q.x, p[1] - q.y) < 12) || cells.find(q => inPoly(p, q.poly)) || null;
   cv.addEventListener('pointermove', e => {
     if (press) {
       const dx = e.clientX - press.x, dy = e.clientY - press.y;
@@ -176,8 +251,8 @@ export function makeCube(view, opts) {
       stopFly(); view.turn(dx * 2, dy * 2); opts.moved?.(); // dragging the cube orbits, a little faster than the view
       return;
     }
-    const q = pick(at(e)), key = q?.key ?? null;
-    if (key !== hover) { hover = key; cv.title = q ? words(q.d) : 'Drag to orbit'; draw(); }
+    const q = hit(at(e)), key = q?.key ?? null;
+    if (key !== hover) { hover = key; cv.title = q ? q.title || words(q.d) : 'Drag to orbit'; draw(); }
   });
   cv.addEventListener('pointerleave', () => { if (hover !== null && !press) { hover = null; draw(); } });
   cv.addEventListener('pointerdown', e => {
@@ -189,16 +264,16 @@ export function makeCube(view, opts) {
     if (!press) return;
     const moved = press.moved; press = null;
     if (moved) { view.turning = false; view.draw(); return; }
-    const q = pick(at(e)); if (q) go(viewFor(q.d));
+    const q = hit(at(e)); if (!q) return;
+    if (q.go) q.go(); else go(viewFor(q.d));
   });
   cv.addEventListener('contextmenu', e => {
     e.preventDefault();
     const items = [['Go to Home', goHome], ['Set current view as Home', () => { opts.setHome(view.getView()); opts.toast?.('Home view set. Save the option to keep it.'); }]];
     if (okView(opts.home?.())) items.push(['Reset Home', () => { opts.setHome(null); opts.toast?.('Home is the whole scheme again.'); }]);
-    menu.replaceChildren(...items.map(([t, f]) => { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { menu.hidden = true; f(); }; return b; }));
-    const [x, y] = at(e); menu.style.left = `${Math.min(x, 10)}px`; menu.style.top = `${y + 6}px`; menu.hidden = false;
+    const [x, y] = at(e); openMenu(items, Math.min(x, 10), y + 6, false);
   });
-  addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true; }, true);
+  addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target) && e.target !== pick && !pick.contains(e.target)) menu.hidden = true; }, true);
   addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true; }, true);
   home.onclick = () => { home.blur(); goHome(); };
   // a click or the wheel in the view stops a move under way

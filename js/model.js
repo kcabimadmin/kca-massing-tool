@@ -300,6 +300,7 @@ export function readOption(text) {
   if (typeof o.name !== 'string' || !Array.isArray(o.buildings)) bad('This option file is incomplete.');
   if (!Array.isArray(o.project.underlays)) o.project.underlays = [];
   if (!num(o.project.axis, -360, 360)) o.project.axis = 0;
+  if (o.project.directions !== undefined) o.project.directions = (Array.isArray(o.project.directions) ? o.project.directions : []).filter(d => num(d, -360, 360)).slice(0, 12); // further directions for the view cube, degrees
   o.project.restricted = readRestricted(o.project.restricted);
   const site = readSite(o.project.site);
   if (site) o.project.site = site; else delete o.project.site;

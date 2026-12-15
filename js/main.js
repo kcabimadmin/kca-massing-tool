@@ -1586,7 +1586,7 @@ $('vdel').onclick = () => {
 };
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
-makeCube(view, { axis: mainAxis, fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
+makeCube(view, { axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
@@ -1609,6 +1609,7 @@ addEventListener('drop', e => {
 const form = $('fset');
 function fill(r, a = opt.project.axis || 0) {
   form.elements.axis.value = Number(a.toFixed(3));
+  form.elements.others.value = (opt.project.directions || []).join(', '); // further directions, for the view cube
   const v = { ground: r.floorHeights.ground * 1000, typical: r.floorHeights.typical * 1000, h0: r.homeSizes[0], h1: r.homeSizes[1] ?? r.homeSizes[0] };
   for (const k in r.rates) v[k] = r.rates[k] * 100;
   for (const k in v) form.elements[k].value = Number(v[k].toFixed(4));
@@ -1622,6 +1623,7 @@ $('dset').onclose = () => {
   const v = k => Number(form.elements[k].value);
   change(() => {
     opt.project.axis = ((v('axis') % 180) + 180) % 180;
+    opt.project.directions = [...new Set((form.elements.others.value.match(/-?\d+(\.\d+)?/g) || []).map(x => Math.round((((+x % 180) + 180) % 180) * 1000) / 1000))].slice(0, 12);
     opt.project.rules = {
       floorHeights: { ground: v('ground') / 1000, typical: v('typical') / 1000 },
       rates: { gia: v('gia') / 100, niaResidential: v('niaResidential') / 100, niaResidentialGround: v('niaResidentialGround') / 100, niaOther: v('niaOther') / 100 },

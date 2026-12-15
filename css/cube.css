@@ -7,4 +7,12 @@
 #chome svg { width: 16px; height: 16px; display: block; }
 #cmenu { position: absolute; display: flex; flex-direction: column; min-width: 180px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.15); z-index: 5; transform: translateX(-60%); }
 #cmenu[hidden] { display: none; }
+#cmenu.up { transform: translateX(-100%); }
+#fset input[name=others] { width: 120px; }
+#cmenu button.on::before { content: '\2713\00a0'; }
+#cmenu button:not(.on) { padding-left: 22px; }
+#cmenu button:disabled { color: var(--soft); cursor: default; }
+#calign { position: absolute; right: 2px; bottom: 2px; width: 24px; height: 24px; padding: 3px; border-radius: 5px; color: var(--soft); background: rgba(255,255,255,.85); }
+#calign:hover { color: var(--on); }
+#calign svg { width: 16px; height: 16px; display: block; }
 #cmenu button { border: 0; text-align: left; padding: 6px 10px; }
