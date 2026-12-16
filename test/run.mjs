@@ -12,6 +12,8 @@ import * as TY from '../js/types.js';
 import * as ST from '../js/site.js';
 import * as GE from '../js/geo.js';
 import * as SU from '../js/sun.js';
+import * as HO from '../js/hours.js';
+import * as SP from '../js/sunpos.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -399,5 +401,29 @@ test('location and sun', () => {
   assert.deepEqual(SU.locate(null, [530000, 180400]).from, 'grid'); assert.equal(SU.locate(null, [10, 10]), null); assert.equal(SU.locate({ lat: 40, lon: -3, north: 0, zone: 'Europe/Madrid' }, null).zone, 'Europe/Madrid');
   const o = M.newOption(); o.project.location = { lat: 51.5, lon: -0.1, north: 1.5, zone: 'Europe/London' }; assert.deepEqual(M.readOption(JSON.stringify(o)).project.location, o.project.location);
   o.project.location = { lat: 95, lon: 0 }; assert.equal(M.readOption(JSON.stringify(o)).project.location, undefined); // what cannot be read is left out
+});
+test('sun hours', () => {
+  const box = (x0, y0, x1, y1, z0, z1) => { // a closed box as triangles, faces outwards
+    const v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+    const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    return Float32Array.from(f.flatMap(t => t.flatMap(i => v[i])));
+  };
+  const tall = box(0, 0, 10, 10, 0, 30), low = box(0, -30, 10, -20, 0, 6), top = box(2, 2, 8, 8, 30, 40);
+  const ground = HO.groundGrid([[-20, -40], [30, -40], [30, 30], [-20, 30]], 2);
+  const { cells, bvh, pts } = HO.makeCells([{ b: 0, tri: tall }, { b: 1, tri: low }, { b: 2, tri: top }], ground, 0, 2, 2);
+  assert.ok(!cells.some(c => c.kind === 3 && c.c[0] > 0 && c.c[0] < 10 && c.c[1] > 0 && c.c[1] < 10)); // no ground inside a building
+  assert.ok(cells.some(c => c.kind === 4 && c.obj === 0)); // the roof under the volume on top is not counted
+  const loc = { lat: 51.5, lon: -0.13, north: 0, tz: 0 }, suns = SP.sunVectors(loc, 3, 21, 0, 24, HO.STEP);
+  const hours = Float32Array.from(SP.castAll(bvh, pts, suns.map(s => s.vec)), c => c / HO.STEP);
+  const at = (obj, kind, test) => cells.map((c, i) => [c, hours[i]]).filter(([c]) => c.obj === obj && c.kind === kind && test(c));
+  const south = at(0, 0, c => c.n[1] < -0.9 && c.c[2] > 10), north = at(0, 0, c => c.n[1] > 0.9);
+  assert.ok(south.every(([, h]) => h > 8)); // the south face above the low block: most of the day
+  assert.ok(north.every(([, h]) => h < 1)); // the north face on 21 March: none
+  assert.ok(at(1, 1, () => true).every(([, h]) => h > 11.5)); // the low block's roof, south of the tower: all day
+  const behind = at(-1, 3, c => c.c[0] > 2 && c.c[0] < 8 && c.c[1] > 10 && c.c[1] < 14), open = at(-1, 3, c => c.c[0] < -12 && c.c[1] < -32);
+  assert.ok(behind.length && open.length && behind.every(([, h]) => h < 6) && open.every(([, h]) => h > 11.5)); // ground just north of the tower: only early and late sun
+  const f = HO.summarise(cells, hours, 2, 3);
+  assert.ok(f.ground.a > 0 && f.ground.pct > 50 && f.ground.pct <= 100 && HO.summarise(cells, hours, 6, 3).ground.pct < 100); near(f.facades.a, f.per[0].a + f.per[1].a + f.per[2].a, 1e-6);
+  near(f.per[1].a, 2 * (10 + 10) * 6, 1); // the facades of the low block, 480 m²
 });
 console.log(`${n} tests passed`);

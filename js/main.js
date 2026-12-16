@@ -9,6 +9,7 @@ import { makePin } from './pin.js';
 import { makeTypes } from './types.js';
 import { makeCube, fly } from './cube.js';
 import { makeSun } from './sun.js';
+import { makeHours } from './hours.js';
 import { fromBng, isBng, zoneOk } from './geo.js';
 
 const $ = id => document.getElementById(id);
@@ -32,7 +33,7 @@ let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; wai
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
-let sun = { refresh() { }, north: () => 0 }; // made further down, with the view cube
+let sun = { refresh() { }, north: () => 0 }, hours = { refresh() { }, under() { } }; // made further down, with the view cube
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
@@ -54,7 +55,7 @@ const site = makeSite({
   locked: o => pin.lock(o) && pin.say('The site boundary'), panel: $('slist'), figs: $('figs'),
 });
 let siting = false; // the Draw tool is drawing the site boundary
-view.under = () => { site.under(); restrict.under(); }; view.ground3d = T => { restrict.build3d(T); site.build3d(T); };
+view.under = () => { hours.under(); site.under(); restrict.under(); }; view.ground3d = T => { restrict.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
@@ -150,7 +151,7 @@ function refresh() {
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
   if (isWhole()) tier = find(sel).tiers[0].id; // the base, which carries everything on it
   view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); setAxis(mainAxis()); turnPlan();
-  sun.refresh(); // the location may have changed (Settings, undo)
+  sun.refresh(); hours.refresh(); // the location may have changed (Settings, undo); is the sun hours result still this option's?
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
@@ -1619,6 +1620,7 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
+hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, stage: $('stage'), panel: $('hours'), toast }); // sun hours (hours.js)
 makeCube(view, { north: () => sun.north(), axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');

@@ -6,7 +6,7 @@ const FILES = ['./', 'icon.svg', 'css/app.css', 'js/main.js', 'js/view.js', 'js/
 FILES.push('js/pin.js');
 FILES.push('js/site.js');
 FILES.push('js/cube.js', 'css/cube.css');
-FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js');
+FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js', 'js/hours.js', 'js/sunw.js');
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

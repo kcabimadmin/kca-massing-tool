@@ -44,6 +44,12 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #sunbar .seg button { padding: 3px 9px; } #sunbar > button { padding: 3px 9px; }
 #sday { width: 52px; } #stime { width: 220px; accent-color: #d99a00; padding: 0; border: 0; }
 #sclock { min-width: 72px; font-variant-numeric: tabular-nums; } #snote { color: var(--soft); }
+.hrow { display: flex; align-items: center; gap: 6px; margin: 0 0 7px; flex-wrap: wrap; } .hrow input[type=number] { text-align: right; } .hrow .hday { padding: 3px 7px; }
+#hours .note { margin: 4px 0 8px; } #hres .homes { flex-wrap: wrap; gap: 8px 20px; } #hres small { display: block; }
+.okt { color: #15803d; } .warnt { color: #b45309; } .hbtns { display: flex; gap: 6px; }
+#hlegend { position: absolute; left: 12px; bottom: 42px; width: 260px; padding: 8px 12px 6px; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+#hlegend small { color: var(--soft); } .hbar { height: 12px; border-radius: 2px; margin: 6px 0 2px; }
+.hticks { position: relative; height: 16px; margin: 0 4px; color: var(--soft); font-variant-numeric: tabular-nums; } .hticks span { position: absolute; transform: translateX(-50%); }
 #lens { position: absolute; right: 12px; top: 12px; }
 #lens button { padding: 4px 12px; }
 .way { display: flex; gap: 8px; align-items: flex-start; justify-content: flex-start; margin: 10px 0; }

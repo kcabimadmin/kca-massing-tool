@@ -225,7 +225,7 @@ export class View {
   }
 
   static wipe(group) {
-    group.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); });
+    group.traverse(o => { if (!o.userData.keep) { o.geometry?.dispose(); o.material?.dispose?.(); } }); // keep: drawn again next time (sun hours)
     group.clear();
   }
 
@@ -386,13 +386,8 @@ export class View {
         const l = lv.get(t.id), sel = b.id === this.sel || this.also.includes(b.id);
         let p = t.outline.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]);
         if (signedArea(p) < 0) p = p.reverse();
-        const loc = r => r.map(q => [q[0] - this.o[0], q[1] - this.o[1]]), cs = courtsOf(t).map(z => loc(z.points)), depth = l.to - l.from;
-        let g;
-        if (!cs.length || cleanCourts(t)) {
-          const s = new T.Shape(p.map(q => new T.Vector2(q[0], q[1])));
-          for (const c of cs) s.holes.push(new T.Path((signedArea(c) > 0 ? [...c].reverse() : c).map(q => new T.Vector2(q[0], q[1])))); // a hole runs the other way round
-          g = new T.ExtrudeGeometry(s, { depth, bevelEnabled: false });
-        } else g = View.join(solidPieces(t).map(q => { const r = loc(q); return new T.ExtrudeGeometry(new T.Shape((signedArea(r) < 0 ? r.reverse() : r).map(v => new T.Vector2(v[0], v[1]))), { depth, bevelEnabled: false }); })); // a courtyard past the edge: the pieces left
+        const cs = courtsOf(t).map(z => z.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]));
+        const g = View.solid(t, l, this.o);
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
@@ -419,6 +414,7 @@ export class View {
       }
     }
     this.shade();
+    this.over3d?.(T); // sun hours colours (hours.js)
   }
   // Shadows: solid volumes cast and take them, and a clear ground under everything shows them
   shade() {
@@ -640,6 +636,18 @@ export class View {
         g.restore();
       }
     }
+  }
+  // The solid of a volume with its courtyards, around the local origin o, from its floor (0) to its top
+  static solid(t, l, o) {
+    const loc = r => r.map(q => [q[0] - o[0], q[1] - o[1]]), cs = courtsOf(t).map(z => loc(z.points)), depth = l.to - l.from;
+    let p = loc(t.outline.points);
+    if (signedArea(p) < 0) p = p.reverse();
+    if (!cs.length || cleanCourts(t)) {
+      const s = new T.Shape(p.map(q => new T.Vector2(q[0], q[1])));
+      for (const c of cs) s.holes.push(new T.Path((signedArea(c) > 0 ? [...c].reverse() : c).map(q => new T.Vector2(q[0], q[1])))); // a hole runs the other way round
+      return new T.ExtrudeGeometry(s, { depth, bevelEnabled: false });
+    }
+    return View.join(solidPieces(t).map(q => { const r = loc(q); return new T.ExtrudeGeometry(new T.Shape((signedArea(r) < 0 ? r.reverse() : r).map(v => new T.Vector2(v[0], v[1]))), { depth, bevelEnabled: false }); })); // a courtyard past the edge: the pieces left
   }
   // Extrusions in one geometry, for one mesh: they have no index, so their arrays follow on
   static join(list) {
