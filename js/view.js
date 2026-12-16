@@ -142,6 +142,7 @@ export class View {
   fit(b) {
     if (!b || !Number.isFinite(b[0] + b[1] + b[2] + b[3])) b = [this.o[0] - 100, this.o[1] - 100, this.o[0] + 100, this.o[1] + 100];
     const w = Math.max(b[2] - b[0], 10), h = Math.max(b[3] - b[1], 10), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    const look = this.mode === '3d' && this.placed && this.cam.position.clone().sub(this.orbit.target).normalize(); // in 3D, Fit keeps the direction the camera looks from, as in Revit
     this.near(c);
     if (this.mode === 'plan') { const k = Math.abs(Math.cos(this.rot)), q = Math.abs(Math.sin(this.rot)); this.c = c; this.s = Math.min(this.w / (w * k + h * q), this.h / (w * q + h * k)) * 0.88; } // the box as it lies on the turned plan
     else {
@@ -151,7 +152,7 @@ export class View {
       this.half = r; this.axo.zoom = 1;
       const t = new T.Vector3(c[0] - this.o[0], c[1] - this.o[1], top / 2);
       this.orbit.target.copy(t);
-      this.cam.position.copy(t).add((iso ? new T.Vector3(-1, -1, 1) : new T.Vector3(-0.55, -0.75, 0.6)).normalize()
+      this.cam.position.copy(t).add((look && look.lengthSq() > 0.5 ? look : iso ? new T.Vector3(-1, -1, 1) : new T.Vector3(-0.55, -0.75, 0.6)).normalize()
         .multiplyScalar(iso ? FAR : r / Math.sin(Math.PI / 9)));
       this.lens();
       this.orbit.update();
