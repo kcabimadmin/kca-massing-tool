@@ -56,6 +56,12 @@ test('annotations in plan', () => {
   assert.deepEqual(M.readOption(JSON.stringify(o)).notes.map(n => n.id), ['n1', 'n2', 'n3']); // what cannot be read is left out
   delete o.notes; assert.deepEqual(M.readOption(JSON.stringify(o)).notes, []); // files from before annotations
 });
+test('pick lines: the angle where they would meet, or the distance when parallel', () => {
+  const k = NT.pickLines([0, 0], 0, [10, 2], Math.atan2(1, 10)); // nearly parallel, meeting far to the left
+  near(k.c[0], -10); near(k.c[1], 0);
+  const p = NT.pickLines([0, 0], 0, [5, 3], Math.PI); assert.ok(p.par); near(NT.dimLine({ ...p.par, at: [2, 1] }).len, 3);
+  assert.equal(NT.pickLines([0, 0], 0, [5, 0], 0), null); // the same line
+});
 test('reference lines', () => {
   const q = NT.squareTo([E, N], [E + 10, N + 3], 0); near(q[0], E + 10); near(q[1], N); const r = NT.squareTo([E, N], [E + 2, N + 9], Math.PI / 4); near(r[0] - E, r[1] - N); near(r[0] - E, 5.5); // along a main direction of 45°
   const o = M.newOption(); o.buildings = [{ id: 'A', name: 'A', base: 0, tiers: [{ ...M.newTier(rect(E, N, 10, 10), 3, 'retail'), id: 'tA' }] }];

@@ -2,7 +2,8 @@
 // the option (opt.notes, real coordinates in metres) and only shown in plan for now. Ends put on a building
 // follow it (followNotes); text does not.
 //   dim   - a, b: the points measured; u: the direction measured along; at: a point on the dimension line
-//   angle - c: the vertex; a0: where the arc starts and sweep: how far it turns anticlockwise (radians); r: its radius
+//   angle - c: the vertex; a0: where the arc starts and sweep: how far it turns anticlockwise (radians); r: its radius;
+//           s: when two lines were picked, a point on each, where its side starts (the vertex may be far off)
 //   text  - p: its middle; s: the words
 //   line  - a, b: its ends. A reference line, as Revit's reference planes: buildings catch it
 import { dist, unit, segDist } from './geom.js';
@@ -20,6 +21,7 @@ const add = (p, u, k = 1) => [p[0] + u[0] * k, p[1] + u[1] * k];
 const wrap = a => ((a % TAU) + TAU) % TAU;
 const clean = u => u.map(v => (Math.abs(v) < 1e-12 ? 0 : v));
 const polar = a => [Math.cos(a), Math.sin(a)];
+const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 
 // ---------- geometry, kept apart so it can be tested ----------
 // The ends of the dimension line and the length measured
@@ -49,6 +51,18 @@ export function angleAt(c, d1, d2, q) {
 export function squareTo(a, w, axis) {
   const x = clean(polar(axis)), y = [-x[1], x[0]], d = sub(w, a), u = Math.abs(dot(d, x)) >= Math.abs(dot(d, y)) ? x : y;
   return add(a, u, dot(d, u));
+}
+// Two lines picked as in Revit, each by a point on it and its direction (radians). Slanted: where they meet,
+// even far beyond their ends, for an angle. Parallel (within a hundredth of a degree): the distance between
+// them, as a dimension from p1 square to the other. Null when they are the same line.
+export function pickLines(p1, a1, p2, a2) {
+  const u1 = polar(a1), u2 = polar(a2), x = u1[0] * u2[1] - u1[1] * u2[0], d = sub(p2, p1);
+  if (Math.abs(x) < 2e-4) {
+    const n = [-u1[1], u1[0]], k = dot(d, n);
+    return Math.abs(k) < 0.0005 ? null : { par: { a: p1, b: add(p1, n, k), u: n } };
+  }
+  const t = (d[0] * u2[1] - d[1] * u2[0]) / x;
+  return { c: add(p1, u1, t), d: [a1, a2] };
 }
 export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}°`;
 // Two directions that are not the same line, from the angles of the lines met at a corner
@@ -142,7 +156,7 @@ export function readNotes(list) {
   return (Array.isArray(list) ? list : []).filter(x => typeof x?.id === 'string' && (
     x.type === 'dim' ? p(x.a) && p(x.b) && p(x.u) && Math.abs(Math.hypot(...x.u) - 1) < 1e-6 && p(x.at)
     : x.type === 'line' ? p(x.a) && p(x.b) && dist(x.a, x.b) > 1e-4
-    : x.type === 'angle' ? p(x.c) && n(x.a0, -10, 10) && n(x.sweep, 1e-6, Math.PI) && n(x.r, 1e-4, 1e7)
+    : x.type === 'angle' ? p(x.c) && n(x.a0, -10, 10) && n(x.sweep, 1e-6, Math.PI) && n(x.r, 1e-4, 1e7) && (x.s === undefined || (Array.isArray(x.s) && x.s.length === 2 && x.s.every(p)))
     : x.type === 'text' && p(x.p) && typeof x.s === 'string' && !!x.s.trim() && x.s.length <= 500));
 }
 
@@ -151,6 +165,7 @@ export function readNotes(list) {
 export function makeNotes(ctx) {
   const { view } = ctx;
   let tool = null, pts = [], rays = null, cur = null, snap = null, square = false;
+  let pick = null, par = null; // the first line picked for an angle, { p, a }; two parallel lines picked, as a dimension to place
   let sel = null, hot = null, drag = null, editing = null;
   let shown = localStorage.getItem('kca-notes') !== '0';
   const list = () => (ctx.opt().notes ??= []);
@@ -192,7 +207,10 @@ export function makeNotes(ctx) {
   function drawAngle(n, col) {
     const g = view.g, { c, at, s } = angleText(n), arc = Array.from({ length: 41 }, (_, i) => S(add(n.c, polar(n.a0 + n.sweep * i / 40), n.r)));
     g.strokeStyle = col;
-    for (const e of [arc[0], arc[40]]) if (dist(c, e) > 6) { const u = unit(c, e); line(add(c, u, 3), add(e, u, 5)); } // the two sides, out to the arc
+    for (const [e, a] of [[arc[0], n.a0], [arc[40], n.a0 + n.sweep]]) { // the two sides, out to the arc: from the vertex, or from the point picked on each line
+      const o = n.s ? S(n.s.reduce((x, y) => (Math.abs(cross(polar(a), sub(x, n.c))) <= Math.abs(cross(polar(a), sub(y, n.c))) ? x : y))) : c;
+      if (dist(o, e) > 6) { const u = unit(o, e); line(add(o, u, 3), add(e, u, 5)); }
+    }
     g.lineWidth = 1; g.beginPath(); g.moveTo(...arc[0]); for (const q of arc.slice(1)) g.lineTo(...q); g.stroke();
     for (const [e, f] of [[arc[0], arc[1]], [arc[40], arc[39]]]) if (dist(e, f) > 0.01) tick(e, unit(f, e));
     view.text(s, ...at, { size: 12, colour: col });
@@ -227,11 +245,14 @@ export function makeNotes(ctx) {
       drawLine({ a: pts[0], b: cur }, ON, false);
       if (dist(S(pts[0]), S(cur)) > 40) view.text(fmtMm(dist(pts[0], cur)), ...add(S(pts[0]), sub(S(cur), S(pts[0])), 0.5), { size: 12, colour: ON });
     }
+    const guide = (p, a) => { const u = view.dir(p, polar(a)), c = S(p); g.strokeStyle = 'rgba(29,78,216,.45)'; line(add(c, u, -3000), add(c, u, 3000), 1, [6, 4]); };
     if (tool === 'angle' && cur) {
-      if (rays) {
-        for (const a of rays.d) { const u = view.dir(rays.c, polar(a)), c = S(rays.c); g.strokeStyle = 'rgba(29,78,216,.45)'; line(add(c, u, -3000), add(c, u, 3000), 1, [6, 4]); }
+      if (par) drawDim({ ...par, at: cur }, ON);
+      else if (pick) guide(pick.p, pick.a);
+      else if (rays) {
+        rays.d.forEach((a, i) => guide(rays.s ? rays.s[i] : rays.c, a)); // through the lines picked: where they meet may be far off
         const n = angleAt(rays.c, ...rays.d, cur);
-        if (n) drawAngle({ c: rays.c, ...n }, ON);
+        if (n) drawAngle({ c: rays.c, ...n, s: rays.s }, ON);
       } else if (pts.length) { for (const q of [...pts.slice(1), cur]) line(S(pts[0]), S(q), 1.5, [6, 4]); }
     }
   }
@@ -267,7 +288,7 @@ export function makeNotes(ctx) {
   // ---------- placing ----------
   function track(m, sh) {
     square = sh;
-    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || (tool === 'angle' && !rays);
+    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || (tool === 'angle' && !rays && !par);
     snap = point ? ctx.catchAt(w) : null;
     if (tool === 'line' && pts.length && (ctx.ortho ? ctx.ortho() : sh)) { // Ortho, as in Draw (Shift turns it round): along the main direction or across it, up to what was caught
       cur = squareTo(pts[0], snap ? snap.p : w, ctx.axis());
@@ -304,15 +325,25 @@ export function makeNotes(ctx) {
       pts = []; snap = null; make(n);
       return;
     }
+    if (par) { const n = { type: 'dim', ...par, at: cur }; par = null; snap = null; make(n); return; }
     if (rays) {
       const n = angleAt(rays.c, ...rays.d, cur);
       if (!n) return;
-      const c = rays.c; rays = null; make({ type: 'angle', c, ...n });
+      const { c, s } = rays; rays = null; make({ type: 'angle', c, ...n, ...(s && { s }) });
       return;
+    }
+    if (pick) { // the second line, as in Revit: they need not meet
+      if (!snap?.angles?.length) return ctx.toast('Click a second line: a side, a reference line or a line of the underlay.');
+      const a = snap.angles.find(x => Math.abs(Math.sin(x - pick.a)) > 1e-6) ?? snap.angles[0]; // at a corner, the side that is not the first line
+      const r = pickLines(pick.p, pick.a, cur, a);
+      if (!r) return ctx.toast('That is the same line. Click another one.');
+      if (r.par) par = r.par; else rays = { c: r.c, d: r.d, s: [pick.p, cur] };
+      pick = null; return redraw();
     }
     if (!pts.length) {
       const two = snap?.kind === 'Corner' && twoLines(snap.angles);
       if (two) { rays = { c: cur, d: two }; return redraw(); } // a corner where two lines meet: straight to the arc
+      if (snap?.angles?.length) { pick = { p: cur, a: snap.angles[0] }; return redraw(); } // a line: pick a second one
       pts = [cur]; return redraw();
     }
     if (dist(pts[pts.length - 1], cur) < 0.0005 || dist(pts[0], cur) < 0.0005) return;
@@ -400,19 +431,19 @@ export function makeNotes(ctx) {
     get shown() { return shown; },
     get sel() { return sel; },
     setTool(t) {
-      tool = t; pts = []; rays = null; cur = null; snap = null;
+      tool = t; pts = []; rays = null; pick = null; par = null; cur = null; snap = null;
       if (t && !shown) this.toggle();
       if (t) sel = null;
       redraw();
     },
     toggle() { shown = !shown; localStorage.setItem('kca-notes', shown ? '1' : '0'); if (!shown) { sel = null; hot = null; } redraw(); },
-    busy: () => !!(pts.length || rays || drag || editing),
+    busy: () => !!(pts.length || rays || pick || par || drag || editing),
     down, move, up,
     hover(m) { const h = drag ? hot : hit(m); if (h !== hot) { hot = h; redraw(); } return !!h; },
     dbl(m) { const id = hit(m), n = id && find(id); if (n?.type !== 'text') return false; sel = id; startEdit(id); return true; },
     esc() {
       if (drag) { stopDrag(); return true; }
-      if (pts.length || rays) { pts = []; rays = null; redraw(); return true; }
+      if (pts.length || rays || pick || par) { pts = []; rays = null; pick = null; par = null; redraw(); return true; }
       if (sel && !tool) { sel = null; redraw(); return true; }
       return false;
     },
@@ -428,13 +459,15 @@ export function makeNotes(ctx) {
     drop() { if (sel) { sel = null; redraw(); } },
     // The reference lines, for the buildings to catch while they are shown; skip: ids to leave out
     segs(skip) { return shown ? list().filter(n => n.type === 'line' && !skip?.has(n.id)).map(n => [n.a, n.b]) : []; },
-    cancel() { pts = []; rays = null; drag = null; endEdit(false); },
+    cancel() { pts = []; rays = null; pick = null; par = null; drag = null; endEdit(false); },
     hint() {
       if (editing) return 'Type the note, then Enter. Esc cancels.';
       if (tool === 'dim') return !pts.length ? 'Click the first point to measure from. It catches corners, midpoints and lines.' : pts.length === 1 ? 'Click the second point.'
         : 'Click where the dimension line goes. Hold Shift to measure along the main direction or square to it.';
-      if (tool === 'angle') return rays ? 'Click where the arc goes. The side you click on picks which of the four angles is measured.'
-        : !pts.length ? 'Click a corner where two lines meet. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
+      if (tool === 'angle') return par ? 'The two lines are parallel: click where the dimension of the distance between them goes.'
+        : rays ? 'Click where the arc goes. The side you click on picks which of the four angles is measured.'
+        : pick ? 'Click a second line. It need not meet the first: the angle is measured where they would cross.'
+        : !pts.length ? 'Click a corner where two lines meet, or pick two lines, as in Revit. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
       if (tool === 'line') return !pts.length ? 'Click where the reference line starts. It catches corners, midpoints and lines.'
         : ctx.ortho?.() ? 'Click where it ends. Ortho keeps it along the main direction or square to it; hold Shift, or F8, for any angle.'
         : 'Click where it ends. Hold Shift to keep it along the main direction or square to it. Buildings catch these lines.';
