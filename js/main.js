@@ -1744,6 +1744,17 @@ $('nshow').onclick = () => { notes.toggle(); $('nshow').setAttribute('aria-press
 $('nshow').setAttribute('aria-pressed', notes.shown);
 $('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
+{ // a double click of the wheel fits everything, as in Revit, in plan and 3D, keeping the direction
+  let last = null, down = null;
+  $('stage').addEventListener('pointerdown', e => { if (e.button === 1) down = [e.clientX, e.clientY]; }, true);
+  $('stage').addEventListener('pointerup', e => {
+    if (e.button !== 1 || !down) return;
+    const still = Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5, now = performance.now(); down = null;
+    if (!still) { last = null; return; }
+    if (last && now - last.t < 450 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 8) { last = null; view.fit(box(true)); }
+    else last = { t: now, x: e.clientX, y: e.clientY };
+  }, true);
+}
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
 $('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadFiles(f); };
 // DXF files are underlays; images and PDFs go under the plan to trace over
