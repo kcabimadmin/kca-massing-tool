@@ -61,6 +61,11 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
 
 aside { width: 330px; overflow-y: auto; border-left: 1px solid var(--line); }
+aside.wide { width: 470px; } /* room for the sun hours columns in Buildings */
+#list th { padding-left: 8px; white-space: nowrap; } #list th:first-child { padding-left: 0; }
+#list .sunc { background: #fff4dc; color: #8a5300; } #list th.sunc { color: #a86a10; } #list tr.sel .sunc { background: #f1e6cf; }
+#list .sunold .sunc { color: #a9a39a; background: #f6f3ee; } /* out of date: the option changed after the calculation */
+.hauto { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--soft); margin: 4px 0 2px; }
 aside section { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 aside table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 aside th { font-weight: 400; color: var(--soft); text-align: right; padding: 2px 0 4px; }

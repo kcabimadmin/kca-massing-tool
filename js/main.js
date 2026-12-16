@@ -377,11 +377,18 @@ function list() {
   const hit = new Map([...M.tooClose(opt.buildings).map(x => [x, 'Closer to another building than the clearance']), ...M.overlaps(opt.buildings).map(x => [x, 'Overlaps another building'])].flatMap(([x, s]) => [[x.a.id, s], [x.b.id, s]]));
   for (const c of restrict.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, `Inside ${c.r.name}`);
   for (const c of site.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, 'Outside the site boundary');
-  const t = el('table', {}, el('tr', {}, ...['Name', 'Storeys', 'GEA m²'].map(x => el('th', { textContent: x }))));
+  const sunH = hours.perBuilding?.() ?? null, h0 = rules().homeSizes[0], ht = x => `${num(x.thr)} h`; // sun hours per building, from the last calculation (hours.js)
+  const head = [['Name'], ['Storeys'], ['GEA m²'], ['Homes', `Homes at ${h0} m² NIA, as in Figures`]];
+  const sunHead = sunH ? [['☀ Facade m²', 'Sun hours: area of facade (vertical faces) not against another volume'], [`≥ ${ht(sunH)}`, `Sun hours: share of that facade with at least ${ht(sunH)} of direct sun, ${sunH.label}`], ['Mean h', `Sun hours: mean hours of direct sun on that facade, ${sunH.label}`]] : [];
+  const t = el('table', { className: sunH ? 'withsun' + (sunH.stale ? ' sunold' : '') : '' }, el('tr', {}, ...head.map(([x, tip]) => el('th', { textContent: x, title: tip || '' })),
+    ...sunHead.map(([x, tip]) => el('th', { className: 'sunc', textContent: x, title: tip + (sunH.stale ? '. Out of date: the option changed after the calculation' : '') }))));
+  document.querySelector('aside').classList.toggle('wide', !!sunH);
   for (const b of opt.buildings) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
     const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: hit.get(b.id) })] : [])), el('td', { textContent: M.storeysOf(b) }),
-      el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }));
+      el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }),
+      el('td', { textContent: (n => n >= 0.5 ? num(n) : '–')(M.figures([b], rules()).homes[0].n) }));
+    if (sunH) { const p = sunH.by.get(b.id); r.append(...(p?.a ? [num(p.a), `${num(p.pct)} %`, p.mean.toFixed(1)] : ['–', '–', '–']).map(x => el('td', { className: 'sunc', textContent: x }))); }
     if (b.pinned) r.firstChild.append(pinMark());
     r.onclick = e => (e.shiftKey ? toggleSel(b.id) : select(b.id));
     t.append(r);
@@ -1622,7 +1629,7 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
-hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, stage: $('stage'), panel: $('hours'), toast }); // sun hours (hours.js)
+hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, stage: $('stage'), panel: $('hours'), toast, changed: () => list() }); // sun hours (hours.js); its per-building figures go in Buildings
 makeCube(view, { north: () => sun.north(), axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');

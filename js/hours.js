@@ -52,9 +52,9 @@ export function summarise(cells, hours, thr, nb) {
 // opts: opt(), rules(), location() or null, solid(t, levels, origin) a three.js geometry, stage, panel, toast(text)
 export function makeHours(view, opts) {
   const $ = id => document.getElementById(id), el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-  let s = { month: 3, day: 21, h0: 0, h1: 24, thr: 2, grid: 2 };
+  let s = { month: 3, day: 21, h0: 0, h1: 24, thr: 2, grid: 2, auto: true };
   try { s = { ...s, ...JSON.parse(localStorage.getItem('kca-hours')) }; } catch { }
-  let res = null, shown = true, stale = false, busy = false, mesh = null;
+  let res = null, shown = false, stale = false, busy = false, mesh = null, timer = 0, failed = null;
   const nf = (x, d = 0) => x.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
 
   // --- the panel ---
@@ -62,24 +62,26 @@ export function makeHours(view, opts) {
   const num = (k, w, step, min, max, label) => { const i = el('input', { type: 'number', step, min, max, 'aria-label': label }); i.style.width = w; i.dataset.k = k; return i; };
   const h0 = num('h0', '42px', 1, 0, 24, 'From hour'), h1 = num('h1', '42px', 1, 0, 24, 'To hour'), thr = num('thr', '46px', 0.25, 0, 24, 'Threshold in hours'), grid = num('grid', '72px', 250, 500, 10000, 'Grid in millimetres');
   const go = el('button', { className: 'main', textContent: 'Calculate' }), out = el('div', { id: 'hres' });
+  const auto = el('input', { type: 'checkbox', id: 'hauto' }), autoL = el('label', { className: 'hauto', title: 'Works the sun hours out again in the background a second after each change, so the figures in Buildings stay up to date. Turns itself off if a calculation takes more than 2 seconds' }, auto, ' Auto: recalculate after each change');
   const rows = [
     el('div', { className: 'hrow' }, el('span', { textContent: 'Day' }), month, day, ...[[3, 21, '21 Mar'], [6, 21, '21 Jun'], [12, 21, '21 Dec']].map(([m, d, t]) => { const b = el('button', { textContent: t, className: 'hday' }); b.onclick = () => { s.month = m; s.day = d; put(); keep(); }; return b; })),
     el('div', { className: 'hrow' }, el('span', { textContent: 'From' }), h0, el('span', { textContent: 'to' }), h1, el('span', { textContent: 'h' }), el('span', { className: 'fill' }), el('span', { textContent: 'Target' }), thr, el('span', { textContent: 'h' })),
     el('div', { className: 'hrow' }, el('span', { textContent: 'Grid' }), grid, el('span', { textContent: 'mm' }), el('span', { className: 'fill' }), go),
+    autoL,
   ];
   opts.panel.replaceChildren(...rows, el('p', { className: 'note', textContent: '0 to 24 is the whole day; steps of 15 minutes, local clock. BRE 209 checks open space on 21 March: at least half of it with 2 hours of sun.' }), out);
   function put() {
-    month.value = s.month; day.value = s.day; h0.value = s.h0; h1.value = s.h1; thr.value = s.thr; grid.value = Math.round(s.grid * 1000);
+    auto.checked = s.auto; month.value = s.month; day.value = s.day; h0.value = s.h0; h1.value = s.h1; thr.value = s.thr; grid.value = Math.round(s.grid * 1000);
     for (const b of opts.panel.querySelectorAll('.hday')) b.setAttribute('aria-pressed', b.textContent === `${s.day} ${MONTHS[s.month - 1].slice(0, 3)}`);
   }
   const keep = () => { try { localStorage.setItem('kca-hours', JSON.stringify(s)); } catch { } };
   const read = () => {
     s.month = +month.value; s.day = Math.min(daysIn(s.month), Math.max(1, Math.round(+day.value) || 1));
     s.h0 = Math.min(24, Math.max(0, +h0.value || 0)); s.h1 = Math.min(24, Math.max(s.h0, +h1.value || 0));
-    s.thr = Math.max(0, +thr.value || 0); s.grid = Math.min(10, Math.max(0.5, (+grid.value || 2000) / 1000));
-    put(); keep(); if (res) results();
+    s.auto = auto.checked; s.thr = Math.max(0, +thr.value || 0); s.grid = Math.min(10, Math.max(0.5, (+grid.value || 2000) / 1000));
+    put(); keep(); if (res) { results(); opts.changed?.(); } later();
   };
-  for (const i of [month, day, h0, h1, thr, grid]) i.onchange = read;
+  for (const i of [month, day, h0, h1, thr, grid, auto]) i.onchange = read;
   opts.panel.addEventListener('keydown', e => e.stopPropagation()); // typing here is not a shortcut of the drawing
   go.onclick = () => run();
   put();
@@ -119,16 +121,17 @@ export function makeHours(view, opts) {
       });
     });
   }
-  async function run() {
+  // quiet: started by Auto, so no messages, and the last figures stay on until the new ones are ready
+  async function run(quiet = false) {
     if (busy) return;
-    read();
-    const o = opts.opt(), rules = opts.rules(), loc = opts.location();
-    if (!o.buildings.length) return opts.toast('Draw some buildings first.');
-    if (!loc) return opts.toast('Set the project location in Settings first: the sun needs to know where the site is.', 6000);
+    if (!quiet) read();
+    const o = opts.opt(), rules = opts.rules(), loc = opts.location(), tell = (m, ms) => { if (!quiet) opts.toast(m, ms); };
+    if (!o.buildings.length) return tell('Draw some buildings first.');
+    if (!loc) return tell('Set the project location in Settings first: the sun needs to know where the site is.', 6000);
     const suns = sunVectors({ lat: loc.lat, lon: loc.lon, north: loc.north || 0, tz: 0 }, s.month, s.day, s.h0, s.h1, STEP, h => utcOffset(loc.zone, s.month, s.day, h));
-    if (!suns.length) return opts.toast('The sun is not up in that period.');
+    if (!suns.length) return tell('The sun is not up in that period.');
     busy = true; go.disabled = true;
-    const say = t => { out.replaceChildren(el('p', { className: 'note', textContent: t })); };
+    const k0 = key(), say = t => { if (!quiet) out.replaceChildren(el('p', { className: 'note', textContent: t })); };
     say('Dividing the faces into a grid…'); await new Promise(r => setTimeout(r, 30));
     try {
       const t0 = performance.now();
@@ -154,13 +157,20 @@ export function makeHours(view, opts) {
       const counts = await cast(bvh, pts, suns.map(x => x.vec), f => say(`Casting rays… ${Math.round(f * 100)} %`));
       const hours = Float32Array.from(counts, c => c / STEP);
       const zn = zoneName(loc.zone, s.month, s.day, 12);
-      res = { cells, hours, org, site: !!site, key: key(), names: o.buildings.map(b => b.name), p: { ...s }, n: suns.length,
+      res = { cells, hours, org, site: !!site, key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
         max: Math.max(1, Math.ceil(suns.length / STEP)), secs: (performance.now() - t0) / 1000,
         label: `${s.day} ${MONTHS[s.month - 1]}, ${String(s.h0).padStart(2, '0')}:00–${String(s.h1).padStart(2, '0')}:00 ${zn}` };
-      stale = false; shown = true; mesh = null;
-      results(); show();
-    } catch (e) { console.error(e); say('Could not calculate: ' + (e.message || e)); }
+      mesh?.geometry.dispose(); mesh?.material.dispose(); mesh = null; stale = key() !== k0; failed = null; if (!quiet) shown = true; // Auto keeps the drawing as it was: colours only when asked // the option may have changed while it ran
+      if (s.auto && res.secs > 2) { s.auto = false; put(); keep(); opts.toast(`Auto is off: this option takes ${nf(res.secs, 1)} s to calculate. Press Calculate when you need the sun hours.`, 7000); }
+      results(); show(); opts.changed?.();
+    } catch (e) { console.error(e); failed = k0; out.replaceChildren(el('p', { className: 'note warnt', textContent: 'Could not calculate: ' + (e.message || e) })); }
     busy = false; go.disabled = false;
+    later();
+  }
+  function later() { // Auto: a second after the last change, if the figures are not this option's
+    clearTimeout(timer);
+    if (!s.auto || !opts.opt().buildings.length || !opts.location() || (res && !stale)) return;
+    timer = setTimeout(() => { if (busy) return later(); if (failed !== key()) run(true); }, 1000);
   }
 
   // --- the figures ---
@@ -171,12 +181,10 @@ export function makeHours(view, opts) {
     const big = el('div', { className: 'homes' });
     if (res.site) big.append(el('div', { title: 'Open ground inside the site boundary, outside the buildings' }, el('b', { textContent: `${nf(f.ground.pct)} %` }), `open space ≥ ${h}`, el('small', { className: f.ground.pct >= 50 ? 'okt' : 'warnt', textContent: f.ground.pct >= 50 ? ' at least half' : ' less than half' })));
     big.append(el('div', {}, el('b', { textContent: `${nf(f.facades.pct)} %` }), `facades ≥ ${h}`), el('div', {}, el('b', { textContent: nf(f.facades.mean, 1) }), 'mean hours, facades'));
-    const tb = el('table', {}, el('tr', {}, ...['Building', 'Facade m²', `≥ ${h}`, 'Mean h'].map(x => el('th', { textContent: x }))));
-    res.names.forEach((n, i) => { const p = f.per[i]; if (p.a) tb.append(el('tr', {}, el('td', { textContent: n }), el('td', { textContent: nf(p.a) }), el('td', { textContent: `${nf(p.pct)} %` }), el('td', { textContent: nf(p.mean, 1) }))); });
     const tog = el('button', { textContent: shown ? 'Hide colours' : 'Show colours', disabled: stale }), clr = el('button', { textContent: 'Clear' });
     tog.onclick = () => { shown = !shown; results(); show(); };
-    clr.onclick = () => { res = null; mesh = null; results(); show(); };
-    out.replaceChildren(head, big, tb, el('p', { className: 'hbtns' }, tog, clr),
+    clr.onclick = () => { res = null; mesh = null; s.auto = false; put(); keep(); results(); show(); opts.changed?.(); };
+    out.replaceChildren(head, big, el('p', { className: 'note', textContent: 'Per building: the ☀ columns in Buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
       el('p', { className: 'note', textContent: (res.site ? '' : 'Draw the site boundary to get the open space figure; the colours on the ground reach 30 m round the buildings. ') + 'Facades are the vertical faces; faces against another volume are grey and not counted. Only the buildings drawn cast shade.' }));
   }
   function show() { drawLegend(); view.setBuildings(view.buildings, view.rules); }
@@ -220,10 +228,15 @@ export function makeHours(view, opts) {
 
   return {
     under,
-    refresh() { // after any change: is the result still for this option?
-      if (!res) return;
-      const was = stale; stale = key() !== res.key;
-      if (was !== stale) { results(); drawLegend(); }
+    refresh() { // after any change: is the result still for this option? With Auto, work it out again
+      if (res) { const was = stale; stale = key() !== res.key; if (was !== stale) { results(); drawLegend(); opts.changed?.(); } }
+      later();
+    },
+    // per building id: facade m², share of it with the target, mean hours; null before a calculation
+    perBuilding() {
+      if (!res) return null;
+      const f = summarise(res.cells, res.hours, res.p.thr, res.ids.length), by = new Map(res.ids.map((id, i) => [id, f.per[i]]));
+      return { by, thr: res.p.thr, stale, label: res.label };
     },
     get result() { return res; },
   };
