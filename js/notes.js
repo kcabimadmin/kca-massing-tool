@@ -1,4 +1,4 @@
-﻿// Annotations in plan, as in Revit: dimensions, angles, text notes and reference lines. They are kept in
+// Annotations in plan, as in Revit: dimensions, angles, text notes and reference lines. They are kept in
 // the option (opt.notes, real coordinates in metres) and only shown in plan for now. Ends put on a building
 // follow it (followNotes); text does not.
 //   dim   - a, b: the points measured; u: the direction measured along; at: a point on the dimension line
@@ -50,7 +50,7 @@ export function squareTo(a, w, axis) {
   const x = clean(polar(axis)), y = [-x[1], x[0]], d = sub(w, a), u = Math.abs(dot(d, x)) >= Math.abs(dot(d, y)) ? x : y;
   return add(a, u, dot(d, u));
 }
-export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}Â°`;
+export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}°`;
 // Two directions that are not the same line, from the angles of the lines met at a corner
 function twoLines(angles) {
   const out = [];
