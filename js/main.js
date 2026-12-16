@@ -42,7 +42,7 @@ let sun = { refresh() { }, north: () => 0 }, hours = { refresh() { }, under() { 
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
-  catchAt: (w, skip) => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r, skip && new Set([skip]))); }, segs: (w, r) => nearSegs(w, r), shift: () => shift,
+  catchAt: (w, skip) => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r, skip && new Set([skip]))); }, segs: (w, r) => nearSegs(w, r), shift: () => shift, ortho: () => ortho(),
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline' };

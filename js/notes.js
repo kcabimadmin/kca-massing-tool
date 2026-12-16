@@ -1,4 +1,4 @@
-// Annotations in plan, as in Revit: dimensions, angles, text notes and reference lines. They are kept in
+﻿// Annotations in plan, as in Revit: dimensions, angles, text notes and reference lines. They are kept in
 // the option (opt.notes, real coordinates in metres) and only shown in plan for now. Ends put on a building
 // follow it (followNotes); text does not.
 //   dim   - a, b: the points measured; u: the direction measured along; at: a point on the dimension line
@@ -50,7 +50,7 @@ export function squareTo(a, w, axis) {
   const x = clean(polar(axis)), y = [-x[1], x[0]], d = sub(w, a), u = Math.abs(dot(d, x)) >= Math.abs(dot(d, y)) ? x : y;
   return add(a, u, dot(d, u));
 }
-export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}°`;
+export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}Â°`;
 // Two directions that are not the same line, from the angles of the lines met at a corner
 function twoLines(angles) {
   const out = [];
@@ -147,7 +147,7 @@ export function readNotes(list) {
 }
 
 // ---------- the tools ----------
-// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w, skipId), segs(w, r), shift(), axis(), deselect(), toast(s), input }
+// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w, skipId), segs(w, r), shift(), ortho(), axis(), deselect(), toast(s), input }
 export function makeNotes(ctx) {
   const { view } = ctx;
   let tool = null, pts = [], rays = null, cur = null, snap = null, square = false;
@@ -269,7 +269,7 @@ export function makeNotes(ctx) {
     square = sh;
     const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || (tool === 'angle' && !rays);
     snap = point ? ctx.catchAt(w) : null;
-    if (tool === 'line' && pts.length && sh) { // square: along the main direction or across it, up to what was caught
+    if (tool === 'line' && pts.length && (ctx.ortho ? ctx.ortho() : sh)) { // Ortho, as in Draw (Shift turns it round): along the main direction or across it, up to what was caught
       cur = squareTo(pts[0], snap ? snap.p : w, ctx.axis());
       if (snap) snap = { ...snap, p: cur, kind: snap.kind === 'Corner' ? 'Level with corner' : snap.kind };
       redraw();
@@ -372,7 +372,7 @@ export function makeNotes(ctx) {
       const k = drag.end, o = k === 'a' ? n.b : n.a;
       snap = ctx.catchAt(w, n.id);
       let q = snap ? snap.p : add(was[k], d);
-      if (ctx.shift?.()) q = squareTo(o, q, ctx.axis());
+      if (ctx.ortho ? ctx.ortho() : ctx.shift?.()) q = squareTo(o, q, ctx.axis());
       if (dist(q, o) >= 0.1) n[k] = q;
     } else if (n.type === 'line') { n.a = add(was.a, d); n.b = add(was.b, d); }
     else if (n.type === 'dim') n.at = add(was.at, d);
@@ -436,10 +436,11 @@ export function makeNotes(ctx) {
       if (tool === 'angle') return rays ? 'Click where the arc goes. The side you click on picks which of the four angles is measured.'
         : !pts.length ? 'Click a corner where two lines meet. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
       if (tool === 'line') return !pts.length ? 'Click where the reference line starts. It catches corners, midpoints and lines.'
+        : ctx.ortho?.() ? 'Click where it ends. Ortho keeps it along the main direction or square to it; hold Shift, or F8, for any angle.'
         : 'Click where it ends. Hold Shift to keep it along the main direction or square to it. Buildings catch these lines.';
       if (tool === 'text') return 'Click where the note goes and type it. Enter finishes; the tool stays on for the next one.';
       const n = sel && find(sel);
-      if (n && plan() && n.type === 'line') return 'Drag the line to move it, or an end to move that end alone (Shift keeps it square). Delete removes it.';
+      if (n && plan() && n.type === 'line') return 'Drag the line to move it, or an end to move that end alone (it keeps to Ortho; Shift turns it round). Delete removes it.';
       if (n && plan()) return n.type === 'text' ? 'Drag the note to move it. Double-click it to change the words. Delete removes it.'
         : n.type === 'dim' ? 'Drag the dimension to move its line. Delete removes it.' : 'Drag the angle to move its arc in or out. Delete removes it.';
       return null;
