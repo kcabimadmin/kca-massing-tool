@@ -7,7 +7,7 @@
 //   05_Data     the figures per volume, CSV
 // Everything but the IFC is truncated: the export origin (orig.js) becomes 0,0,0. Lengths in millimetres in the
 // files that have no units of their own; levels from the tool's 0.
-import clip from '../lib/clip.js';
+import pc from '../lib/clip.js';
 import { ShapeUtils, Vector2 } from '../lib/three.core.js';
 import { USES, useOf, tierLevels, zoneShape, zoneBands, levelName, courtsOf, figures } from './model.js';
 import { signedArea, area, innerPoint } from './geom.js';
@@ -34,6 +34,18 @@ function tidy(multi) {
   }
   return out;
 }
+// polygon-clipping fails at British National Grid coordinates ("Unable to complete output ring"): the floats
+// near 500,000 m are too coarse for it. Each operation runs near 0,0 from the first point, on a 0.1 mm grid,
+// then on a 1 mm grid if that still fails, and the result is moved back.
+const shift = (m, b, k) => m.map(p => p.map(r => r.map(q => [Math.round((q[0] - b[0]) * k) / k, Math.round((q[1] - b[1]) * k) / k])));
+const back = (m, b) => m.map(p => p.map(r => r.map(q => [q[0] + b[0], q[1] + b[1]])));
+const op = name => (...ms) => {
+  const b = ms[0][0]?.[0]?.[0] || [0, 0];
+  for (const k of [1e4, 1e3]) {
+    try { return back(pc[name](...ms.map(m => shift(m, b, k))), b); } catch (e) { if (k === 1e3) throw e; }
+  }
+};
+const clip = { union: op('union'), intersection: op('intersection'), difference: op('difference') };
 const netOf = poly => area(poly[0]) - poly.slice(1).reduce((s, r) => s + area(r), 0);
 
 // ---------- volumes ----------

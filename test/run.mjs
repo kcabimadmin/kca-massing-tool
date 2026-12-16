@@ -526,4 +526,16 @@ test('PDF writer: drawing', () => {
   assert.ok(text.includes('/MediaBox [0 0 1190.55 841.89]') && text.includes('/FlateDecode')); // A3 in points, compressed
   n++; console.log('ok  PDF writer: the file');
 }
+test('export: ground floor uses at British National Grid coordinates (polygon-clipping fails there)', () => {
+  let seed = 12345, fails = 0; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 3000; i++) {
+    const a = rnd() * Math.PI, c = Math.cos(a), s = Math.sin(a), W = 20 + rnd() * 40, H = 10 + rnd() * 20;
+    const P = (u, v) => [534370.1379813078 + u * c - v * s, 180647.89253181475 + u * s + v * c];
+    const o = M.newOption(), b = M.newBuilding(o, [P(0, 0), P(W, 0), P(W, H), P(0, H)], 6, 'residential'); o.buildings.push(b);
+    const cut = [0, rnd() * W * 0.3, W * (0.3 + rnd() * 0.3), W * (0.7 + rnd() * 0.3)];
+    for (let z = 0; z < 3; z++) { const d = z === 1 ? H : H * (0.2 + rnd() * 0.6); b.tiers[0].groundZones.push({ id: 'z' + z, type: 'drawn', points: [P(cut[z], 0), P(cut[z + 1], 0), P(cut[z + 1], d), P(cut[z], d)], use: z === 1 ? 'community' : 'retail' }); }
+    try { XP.volumes(o); } catch { fails++; }
+  }
+  assert.equal(fails, 0); // straight on the library, a few of these fail with "Unable to complete output ring"
+});
 console.log(`${n} tests passed`);
