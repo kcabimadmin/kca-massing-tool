@@ -1,1 +1,1 @@
-{ "name": "kca-massing-tool", "private": true, "type": "module", "scripts": { "test": "node test/run.mjs" } }
+{ "name": "kca-massing-tool", "private": true, "type": "module", "scripts": { "test": "node test/run.mjs && node test/imp.mjs" } }

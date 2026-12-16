@@ -92,7 +92,8 @@
     <section><h2>Buildings</h2><div id="list"></div></section>
     <section id="sbox"><h2>Site boundary</h2><div id="slist"></div></section>
     <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
-    <section><h2>Underlays</h2><div id="unders"></div></section>
+    <section id="ibox" hidden><h2>Import checks</h2><div id="ilist"></div></section>
+    <section><h2>Underlays</h2><div id="unders"></div><p class="note">A DXF drawn to the KCA layers builds the masses: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
   </aside>
 </main>
 
@@ -104,6 +105,15 @@
     <option value="0.0254">Inches</option><option value="0.3048">Feet</option></select></label>
   <p id="usize"></p>
   <menu><button value="">Cancel</button><button value="ok" class="main">Load</button></menu>
+</form></dialog>
+
+<dialog id="dimp"><form method="dialog">
+  <h2>Build masses from the plan</h2>
+  <p id="iname"></p>
+  <ul id="iwhat"></ul>
+  <label id="irep" hidden><input type="checkbox" id="irepc" checked> <span id="ireps"></span></label>
+  <p id="inote" class="note"></p>
+  <menu><button value="">Underlay only</button><button value="ok" class="main">Build</button></menu>
 </form></dialog>
 
 <dialog id="djoin"><form method="dialog">

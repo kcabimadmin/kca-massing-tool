@@ -112,13 +112,15 @@ export function parseDxf(text) {
   }
 
   let seg = new Float64Array(1 << 16), ns = 0;
-  const segLayer = [], segColour = [], texts = [];
+  const segLayer = [], segColour = [], segEnt = [], entClosed = [], texts = [];
   let col = 0; // colour of the entity being drawn
+  let ent = -1; // the line, polyline or arc being drawn: the importer (imp.js) takes each one as a whole
+  const start = closed => { entClosed.push(!!closed); ent = entClosed.length - 1; };
   function line(a, b, l) {
     if (!(Number.isFinite(a[0] + a[1] + b[0] + b[1])) || (a[0] === b[0] && a[1] === b[1])) return;
     if (ns * 4 + 4 > seg.length) { const s = new Float64Array(seg.length * 2); s.set(seg); seg = s; }
     seg.set([a[0], a[1], b[0], b[1]], ns * 4);
-    ns++; segLayer.push(l); segColour.push(col); layers[l].count++;
+    ns++; segLayer.push(l); segColour.push(col); segEnt.push(ent); layers[l].count++;
   }
   function path(p, m, l, closed) {
     const q = p.map(v => ap(m, v[0], v[1]));
@@ -187,7 +189,7 @@ export function parseDxf(text) {
       const ocs = ['LWPOLYLINE', 'POLYLINE', 'ARC', 'CIRCLE', 'TEXT', 'ATTRIB', 'INSERT'].includes(e.t);
       const m = ocs && get(e, 230, 1) < 0 ? mul(m0, FLIP) : m0;
       switch (e.t) {
-        case 'LINE': line(ap(m, get(e, 10), get(e, 20)), ap(m, get(e, 11), get(e, 21)), l); break;
+        case 'LINE': start(false); line(ap(m, get(e, 10), get(e, 20)), ap(m, get(e, 11), get(e, 21)), l); break;
         case 'LWPOLYLINE': {
           const v = [];
           e.c.forEach((c, k) => {
@@ -196,6 +198,7 @@ export function parseDxf(text) {
             else if (c === 42 && v.length) v[v.length - 1][2] = parseFloat(e.v[k]);
           });
           const closed = !!(get(e, 70) & 1);
+          start(closed);
           path(bulged(v, closed), m, l, closed);
           break;
         }
@@ -203,14 +206,16 @@ export function parseDxf(text) {
           const f = get(e, 70);
           if (f & 80) { ignored.MESH = (ignored.MESH || 0) + 1; break; }
           const v = e.verts.filter(q => !(get(q, 70) & 16)).map(q => [get(q, 10), get(q, 20), get(q, 42)]);
+          start(f & 1);
           path(bulged(v, !!(f & 1)), m, l, !!(f & 1));
           break;
         }
-        case 'CIRCLE': path(arc(get(e, 10), get(e, 20), get(e, 40), 0, 2 * Math.PI), m, l); break;
+        case 'CIRCLE': start(true); path(arc(get(e, 10), get(e, 20), get(e, 40), 0, 2 * Math.PI), m, l); break;
         case 'ARC': {
           const a = get(e, 50) * RAD;
           let b = get(e, 51) * RAD;
           while (b <= a) b += 2 * Math.PI;
+          start(false);
           path(arc(get(e, 10), get(e, 20), get(e, 40), a, b), m, l);
           break;
         }
@@ -219,11 +224,13 @@ export function parseDxf(text) {
           const a = get(e, 41);
           let b = get(e, 42, 2 * Math.PI);
           while (b <= a) b += 2 * Math.PI;
+          start(false);
           path(arc(0, 0, 1, a, b), mul(m, [mx, my, -my * r, mx * r, get(e, 10), get(e, 20)]), l);
           break;
         }
         case 'SPLINE': {
           const p = spline(e);
+          start(false);
           if (p) path(p, m, l); else ignored.SPLINE = (ignored.SPLINE || 0) + 1;
           break;
         }
@@ -254,7 +261,7 @@ export function parseDxf(text) {
   }
   emit(ents, ID, null, 0);
   if (!ns && !texts.length) throw new Error('No lines were found in this DXF.');
-  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), segColour: Uint32Array.from(segColour), texts, ignored, box: mainBox(seg, ns, texts) };
+  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), segColour: Uint32Array.from(segColour), segEnt: Uint32Array.from(segEnt), entClosed, texts, ignored, box: mainBox(seg, ns, texts) };
 }
 
 // Extent of the drawing. Strays (often something left at 0,0) are dropped when they dwarf the rest.

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drawing a plan for the KCA Massing Tool</title>
+<link rel="icon" href="../icon.svg">
+<style>
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2937; max-width: 820px; margin: 28px auto; padding: 0 20px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 18px 0 6px; }
+  p, ul, ol { margin: 4px 0; } li { margin: 2px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0; } td, th { text-align: left; padding: 4px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  th { font-weight: 600; background: #f3f4f6; } code { font: 600 13px ui-monospace, Consolas, monospace; white-space: nowrap; }
+  .lead { color: #4b5563; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+  a.dl { display: inline-block; margin: 8px 0; padding: 6px 12px; border: 1px solid #1d4ed8; border-radius: 6px; color: #1d4ed8; text-decoration: none; font-weight: 600; }
+  @media print { body { margin: 0; font-size: 11.5px; } a.dl { display: none; } h2 { margin-top: 10px; } }
+  @media (max-width: 640px) { .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>Drawing a plan for the KCA Massing Tool</h1>
+<p class="lead">A DXF drawn to these layers builds the masses, the site boundary and the no-build areas in one go. Anything on other layers is simply shown as an underlay.</p>
+<a class="dl" href="template.dxf" download>Download the sample plan (DXF)</a>
+
+<h2>1. The file</h2>
+<ul>
+  <li>Millimetres, in <b>real coordinates</b> (Ordnance Survey grid), in model space. Do not move the drawing to 0,0.</li>
+  <li>Save as <b>DXF</b> (ASCII, any version). The tool cannot read DWG: use <i>Save As &gt; DXF</i>.</li>
+  <li>In the tool: <b>Load underlay</b> (or drop the DXF on the drawing), then <b>Build</b>. The button <b>Build masses</b> under Underlays does it again later.</li>
+</ul>
+
+<h2>2. The layers</h2>
+<table>
+  <tr><th>Layer</th><th>What to draw</th></tr>
+  <tr><td><code>KCA-SITE</code></td><td>The site boundary: one closed outline.</td></tr>
+  <tr><td><code>KCA-NOBUILD</code></td><td>Ground where no building may go: easements, tunnels, protected trees.</td></tr>
+  <tr><td><code>KCA-COURT</code></td><td>Courtyards, drawn inside a volume. They are cut through every storey of it.</td></tr>
+  <tr><td><code>KCA-&lt;USE&gt;-&lt;STOREYS&gt;</code></td><td>A volume. Use: <code>RES</code> residential, <code>RET</code> retail, <code>COM</code> commercial / light industrial, <code>CMY</code> community, <code>PRK</code> parking. Storeys count <b>from the ground</b>: <code>KCA-RES-08</code> is an 8-storey residential block.</td></tr>
+</table>
+<p>Upper or lower case, and <code>-</code>, <code>_</code> or a space between the parts, all work. A layer starting with <code>KCA</code> that is not in this table is reported, so typing errors do not go unnoticed.</p>
+
+<div class="two">
+<div>
+<h2>3. How to draw</h2>
+<ul>
+  <li>One <b>closed polyline</b> per outline (<i>PLINE</i> then <i>Close</i>, or <i>BOUNDARY</i>). Lines that meet end to end also work.</li>
+  <li><b>Stacking:</b> an outline drawn inside another stands on it. A retail podium on <code>KCA-RET-01</code> with <code>KCA-RES-08</code> inside it gives 1 storey of retail and 7 of residential above.</li>
+  <li><b>Names:</b> a text inside a volume, on its own layer, names the building (for example <i>Block A</i>). Otherwise they are called B01, B02…</li>
+  <li>Blocks are read. What is inside a block on layer 0 takes the layer of the block.</li>
+</ul>
+</div>
+<div>
+<h2>4. Before sending it</h2>
+<ol>
+  <li><i>OVERKILL</i> on the KCA layers, to remove lines drawn twice.</li>
+  <li><i>PEDIT &gt; Join</i> loose lines into polylines.</li>
+  <li>Select each outline: <i>Properties</i> should say <b>Closed: Yes</b>.</li>
+  <li>Check the layer names against the table.</li>
+</ol>
+</div>
+</div>
+
+<h2>5. What the tool does with faults</h2>
+<div class="two">
+<div>
+<p><b>Put right, and listed as fixed</b></p>
+<ul>
+  <li>Gaps up to 100 mm between ends are closed.</li>
+  <li>Repeated points are removed.</li>
+  <li>Sides less than 1° off square are squared, if no corner moves more than 50 mm.</li>
+</ul>
+</div>
+<div>
+<p><b>Left out, and listed as a problem</b></p>
+<ul>
+  <li>An outline open by more than 100 mm.</li>
+  <li>An outline that crosses itself, or is smaller than 1 m².</li>
+  <li>A second site boundary, a courtyard outside any volume, or a volume not taller than the one it stands in.</li>
+  <li>A <code>KCA</code> layer the tool does not know.</li>
+</ul>
+</div>
+</div>
+<p>Everything is listed under <b>Import checks</b> in the panel on the right. Click a line to zoom to the problem in plan; it is outlined in orange. Correct it in CAD and load the DXF again, or fix it in the tool. Every import can be undone.</p>
+</body>
+</html>

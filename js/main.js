@@ -14,6 +14,7 @@ import { fromBng, isBng, zoneOk } from './geo.js';
 import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
+import { readPlan, layerKind } from './imp.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -436,7 +437,8 @@ function underPanel() {
     box.append(el('div', { className: 'under' }, el('div', { className: 'row' }, on, el('span', { className: 'nm', textContent: u.name, title: u.name }), x),
       el('div', { className: 'row cols' }, own, col),
       el('details', {}, el('summary', { textContent: `${rows.length} layer${rows.length === 1 ? "" : "s"}` }), el('div', { className: 'row' }, a, n), ...boxes.map(b => b.e)),
-      ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : [])));
+      ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : []),
+      ...(kcaLayers(u) ? [el('p', {}, Object.assign(el('button', { textContent: 'Build masses', title: 'Build the buildings, site boundary and no-build areas drawn on its KCA layers' }), { onclick: () => buildFrom(u) }))] : [])));
   }
   if (!underlays.length && !miss.length) box.append(el('p', { className: 'note', textContent: 'None yet. You can also drop a DXF on the drawing.' }));
   if (miss.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${miss.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
@@ -488,9 +490,82 @@ async function loadDxf(files) {
       if (!work) view.fit(u.box);
       underPanel(); refresh();
       if (work && dist(work, c(u)) > 20000) toast(`${f.name} is ${num(dist(work, c(u)) / 1000)} km from the rest. Check its units and coordinates.`, 9000);
+      if (kcaLayers(u)) await buildFrom(u);
     } catch (e) { toast(`${f.name}: ${e.message}`, 8000); }
   }
   loading = false;
+}
+
+// ---------- masses from a CAD plan (imp.js) ----------
+// A DXF drawn to the KCA layers builds buildings, the site boundary and no-build areas. What was put right
+// and what was left out stay listed under Import checks; a click shows where it is.
+let checks = { name: '', list: [] }, look = null;
+const kcaLayers = u => u.layers.some(l => l.count && ['site', 'nobuild', 'court', 'mass', 'bad'].includes(layerKind(l.name)?.kind));
+const plural = (n, s) => `${n} ${s}${n === 1 ? '' : 's'}`;
+function askBuild(u, pl) {
+  const vols = pl.buildings.reduce((s, b) => s + b.tiers.length, 0), courts = pl.buildings.reduce((s, b) => s + b.tiers.reduce((x, t) => x + (t.courts?.length || 0), 0), 0);
+  $('iname').textContent = `${u.name} is drawn to the KCA layers. Building from it adds:`;
+  $('iwhat').replaceChildren(...[
+    pl.buildings.length && plural(pl.buildings.length, 'building') + (vols > pl.buildings.length ? ` (${vols} volumes)` : '') + (courts ? `, with ${plural(courts, 'courtyard')}` : ''),
+    pl.site && `the site boundary${opt.project.site ? ', in place of the current one' : ''}`,
+    pl.restricted.length && plural(pl.restricted.length, 'no-build area'),
+  ].filter(Boolean).map(s => el('li', { textContent: s[0].toUpperCase() + s.slice(1) })));
+  if (!$('iwhat').children.length) $('iwhat').append(el('li', { textContent: 'Nothing: every outline on the KCA layers has a problem.' }));
+  const before = opt.buildings.filter(b => b.src === u.name).length + (opt.project.restricted || []).filter(r => r.src === u.name).length;
+  $('irep').hidden = !before; $('irepc').checked = true;
+  $('ireps').textContent = `Replace what was built from ${u.name} before (${plural(before, 'item')})`;
+  $('inote').textContent = [pl.fixed.length && `${plural(pl.fixed.length, 'small fault')} put right.`, pl.warn.length && `${plural(pl.warn.length, 'problem')}: left out.`].filter(Boolean).join(' ')
+    + (pl.fixed.length || pl.warn.length ? ' Each one is listed under Import checks; click it to see where it is.' : 'No faults found.');
+  return new Promise(ok => { const q = $('dimp'); q.returnValue = ''; q.onclose = () => ok(q.returnValue === 'ok'); q.showModal(); });
+}
+async function buildFrom(u) {
+  let pl = readPlan(u, { buildings: opt.buildings.filter(b => b.src !== u.name) }); // names as if what came from this file before were gone
+  if (!pl.found) return toast(`${u.name} has no KCA layers. See the layer guide under Underlays.`, 7000);
+  if (!await askBuild(u, pl)) return;
+  if (!$('irepc').checked) pl = readPlan(u, opt); // kept: the new ones take other names
+  for (const x of [...pl.buildings, ...pl.restricted]) x.src = u.name; // the file it came from, so loading it again can replace it
+  if (pl.buildings.length || pl.site || pl.restricted.length) {
+    const swap = !$('irep').hidden && $('irepc').checked;
+    change(() => {
+      if (swap) {
+        opt.buildings = opt.buildings.filter(b => b.src !== u.name);
+        opt.project.restricted = (opt.project.restricted || []).filter(r => r.src !== u.name);
+        if (sel && !find(sel)) sel = null;
+      }
+      opt.buildings.push(...pl.buildings);
+      if (pl.site) opt.project.site = pl.site;
+      if (pl.restricted.length) opt.project.restricted = [...(opt.project.restricted || []), ...pl.restricted];
+    });
+    let b = null;
+    for (const q of pl.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
+    if (pl.site) b = joinBounds(b, bounds(pl.site.points));
+    if (b) { if (view.mode !== 'plan') mode('plan'); view.fit(b); }
+  }
+  checks = { name: u.name, list: [...pl.warn.map(x => ({ ...x, bad: true })), ...pl.fixed] }; look = null;
+  showChecks();
+}
+function showChecks() {
+  const { name, list } = checks;
+  $('ibox').hidden = !list.length;
+  if (!list.length) return $('ilist').replaceChildren();
+  const bad = list.filter(c => c.bad).length, clear = el('button', { textContent: 'Clear', title: 'Clear this list' });
+  clear.onclick = () => { checks = { name: '', list: [] }; look = null; showChecks(); view.draw(); };
+  $('ilist').replaceChildren(el('p', { className: 'note', textContent: `${name}: ${bad ? `${plural(bad, 'problem')} left out` : 'nothing left out'}, ${plural(list.length - bad, 'fault')} put right.` }),
+    el('ul', {}, ...list.map(c => {
+      const r = el('li', { className: (c.bad ? 'bad' : 'ok') + (c === look ? ' sel' : ''), textContent: (c.bad ? '⚠︎ ' : '✓ ') + c.text, title: 'Show where it is' });
+      r.onclick = () => { look = c; if (view.mode !== 'plan') mode('plan'); view.fit(c.box); showChecks(); view.draw(); };
+      return r;
+    })), el('p', {}, clear));
+}
+// The one being looked at, in orange on the plan (drawn after everything else: see the end of this file)
+function drawLook() {
+  if (!look || view.mode !== 'plan') return;
+  const g = view.g, p = look.pts.map(q => view.toScreen(q));
+  g.save(); g.strokeStyle = '#ea580c'; g.lineWidth = 3; g.setLineDash([8, 5]);
+  if (p.length > 2) { g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath(); g.stroke(); }
+  g.setLineDash([]);
+  if (p.length <= 2) for (const [x, y] of p) { g.beginPath(); g.arc(x, y, 10, 0, 2 * Math.PI); g.stroke(); }
+  g.restore();
 }
 
 // ---------- open and save ----------
@@ -1714,6 +1789,7 @@ $('dset').onclose = () => {
 const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dialog: $('dexp'), $ });
 $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); };
 { const u = view.under; view.under = () => { u?.(); drawOrigin(view, opt); }; }
+{ const a = view.after; view.after = () => { a?.(); drawLook(); }; } // the import check being looked at
 
 // ---------- start ----------
 saved = snapText();

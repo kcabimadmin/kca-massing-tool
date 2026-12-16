@@ -123,3 +123,7 @@ kbd { border: 1px solid #b8c0ca; border-radius: 3px; padding: 0 4px; font: inher
 #dlib .libadd { display: flex; gap: 8px; } #dlib .libadd input { flex: 1; }
 #courts h3 { font-size: 13px; margin: 12px 0 4px; } #ctab { width: 100%; border-collapse: collapse; } #ctab td, #ctab th { padding: 2px 2px; text-align: left; font-weight: 400; } #ctab th { color: var(--soft); font-size: 12px; }
 #ctab tr.on td { background: #dbeafe; } #ctab tr { cursor: pointer; } #ctab td:nth-child(2) { text-align: right; } #ctab .x { padding: 0 7px; border: 0; color: var(--soft); }
+/* import checks (imp.js) */
+#ilist ul { list-style: none; padding: 0; margin: 8px 0 0; max-height: 260px; overflow: auto; font-size: 13px; }
+#ilist li { padding: 4px 6px; border-radius: 4px; cursor: pointer; } #ilist li:hover { background: var(--hover); } #ilist li.sel { background: #e3ebfb; }
+#ilist li.bad { color: #b91c1c; } #ilist li.ok { color: var(--soft); }
