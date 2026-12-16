@@ -11,8 +11,6 @@ import { makeCube, fly } from './cube.js';
 import { makeSun } from './sun.js';
 import { makeHours } from './hours.js';
 import { fromBng, isBng, zoneOk } from './geo.js';
-import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
-import { makeExport } from './expui.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -1386,7 +1384,7 @@ function down(e) {
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
   const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null, zs = zoneOf();
-  if (k === 'body' && !axis && view.mode === 'plan' && (notes.down(mouse) || site.down(mouse, !!h) || restrict.down(mouse, !!h))) { if (notes.sel || restrict.sel) site.drop(); e.preventDefault(); return hint(); } // a dimension, angle or note; a restricted area
+  if (k === 'body' && !axis && view.mode === 'plan' && (notes.down(mouse) || (site.sel ? site.down(mouse, !!h) || restrict.down(mouse, !!h) : restrict.down(mouse, !!h) || site.down(mouse, !!h)))) { /* a setback drawn along the site boundary is reached first */ if (notes.sel || restrict.sel) site.drop(); e.preventDefault(); return hint(); } // a dimension, angle or note; a restricted area
   if (zs && (k !== 'body' || (!zs.strip && inside(w, zs.z.points)))) { // the handles, or the inside, of the zone
     const from = outline().map(q => [...q]);
     let near = 0;
@@ -1429,7 +1427,7 @@ function hover(e) {
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
   cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && (isWhole() || on.t.id === tier))) ? 'grab' : '');
   if (view.mode === 'plan' && notes.hover(grip || label || side >= 0 ? [-1e6, -1e6] : mouse)) cursor('grab');
-  else if (view.mode === 'plan' && tool === 'select') { const m = grip || label || side >= 0 ? [-1e6, -1e6] : mouse, c = site.hover(m) || restrict.hover(m); if (c) cursor(c); }
+  else if (view.mode === 'plan' && tool === 'select') { const m = grip || label || side >= 0 ? [-1e6, -1e6] : mouse, c = site.sel ? site.hover(m) || restrict.hover(m) : restrict.hover(m) || site.hover(m); if (c) cursor(c); }
   coords(w);
 }
 ov.addEventListener('pointerup', e => { if (e.button === 0 && (notes.up() || site.up() || restrict.up())) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
@@ -1657,16 +1655,7 @@ function fillLoc(l = opt.project.location) { // the location; empty, the placeho
   $('locnote').textContent = l ? '' : g ? 'Not set: the sun uses the values shown in grey, from the National Grid coordinates of the drawing.' : 'Not set. Type the latitude and longitude, or draw in British National Grid coordinates.';
 }
 $('locbng').onclick = () => { const c = centre(); if (c && isBng(c[0], c[1])) fillLoc(fromBng(c[0], c[1])); else toast('The drawing is not in British National Grid coordinates. Type the latitude and longitude.'); };
-// The export origin (orig.js): empty, the suggested one shows in grey and the first export keeps it
-function fillOrg(o = opt.project.origin) {
-  const s = suggest(opt);
-  form.elements.oe.value = o?.e ?? ''; form.elements.on.value = o?.n ?? '';
-  form.elements.oe.placeholder = s ? String(s.e) : ''; form.elements.on.placeholder = s ? String(s.n) : '';
-  const w = o || s ? warning(opt, o || s) : '';
-  $('orgnote').textContent = (o ? '' : s ? `Not set: the suggested one, ${fmtEN(s)}, is used and kept at the first export. ` : 'Not set: it is suggested once something is drawn. ') + w;
-}
-$('orgsug').onclick = () => { const s = suggest(opt); if (s) fillOrg(s); else toast('Draw the site boundary or a building first.'); };
-$('settings').onclick = () => { fill(rules()); fillLoc(); fillOrg(); $('dset').returnValue = ''; $('dset').showModal(); };
+$('settings').onclick = () => { fill(rules()); fillLoc(); $('dset').returnValue = ''; $('dset').showModal(); };
 $('setdef').onclick = () => fill(M.defaultRules(), 0);
 $('axpick').onclick = () => { $('dset').close(''); if (view.mode !== 'plan') mode('plan'); setTool('select'); pickAxis = []; hint(); };
 $('setno').onclick = () => $('dset').close('');
@@ -1679,10 +1668,7 @@ $('dset').onclose = () => {
     if (f('zone') && zone !== f('zone')) toast(`"${f('zone')}" is not a time zone this browser knows, so Europe/London is used. Write it as Europe/Madrid, Asia/Dubai…`, 7000);
     loc = { lat: v('lat'), lon: v('lon'), north: f('north') ? ((v('north') + 540) % 360) - 180 : 0, zone };
   } else if (f('lat') || f('lon')) toast('The location needs both latitude and longitude; it was not changed.', 6000);
-  const org = f('oe') && f('on') ? readOrigin({ e: v('oe'), n: v('on') }) : null;
-  if (!org && (f('oe') || f('on'))) toast('The export origin needs both easting and northing; it was not changed.', 6000);
   change(() => {
-    if (org) opt.project.origin = org; else if (!f('oe') && !f('on')) delete opt.project.origin;
     if (loc) opt.project.location = loc; else if (!f('lat') && !f('lon')) delete opt.project.location;
     opt.project.axis = ((v('axis') % 180) + 180) % 180;
     opt.project.directions = [...new Set((form.elements.others.value.match(/-?\d+(\.\d+)?/g) || []).map(x => Math.round((((+x % 180) + 180) % 180) * 1000) / 1000))].slice(0, 12);
@@ -1693,12 +1679,6 @@ $('dset').onclose = () => {
     };
   });
 };
-
-// ---------- export ----------
-// Everything into one folder for Rhino, SketchUp, Revit and Forma (expui.js, exp.js); the export origin shows in plan
-const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dialog: $('dexp'), $ });
-$('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); };
-{ const u = view.under; view.under = () => { u?.(); drawOrigin(view, opt); }; }
 
 // ---------- start ----------
 saved = snapText();
