@@ -167,7 +167,7 @@ function figs() {
     view.setBuildings(opt.buildings, rules());
   }
   const pick = (r, id) => { // a use in the legend: click picks it out in plan and 3D, Ctrl or Shift adds, click again shows all
-    r.classList.add('pick'); r.tabIndex = 0; r.title = 'Click to pick out this use in plan and 3D. Ctrl adds another. Click again to show all.';
+    r.classList.add('pick'); r.tabIndex = 0; r.title = 'Click to pick out this use in plan and 3D. Ctrl adds another. Click again or press Esc to show all.';
     r.classList.toggle('sel', !!view.uses?.has(id)); r.classList.toggle('dim', view.dim(id));
     const go = e => {
       const s = new Set(view.uses || []);
@@ -1527,6 +1527,7 @@ addEventListener('keydown', e => {
     if (view.part) { view.part = null; view.draw(); return hint(); }
     if (zoneOf()) return pickZone(null);
     if (view.foot) return setFoot(null);
+    if (view.uses) { view.uses = null; document.activeElement?.closest?.('#figs') && document.activeElement.blur(); return refresh(); } // a use picked out in the legend: all uses again, before the selection goes
     if (sel && !more.length && !isWhole() && find(sel).tiers.length > 1) return select(sel, null, true); // from a volume back to the whole building
     return select(null);
   }
