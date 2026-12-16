@@ -284,6 +284,14 @@ export function tooClose(buildings) {
 }
 
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+// Images under the plan (pic.js): what cannot be read is left out
+export function readPictures(list) {
+  const n = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+  return (Array.isArray(list) ? list : []).filter(p => typeof p?.id === 'string' && typeof p.name === 'string' && n(p.w, 1, 1e5) && n(p.h, 1, 1e5) &&
+    n(p.mpp, 1e-6, 1e4) && n(p.x, -1e9, 1e9) && n(p.y, -1e9, 1e9) && n(p.rot, -360, 360) && n(p.opacity, 0, 1))
+    .map(p => ({ id: p.id, name: p.name.slice(0, 120), w: p.w, h: p.h, mpp: p.mpp, x: p.x, y: p.y, rot: p.rot, opacity: Math.max(0.1, p.opacity), on: p.on !== false, locked: p.locked === true, ...(p.scaled ? { scaled: true } : {}) }));
+}
+
 export function rulesOk(r) {
   return !!r && num(r.floorHeights?.ground, 1, 20) && num(r.floorHeights?.typical, 1, 20) &&
     ['gia', 'niaResidential', 'niaResidentialGround', 'niaOther'].every(k => num(r.rates?.[k], 0, 1)) &&
@@ -315,6 +323,7 @@ export function readOption(text) {
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
   o.notes = readNotes(o.notes);
+  if (o.project.pictures !== undefined) o.project.pictures = readPictures(o.project.pictures); // images under the plan (pic.js)
   const ids = new Set();
   for (const b of o.buildings) {
     const fail = () => bad(`Building ${b?.name ?? ''} in this file cannot be read.`);

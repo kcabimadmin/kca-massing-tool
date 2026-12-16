@@ -28,7 +28,7 @@
   <button id="sheet" aria-pressed="false" title="A sheet from A4 to A0 at a scale over the plan, with the title block, to export as a PDF">Sheet</button>
   <button id="sun" aria-pressed="false" title="Sun and shadows in 3D at a date and time">Sun</button>
   <span class="fill"></span>
-  <button id="under">Load underlay</button>
+  <button id="under" title="A DXF, or a sketch as an image (JPG, PNG) or a PDF page, to work over">Load underlay</button>
   <button id="settings">Settings</button>
   <button id="help">Help</button>
 </header>
@@ -67,7 +67,7 @@
     <input id="tag" inputmode="numeric" autocomplete="off" aria-label="Storeys of this volume" hidden>
     <input id="note" autocomplete="off" maxlength="500" aria-label="Text of the note" hidden>
     <div id="empty">
-      <p>Load a DXF underlay, or start drawing.</p>
+      <p>Load a DXF, or a sketch as an image or PDF, to work over. Or start drawing.</p>
       <button id="under2">Load underlay</button> <button id="draw2">Draw a footprint</button>
     </div>
     <div id="lens" class="seg" role="group" aria-label="3D view" hidden>
@@ -93,7 +93,7 @@
     <section id="sbox"><h2>Site boundary</h2><div id="slist"></div></section>
     <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
     <section id="ibox" hidden><h2>Import checks</h2><div id="ilist"></div></section>
-    <section><h2>Underlays</h2><div id="unders"></div><p class="note">A DXF drawn to the KCA layers builds the masses: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
+    <section><h2>Underlays</h2><div id="pics"></div><div id="unders"></div><p class="note">A DXF drawn to the KCA layers builds the masses: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
   </aside>
 </main>
 
@@ -105,6 +105,13 @@
     <option value="0.0254">Inches</option><option value="0.3048">Feet</option></select></label>
   <p id="usize"></p>
   <menu><button value="">Cancel</button><button value="ok" class="main">Load</button></menu>
+</form></dialog>
+
+<dialog id="dask"><form method="dialog">
+  <h2 id="atitle"></h2>
+  <p id="atext"></p>
+  <input id="aval" autocomplete="off" inputmode="decimal">
+  <menu><button value="">Cancel</button><button value="ok" class="main">OK</button></menu>
 </form></dialog>
 
 <dialog id="dimp"><form method="dialog">
@@ -232,7 +239,7 @@
   <menu><button class="main">Close</button></menu>
 </form></dialog>
 
-<input type="file" id="fdxf" accept=".dxf" multiple hidden>
+<input type="file" id="fdxf" accept=".dxf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf" multiple hidden>
 <input type="file" id="fopt" accept=".json" hidden>
 <script type="module" src="js/main.js"></script>
 </body>

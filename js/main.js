@@ -15,6 +15,7 @@ import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
+import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -59,6 +60,20 @@ const site = makeSite({
   locked: o => pin.lock(o) && pin.say('The site boundary'), panel: $('slist'), figs: $('figs'),
 });
 let siting = false; // the Draw tool is drawing the site boundary
+// Images under the plan: a photo or PDF of a sketch, scaled from two points, to trace over (pic.js)
+const pics = makePics({
+  view, opt: () => opt, change: f => change(f), toast, hint: () => hint(), ask, panel: $('pics'),
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, plan: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); },
+});
+{ const su = view.setUnderlays.bind(view); view.setUnderlays = l => { su(l); pics.place(); }; } // a new local origin moves the images too
+// A value typed in a small dialog: the text, or null if cancelled
+function ask(title, text, value = '') {
+  $('atitle').textContent = title; $('atext').textContent = text; $('aval').value = value;
+  const q = $('dask');
+  q.returnValue = '';
+  $('aval').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); q.close('ok'); } };
+  return new Promise(ok => { q.onclose = () => ok(q.returnValue === 'ok' ? $('aval').value.trim() : null); q.showModal(); $('aval').select(); });
+}
 view.under = () => { hours.under(); site.under(); restrict.under(); }; view.ground3d = T => { restrict.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
@@ -121,7 +136,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
   const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
   if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
@@ -166,6 +181,7 @@ function refresh() {
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
+  pics.place(); pics.panel();
   if (document.activeElement !== $('name')) $('name').value = opt.name;
   $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
   const dirty = snapText() !== saved;
@@ -573,7 +589,7 @@ const types = [{ description: 'Massing option', accept: { 'application/json': ['
 async function save() {
   stopDraw();
   document.activeElement?.blur?.();
-  const text = snapText(), data = JSON.stringify(opt, null, 1), name = opt.name.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Option';
+  const text = snapText(), data = JSON.stringify(pics.withData(opt), null, 1), name = opt.name.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Option';
   try {
     if (window.showSaveFilePicker) {
       handle ||= await showSaveFilePicker({ suggestedName: `${name}.json`, types });
@@ -594,6 +610,7 @@ async function save() {
 }
 const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('This option has changes that are not saved. Continue without saving?');
 function load(o, h) {
+  pics.take(o); // the images in the file, kept apart from the option
   stopDraw(); endLen(false); view.part = null;
   opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
   underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
@@ -616,6 +633,7 @@ function box(all) {
   for (const q of opt.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
   if (all || !b) for (const u of underlays) if (u.on) b = joinBounds(b, u.box);
   if ((all || !b) && opt.project.site) b = joinBounds(b, bounds(opt.project.site.points));
+  if ((all || !b) && pics.bounds().length) b = joinBounds(b, bounds(pics.bounds())); // images under the plan
   return b;
 }
 const here = () => box(false) || [view.c[0] - 100, view.c[1] - 100, view.c[0] + 100, view.c[1] + 100];
@@ -1465,6 +1483,7 @@ function down(e) {
   if (drag) return;
   if (tool === 'select' && pin.click(mouse)) { e.preventDefault(); return hint(); } // a click on a pin unpins, as in Revit
   if (pickAxis) { e.preventDefault(); return pickPoint(); }
+  if (pics.picking) { e.preventDefault(); return pics.click(view.toWorld(...mouse)); }
   if (zoneAsk) { e.preventDefault(); const i = hitSide(...mouse); return i >= 0 ? addStrip(i) : (zoneAsk = false, hint()); }
   if (NOTES.includes(tool)) { e.preventDefault(); shift = e.shiftKey; notes.track(mouse, shift); notes.click(); return hint(); }
   if (RESTRICT.includes(tool)) { e.preventDefault(); shift = e.shiftKey; restrict.track(mouse, shift); restrict.click(); return hint(); }
@@ -1505,6 +1524,7 @@ function hover(e) {
     return view.draw();
   }
   if (drag?.box) return moveBox();
+  if (pics.picking) { coords(view.toWorld(...mouse)); return view.draw(); }
   if (notes.move(mouse) || site.move(mouse) || restrict.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
     if (drag.pinned) { if (!drag.told && dist(mouse, drag.down) >= 4) { drag.told = true; toast(drag.pinned); } return; } // pinned: a click still selects
@@ -1623,6 +1643,7 @@ addEventListener('keydown', e => {
     if (pts.length) { stopDraw(); return hint(); }
     if (busy()) return refresh();
     if (zoneAsk) { zoneAsk = false; return hint(); }
+    if (pics.cancel()) return;
     if (pickAxis) { pickAxis = null; view.snap = null; view.draw(); return hint(); }
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
@@ -1724,13 +1745,20 @@ $('nshow').setAttribute('aria-pressed', notes.shown);
 $('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
-$('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadDxf(f); };
+$('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadFiles(f); };
+// DXF files are underlays; images and PDFs go under the plan to trace over
+async function loadFiles(f) {
+  for (const x of f.filter(isPicture)) await pics.add(x);
+  const d = f.filter(x => /\.dxf$/i.test(x.name));
+  if (d.length) loadDxf(d);
+  else if (!f.some(isPicture) && f.length) toast('Only DXF files, images and PDFs can be loaded here. Use Open for an option.');
+}
 $('help').onclick = () => $('dhelp').showModal();
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault();
   const f = [...e.dataTransfer.files], d = f.filter(x => /\.dxf$/i.test(x.name));
-  if (d.length) loadDxf(d); else if (f.length) toast('Only DXF files can be dropped here. Use Open for an option.');
+  if (d.length || f.some(isPicture)) loadFiles(f); else if (f.length) toast('Only DXF files, images and PDFs can be dropped here. Use Open for an option.');
 });
 
 const form = $('fset');
@@ -1789,7 +1817,7 @@ $('dset').onclose = () => {
 const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dialog: $('dexp'), $ });
 $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); };
 { const u = view.under; view.under = () => { u?.(); drawOrigin(view, opt); }; }
-{ const a = view.after; view.after = () => { a?.(); drawLook(); }; } // the import check being looked at
+{ const a = view.after; view.after = () => { a?.(); drawLook(); pics.draw(mouse); }; } // the import check being looked at; the image being scaled, moved or turned
 
 // ---------- start ----------
 saved = snapText();

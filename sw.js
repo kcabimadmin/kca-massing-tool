@@ -4,7 +4,7 @@ const CACHE = 'kca-massing-tool';
 const FILES = ['./', 'icon.svg', 'css/app.css', 'js/main.js', 'js/view.js', 'js/model.js', 'js/geom.js',
   'js/snap.js', 'js/notes.js', 'js/restrict.js', 'js/types.js', 'js/dxf.js', 'js/dxfw.js', 'lib/three.module.js', 'lib/three.core.js', 'lib/orbit.js'];
 FILES.push('js/pin.js');
-FILES.push('js/imp.js');
+FILES.push('js/imp.js', 'js/pic.js'); // lib/pdf*.mjs is kept once a PDF is loaded
 FILES.push('js/site.js');
 FILES.push('js/cube.js', 'css/cube.css');
 FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js', 'js/hours.js', 'js/sunw.js');

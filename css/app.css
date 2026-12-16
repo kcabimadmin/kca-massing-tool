@@ -127,3 +127,4 @@ kbd { border: 1px solid #b8c0ca; border-radius: 3px; padding: 0 4px; font: inher
 #ilist ul { list-style: none; padding: 0; margin: 8px 0 0; max-height: 260px; overflow: auto; font-size: 13px; }
 #ilist li { padding: 4px 6px; border-radius: 4px; cursor: pointer; } #ilist li:hover { background: var(--hover); } #ilist li.sel { background: #e3ebfb; }
 #ilist li.bad { color: #b91c1c; } #ilist li.ok { color: var(--soft); }
+#pics .row input[type=range] { width: 90px; } #pics input.ang { width: 56px; text-align: right; } #pics .row { flex-wrap: wrap; gap: 6px; }
