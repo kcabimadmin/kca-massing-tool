@@ -57,7 +57,7 @@ aside th { font-weight: 400; color: var(--soft); text-align: right; padding: 2px
 aside td { text-align: right; padding: 3px 0 3px 8px; }
 aside th:first-child, aside td:first-child { text-align: left; padding-left: 0; }
 aside tr.total td { border-top: 1px solid var(--line); font-weight: 600; }
-aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover); } aside tr.sel { background: #e3ebfb; }
+aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover); } aside tr.sel { background: #e3ebfb; } aside tr.dim td { opacity: .45; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; }
 .homes { display: flex; gap: 24px; margin-bottom: 12px; }
 .homes b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }

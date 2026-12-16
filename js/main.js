@@ -161,17 +161,36 @@ function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs');
   const dot = c => { const d = el('span', { className: 'dot' }); d.style.background = c; return d; };
   const row = (c, name, v, cls = '') => el('tr', { className: cls }, el('td', {}, ...(c ? [dot(c)] : []), name), ...v.map(x => el('td', { textContent: x })));
+  const here = new Set(M.USES.filter(u => f.byUse[u.id].gea).map(u => u.id));
+  if (view.uses && [...view.uses].some(u => !here.has(u))) { // a use no longer in the option lets go
+    view.uses = new Set([...view.uses].filter(u => here.has(u))); if (!view.uses.size) view.uses = null;
+    view.setBuildings(opt.buildings, rules());
+  }
+  const pick = (r, id) => { // a use in the legend: click picks it out in plan and 3D, Ctrl or Shift adds, click again shows all
+    r.classList.add('pick'); r.tabIndex = 0; r.title = 'Click to pick out this use in plan and 3D. Ctrl adds another. Click again to show all.';
+    r.classList.toggle('sel', !!view.uses?.has(id)); r.classList.toggle('dim', view.dim(id));
+    const go = e => {
+      const s = new Set(view.uses || []);
+      if (e.ctrlKey || e.metaKey || e.shiftKey) s.has(id) ? s.delete(id) : s.add(id);
+      else if (s.size === 1 && s.has(id)) s.clear();
+      else { s.clear(); s.add(id); }
+      view.uses = s.size ? s : null; refresh();
+    };
+    r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(e); } };
+    return r;
+  };
   const homes = el('div', { className: 'homes' }, ...f.homes.map(h => el('div', {}, el('b', { textContent: num(h.n) }), `homes at ${h.m2} m²`)));
   const t = el('table', {}, el('tr', {}, el('th', { textContent: 'm²' }), ...['GEA', 'GIA', 'NIA'].map(x => el('th', { textContent: x }))));
   for (const u of M.USES) {
     const a = f.byUse[u.id];
-    if (!u.excluded && a.gea) t.append(row(u.colour, u.name, [num(a.gea), num(a.gia), num(a.nia)]));
+    if (!u.excluded && a.gea) t.append(pick(row(u.colour, u.name, [num(a.gea), num(a.gia), num(a.nia)]), u.id));
   }
   t.append(row(null, 'Total', [num(f.total.gea), num(f.total.gia), num(f.total.nia)], 'total'));
   const p = f.byUse.parking;
-  if (p.gea) t.append(row(M.useOf('parking').colour, 'Parking', [num(p.gea), num(p.gia), '–']));
+  if (p.gea) t.append(pick(row(M.useOf('parking').colour, 'Parking', [num(p.gea), num(p.gia), '–']), 'parking'));
   t.append(row(null, 'Footprint', [num(f.footprint), '', '']));
   box.replaceChildren(homes, t);
+  if (view.uses) { const all = el('button', { textContent: 'Show all uses' }); all.onclick = () => { view.uses = null; refresh(); }; box.append(el('p', { className: 'note' }, all)); }
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
   const o = M.overlaps(opt.buildings), near = M.tooClose(opt.buildings).filter(x => !o.some(y => y.a === x.a && y.b === x.b));
   if (near.length) box.prepend(el('div', { className: 'warn', id: 'near' }, el('b', { textContent: '\u26a0\ufe0e Buildings too close' }),

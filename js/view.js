@@ -43,6 +43,7 @@ export class View {
     this.hits = []; this.hit = new Set(); // buildings that overlap, and the ids of the volumes that do
     this.spin = null; // Rotate: { c, z, from, to (degrees; from null for the start line only), r, bad }
     this.ghost = null; this.path = null; // Move: ids of the volumes being moved, and its line { a, za, b, zb, bad }
+    this.uses = null; // uses picked out from the Figures legend (a Set of ids); the rest fades. null: all shown
     this.tight = []; this.auras = new Map(); // buildings closer than the clearance, and clearance outlines already worked out
     this.zoneCache = new Map();
     this.places = new Map(); // label positions already worked out
@@ -390,11 +391,14 @@ export class View {
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
+        const faded = m.material.transparent, off = this.dim(t.use) && !sel; // a use not picked out in the legend; the selection stays solid
+        if (off && !faded) { m.material.transparent = true; m.material.opacity = 0.14; m.material.depthWrite = false; }
         m.position.z = l.from;
         m.userData = { id: b.id, tier: t.id };
         for (const z of this.zones(t)?.parts || []) for (const q of z.pieces) { // the ground floor of each zone, drawn over the faces of the volume
           const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
-          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[1] - l.from, bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: m.material.transparent, opacity: m.material.opacity, depthWrite: !m.material.transparent }));
+          const zo = faded ? m.material.opacity : this.dim(z.use) && !sel ? 0.14 : 1; // a zone picked out stays solid in a faded volume
+          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[1] - l.from, bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
           if (sel) zm.material.emissive.set('#333333');
           zm.position.z = l.from;
           this.masses.add(zm);
@@ -405,7 +409,7 @@ export class View {
         for (const c of cs) { for (const z of l.floors) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.from, q[0], q[1], l.to); }
         const eg = new T.BufferGeometry();
         eg.setAttribute('position', new T.Float32BufferAttribute(e, 3));
-        this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : 0.6 })));
+        this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : off ? '#6b7280' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : off ? 0.25 : 0.6 })));
       }
     }
   }
@@ -612,17 +616,19 @@ export class View {
     p.forEach((q, i) => { const [x, y] = this.toScreen(q); i ? g.lineTo(x, y) : g.moveTo(x, y); });
     if (close) g.closePath();
   }
+  dim(use) { return !!this.uses && !this.uses.has(use); } // faded: another use is picked out in the legend
   building(b) {
     const g = this.g, sel = b.id === this.sel || this.also.includes(b.id);
     for (const t of b.tiers) {
-      const p = t.outline.points, col = useOf(t.use).colour;
+      const p = t.outline.points, col = useOf(t.use).colour, off = this.dim(t.use) && !sel;
       this.trace(p, true); this.holes(t);
-      g.globalAlpha = sel ? 0.45 : 0.3; g.fillStyle = col; g.fill('evenodd');
+      g.globalAlpha = sel ? 0.45 : off ? 0.07 : 0.3; g.fillStyle = col; g.fill('evenodd');
       g.globalAlpha = 1;
       if (this.zones2d(t, sel)) { this.trace(p, true); this.holes(t); } // the zones leave their own path behind
       g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
-      if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; }
-      g.stroke();
+      if (off) g.globalAlpha = 0.3;
+      if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; g.globalAlpha = 1; }
+      g.stroke(); g.globalAlpha = 1;
     }
   }
   // The parts of the edges of p that are not inside or along another of the same use: zones of one use read as one
@@ -653,9 +659,10 @@ export class View {
     if (!z) return false;
     for (const { z: q, use, pieces } of z.parts) {
       if (!pieces.length) continue;
+      const off = this.dim(use) && !sel;
       g.beginPath();
       for (const f of pieces) { f.forEach((v, i) => { const [x, y] = this.toScreen(v); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
-      g.fillStyle = '#fff'; g.globalAlpha = 0.6; g.fill(); g.fillStyle = useOf(use).colour; g.globalAlpha = sel ? 0.5 : 0.38; g.fill(); g.globalAlpha = 1;
+      g.fillStyle = '#fff'; g.globalAlpha = 0.6; g.fill(); g.fillStyle = useOf(use).colour; g.globalAlpha = sel ? 0.5 : off ? 0.07 : 0.38; g.fill(); g.globalAlpha = 1;
       g.save(); this.trace(t.outline.points, true); g.clip();
       g.beginPath(); for (const [a, b] of this.seams(zoneShape(t, q), z.parts.filter(o => o.z !== q && o.use === use).map(o => zoneShape(t, o.z)))) { const s = this.toScreen(a), e = this.toScreen(b); g.moveTo(...s); g.lineTo(...e); }
       g.strokeStyle = useOf(use).colour; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
