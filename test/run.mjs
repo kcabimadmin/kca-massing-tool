@@ -14,6 +14,8 @@ import * as GE from '../js/geo.js';
 import * as SU from '../js/sun.js';
 import * as HO from '../js/hours.js';
 import * as SP from '../js/sunpos.js';
+import * as OR from '../js/orig.js';
+import * as XP from '../js/exp.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -425,5 +427,37 @@ test('sun hours', () => {
   const f = HO.summarise(cells, hours, 2, 3);
   assert.ok(f.ground.a > 0 && f.ground.pct > 50 && f.ground.pct <= 100 && HO.summarise(cells, hours, 6, 3).ground.pct < 100); near(f.facades.a, f.per[0].a + f.per[1].a + f.per[2].a, 1e-6);
   near(f.per[1].a, 2 * (10 + 10) * 6, 1); // the facades of the low block, 480 m²
+});
+test('export: origin, volumes and files', () => {
+  const R = (x, y, w, h) => rect(E + x, N + y, w, h), o = M.newOption(); o.name = 'OP01 Test';
+  assert.equal(OR.suggest(o), null);
+  const b = M.newBuilding(o, R(0, 0, 40, 20), 6, 'residential'); o.buildings.push(b);
+  b.tiers[0].groundZones.push({ id: 'z1', type: 'drawn', points: R(-2, -2, 15, 10), use: 'retail' }); // a little past the facade
+  b.tiers[0].courts = [{ id: 'c1', points: R(20, 5, 8, 8) }];
+  b.tiers.push(M.newTier(R(25, 0, 15, 20), 4, 'residential', b.tiers[0].id));
+  o.buildings.push(M.newBuilding(o, R(60, 0, 20, 20), 3, 'parking'));
+  o.project.site = { points: R(-5, -5, 100, 40) };
+  const s = OR.suggest(o); assert.deepEqual(s, { e: E - 100, n: N - 100 }); assert.equal(OR.warning(o, s), ''); // everything in the first quadrant
+  assert.ok(OR.check(o, { e: E + 10, n: N - 100 }).west.length === 2 && /west or south/.test(OR.warning(o, { e: E + 10, n: N })));
+  assert.equal(OR.check(o, { e: E - 40000, n: N }).far.length, 3);
+  const v = XP.volumes(o);
+  assert.deepEqual(v.map(x => [x.id, x.use, x.level, x.storeys]), [['B01-a-GF1', 'retail', 'gf', 1], ['B01-a-GF2', 'residential', 'gf', 1], ['B01-a-UP', 'residential', 'up', 5], ['B01-b', 'residential', 'all', 4], ['B02-a', 'parking', 'all', 3]]);
+  near(v[0].area, 13 * 8); near(v[1].area, 800 - 64 - 104); assert.equal(v[1].polys[0].length, 2); // the courtyard is a hole
+  near(v[2].z0, 4.2); near(v[2].z1, 4.2 + 5 * 3.2); near(v[3].z0, 20.2); near(v[3].first, 3.2);
+  const f = M.figures(o.buildings, o.project.rules), sum = k => v.filter(x => x.use !== 'parking').reduce((a, x) => a + x[k], 0);
+  near(sum('gea'), f.total.gea); near(sum('gia'), f.total.gia); near(sum('nia'), f.total.nia); near(v.reduce((a, x) => a + x.homes[1], 0), f.homes[1].n);
+  for (const x of v) for (const [k, r] of x.polys[0].entries()) assert.ok(k ? G.signedArea(r) < 0 : G.signedArea(r) > 0); // outlines anticlockwise, holes clockwise
+  const og = { e: E - 100, n: N - 100 }, j = JSON.parse(XP.revitJson(o, og, v));
+  assert.equal(j.format, 'kca-massing-revit'); assert.deepEqual(j.volumes[3].footprint_mm[0], [125000, 100000]); assert.equal(j.volumes[1].holes_mm.length, 1);
+  assert.deepEqual(j.origin.e, og.e);
+  const ifc = XP.ifc(o, v, new Date(0), true);
+  assert.equal((ifc.match(/IFCBUILDINGELEMENTPROXY\(/g) || []).length, 5); assert.equal((ifc.match(/IFCARBITRARYPROFILEDEFWITHVOIDS/g) || []).length, 2); assert.ok(ifc.includes("'EPSG:27700'"));
+  assert.equal(XP.guid('OP01|v|B01-a'), XP.guid('OP01|v|B01-a')); assert.notEqual(XP.guid('a'), XP.guid('b')); assert.match(XP.guid('x'), /^[0-3][0-9A-Za-z_$]{21}$/);
+  const dae = XP.dae(o, og, v); assert.equal((dae.match(/<geometry /g) || []).length, 5 + 2); // volumes, site boundary, origin
+  const t = XP.prism([[[0, 0], [10, 0], [10, 10], [0, 10]], [[2, 2], [2, 4], [4, 4], [4, 2]]], 0, 3); assert.equal(t.T.length, 8 * 2 + 8 * 2); // floor and roof, 8 walls
+  assert.ok(XP.dxf(o, og, v).includes('KCA-ORIGIN') && XP.csv(o, v).split('\r\n').length > 6);
+  assert.equal(XP.plan(o, '2026-12-16').root, 'OP01-Test_2026-12-16'); assert.equal(XP.safe('a/b: c*'), 'a-b-c');
+  o.project.origin = og; assert.deepEqual(M.readOption(JSON.stringify(o)).project.origin, og);
+  o.project.origin = { e: 'x' }; assert.equal(M.readOption(JSON.stringify(o)).project.origin, undefined);
 });
 console.log(`${n} tests passed`);

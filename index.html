@@ -16,6 +16,7 @@
   <button id="new">New</button>
   <button id="open" title="Ctrl+O">Open</button>
   <button id="save" title="Ctrl+S">Save</button>
+  <button id="export" title="Export for Rhino, SketchUp, Revit and Forma, into one folder">Export</button>
   <span class="gap"></span>
   <button id="undo" title="Ctrl+Z">Undo</button>
   <button id="redo" title="Ctrl+Y">Redo</button>
@@ -128,6 +129,12 @@
     <p class="note" id="locnote"></p>
     <p class="note">True north: how far it is turned from grid north (up the drawing), anticlockwise. Time zone as Europe/London, so the clock moves to summer time. <button type="button" id="locbng">From the drawing (British National Grid)</button></p>
   </fieldset>
+  <fieldset><legend>Export origin</legend>
+    <label>Easting <span><input name="oe" type="number" step="any" min="-100000000" max="100000000"> m</span></label>
+    <label>Northing <span><input name="on" type="number" step="any" min="-100000000" max="100000000"> m</span></label>
+    <p class="note" id="orgnote"></p>
+    <p class="note">The real point that becomes 0,0,0 in the Revit, Rhino, SketchUp and DXF exports. Keep the site and the buildings north-east of it, so every X and Y is positive. A red cross marks it in plan. <button type="button" id="orgsug">Suggest</button></p>
+  </fieldset>
   <fieldset><legend>Floor to floor</legend>
     <label>Ground floor <span><input name="ground" type="number" min="1000" max="20000" step="any" required> mm</span></label>
     <label>Other floors <span><input name="typical" type="number" min="1000" max="20000" step="any" required> mm</span></label>
@@ -144,6 +151,19 @@
   </fieldset>
   <menu><button type="button" id="setdef">Restore defaults</button><span class="fill"></span>
     <button type="button" id="setno">Cancel</button><button value="ok" class="main">Apply</button></menu>
+</form></dialog>
+
+<dialog id="dexp"><form method="dialog">
+  <h2>Export</h2>
+  <p id="xwhere"></p>
+  <label class="way"><input type="checkbox" id="x_rhino" checked><span>Rhino 7 <small>.3dm: a solid per volume, a layer per use, the figures as user text</small></span></label>
+  <label class="way"><input type="checkbox" id="x_sketchup" checked><span>SketchUp <small>.dae (File › Import): a group per building, a material per use</small></span></label>
+  <label class="way"><input type="checkbox" id="x_revit" checked><span>Revit <small>masses for the KCA button Massing Import (.json), and the footprints in 2D (.dxf)</small></span></label>
+  <label class="way"><input type="checkbox" id="x_ifc" checked><span>IFC <small>for Forma and viewers, in real coordinates</small></span></label>
+  <label class="way"><input type="checkbox" id="x_csv" checked><span>Figures <small>per volume, for Excel (.csv)</small></span></label>
+  <p class="note" id="xorg"></p>
+  <p class="note warn" id="xwarn" hidden></p>
+  <menu><button value="">Cancel</button><button value="ok" class="main" id="xgo">Export</button></menu>
 </form></dialog>
 
 <dialog id="dhelp"><form method="dialog">
@@ -190,6 +210,7 @@
     <tr><td>Annotations</td><td>are saved with the option and shown in plan only. Click one to select it, drag it to move its line, arc or note, and press <kbd>Delete</kbd> to remove it. An end of a dimension, or the corner of an angle, put on a corner or side of a building goes with it when the building moves or turns, or that side or corner is dragged. After adding or removing corners it stays where it was. Notes do not move. <b>Annotations</b> shows or hides them all</td></tr>
     <tr><td><b>Sun</b></td><td>shadows in 3D at a date and time: pick the day (or 21 Mar, 21 Jun, 21 Dec), drag the time between sunrise and sunset, or press ▶ to play the day. The clock is the local one, with summer time. The place comes from <b>Settings › Location</b>; when that is empty and the drawing is in British National Grid coordinates, it is worked out from them, true north too. The ring of the view cube shows true north</td></tr>
     <tr><td>Sun hours</td><td>on the right: hours of direct sun on the facades, the roofs and the open ground, as Ladybug's Direct Sun Hours. Choose the day (21 Mar is the BRE 209 day for open space), the hours (0 to 24 for the whole day), the target and the grid, then <b>Calculate</b>. The colours show in plan (ground and roofs) and in 3D, with a legend; the figures give the open space inside the site boundary that meets the target (BRE 209: at least half), and the share of facade that does, per building. Sun every 15 minutes, from 500 mm off each face; faces against another volume are grey and not counted. Only the buildings drawn cast shade. Change the option and the result says it is out of date: calculate again. It is for comparing options, not a report</td></tr>
+    <tr><td><b>Export</b></td><td>writes the option for the software of the office into one new folder, named after the option and the date: <b>00_Option</b> (the option file and a README), <b>01_Rhino</b> (Rhino 7), <b>02_SketchUp</b> (.dae: File › Import in SketchUp), <b>03_Revit</b> (the masses for the KCA pyRevit button <b>Massing Import</b>, and the footprints as a 2D DXF), <b>04_IFC</b> (for Forma, in real coordinates) and <b>05_Data</b> (the figures per volume, for Excel). Chrome and Edge ask for the folder it goes in, also on the server; other browsers download it as a ZIP. Revit, Rhino, SketchUp and the DXF are truncated: the <b>export origin</b>, the red cross in plan, becomes 0,0,0 there, and a red cross in each file has to land on the origin of the software. Set it in <b>Settings › Export origin</b>; until then a suggested one is shown, south-west of the site and the buildings, and the first export keeps it with the option</td></tr>
     <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>
     <tr><td>3D</td><td>click to select. Drag the dot on top of a volume of the selected building to add or take away storeys. Double-click a volume to edit its footprint as in plan; <kbd>Esc</kbd> or a click outside finishes. Right drag, or <kbd>Shift</kbd> + middle drag, orbits around the selected building (or all of them if none is selected). Middle drag, or <kbd>Shift</kbd> + right drag, pans. Wheel zooms</td></tr>
   </table>

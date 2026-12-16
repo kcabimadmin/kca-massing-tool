@@ -1,0 +1,367 @@
+// Export (Max, 16/12/2026): the option for the software of the office, in one folder.
+//   00_Option   the option file (real coordinates) and a README
+//   01_Rhino    Rhino 7 .3dm (made in rhino.js)
+//   02_SketchUp COLLADA .dae
+//   03_Revit    masses JSON for the KCA pyRevit button "Massing Import", and the footprints as a 2D DXF
+//   04_IFC      IFC4 in real coordinates (Forma, viewers)
+//   05_Data     the figures per volume, CSV
+// Everything but the IFC is truncated: the export origin (orig.js) becomes 0,0,0. Lengths in millimetres in the
+// files that have no units of their own; levels from the tool's 0.
+import clip from '../lib/clip.js';
+import { ShapeUtils, Vector2 } from '../lib/three.core.js';
+import { USES, useOf, tierLevels, zoneShape, courtsOf, figures } from './model.js';
+import { signedArea, area, innerPoint } from './geom.js';
+import { shapeOf } from './restrict.js';
+
+export const FORMAT = 'kca-massing-revit';
+export const VERSION = 1;
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+const letter = i => (i < 26 ? LETTERS[i] : LETTERS[Math.floor(i / 26) - 1] + LETTERS[i % 26]);
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
+// ---------- polygons ----------
+// polygon-clipping works on [[outer, ...holes], ...] with closed rings; ours are open rings of [x, y]
+const closed = p => [...p.map(q => [q[0], q[1]]), [p[0][0], p[0][1]]];
+const open = r => r.slice(0, -1);
+const mp = p => [[closed(p)]];
+// Outer ring anticlockwise, holes clockwise; tiny scraps (under 0.01 m²) left out
+function tidy(multi) {
+  const out = [];
+  for (const poly of multi) {
+    const [o, ...h] = poly.map(open);
+    if (!o || o.length < 3 || area(o) < 0.01) continue;
+    out.push([signedArea(o) < 0 ? o.reverse() : o, ...h.filter(r => r.length >= 3 && area(r) >= 0.0001).map(r => (signedArea(r) > 0 ? r.reverse() : r))]);
+  }
+  return out;
+}
+const netOf = poly => area(poly[0]) - poly.slice(1).reduce((s, r) => s + area(r), 0);
+
+// ---------- volumes ----------
+// Each volume (tier) of each building, in the order drawn. A volume on the ground with ground floor zones is
+// cut in two: its ground floor, one piece per use (zones of the same use that touch are one piece), and the
+// storeys above as one. Courtyards are holes. A piece in two parts gives two volumes.
+//   { id, building, tier, use, level: 'all' | 'gf' | 'up', storeys, ground (counts as a ground floor),
+//     z0, z1, first, typical (floor to floor, metres), polys: [[outer, ...holes]] real coordinates, area (m²) }
+export function volumes(opt) {
+  const rules = opt.project.rules, out = [];
+  for (const b of opt.buildings) {
+    const lv = tierLevels(b, rules);
+    b.tiers.forEach((t, i) => {
+      const L = lv.get(t.id), fh = t.floorHeights || rules.floorHeights, id = `${b.name}-${letter(i)}`;
+      const solid = courtsOf(t).length ? clip.difference(mp(t.outline.points), ...courtsOf(t).map(c => mp(c.points))) : mp(t.outline.points);
+      const add = (suffix, use, level, polys, storeys, z0, ground) => {
+        const parts = tidy(polys);
+        parts.forEach((p, k) => out.push({
+          id: id + suffix + (parts.length > 1 ? `-${k + 1}` : ''), building: b.name, tier: t.id, use, level, storeys, ground,
+          z0, z1: L.floors[L.floors.indexOf(z0) + storeys] ?? L.to, first: L.floors[L.floors.indexOf(z0) + 1] - z0, typical: fh.typical,
+          polys: [p], area: netOf(p),
+        }));
+      };
+      const zones = t.on ? [] : t.groundZones || [];
+      if (!zones.length) return add('', t.use, 'all', solid, t.storeys, L.from, !t.on);
+      // ground floor by use: the later zone wins where zones meet; the rest keeps the volume's use
+      const shapes = zones.map(z => mp(zoneShape(t, z))), byUse = new Map();
+      zones.forEach((z, k) => {
+        let p = clip.intersection(solid, shapes[k]);
+        if (k + 1 < zones.length && p.length) p = clip.difference(p, ...shapes.slice(k + 1));
+        if (p.length) byUse.set(z.use, byUse.has(z.use) ? clip.union(byUse.get(z.use), p) : p);
+      });
+      const rest = clip.difference(solid, ...shapes);
+      if (rest.length) byUse.set(t.use, byUse.has(t.use) ? clip.union(byUse.get(t.use), rest) : rest);
+      let k = 0;
+      for (const [use, p] of byUse) add(`-GF${++k}`, use, 'gf', p, 1, L.from, true);
+      if (t.storeys > 1) add('-UP', t.use, 'up', solid, t.storeys - 1, L.floors[1], false);
+    });
+  }
+  return out.map(v => ({ ...v, ...areasOf(v, rules) }));
+}
+// GEA, GIA and NIA of a volume, with the rules of the figures (model.js): the first storey of a volume on the
+// ground counts as a ground floor
+export function areasOf(v, rules) {
+  const r = rules.rates, res = v.use === 'residential', park = v.use === 'parking';
+  const rate = park ? 0 : res ? r.niaResidential : r.niaOther, first = park ? 0 : v.ground && res ? r.niaResidentialGround : rate;
+  const gea = v.area * v.storeys, nia = v.area * (first + (v.storeys - 1) * rate);
+  return { gea, gia: gea * r.gia, nia, niaFirst: first, niaRate: rate, homes: rules.homeSizes.map(m2 => (res ? nia / m2 : 0)) };
+}
+
+// ---------- names ----------
+export const safe = s => (s || 'Option').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'Option';
+const pad = n => String(n).padStart(2, '0');
+export const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// The folder and its files, by format: [{ key, folder, name }]
+export function plan(opt, date = today()) {
+  const n = safe(opt.name);
+  return {
+    root: `${n}_${date}`,
+    files: [
+      { key: 'option', folder: '00_Option', name: `${n}.json` },
+      { key: 'readme', folder: '00_Option', name: 'README.txt' },
+      { key: 'rhino', folder: '01_Rhino', name: `${n}_MASSING_TRUNCATED_mm.3dm` },
+      { key: 'sketchup', folder: '02_SketchUp', name: `${n}_MASSING_TRUNCATED_mm.dae` },
+      { key: 'revit', folder: '03_Revit', name: `${n}_REVIT-MASSES_TRUNCATED_mm.json` },
+      { key: 'dxf', folder: '03_Revit', name: `${n}_FOOTPRINTS_TRUNCATED_mm.dxf` },
+      { key: 'ifc', folder: '04_IFC', name: `${n}_MASSING_REAL_m.ifc` },
+      { key: 'csv', folder: '05_Data', name: `${n}_FIGURES.csv` },
+    ],
+  };
+}
+
+// ---------- truncated coordinates ----------
+const mm = v => Math.round(v * 1000); // metres to whole millimetres
+const local = (o, [x, y]) => [mm(x - o.e), mm(y - o.n)];
+// What else goes into the models: site boundary, restricted areas
+export function extras(opt) {
+  return {
+    site: opt.project.site?.points || null,
+    restricted: (opt.project.restricted || []).map(r => ({ name: r.name, points: shapeOf(r) })),
+  };
+}
+
+// ---------- Revit: masses JSON ----------
+export function revitJson(opt, o, vols = volumes(opt), when = new Date()) {
+  const r = opt.project.rules, round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+  return JSON.stringify({
+    format: FORMAT, version: VERSION, option: opt.name, exported: when.toISOString(), tool: 'KCA Massing Tool',
+    origin: { e: o.e, n: o.n, note: 'Real coordinates (metres) of 0,0 in this file; it goes on the Revit internal origin' },
+    units: 'footprint_mm and holes_mm in millimetres from the origin; levels in metres from the tool\'s 0 (Revit internal origin elevation)',
+    rules: { ground_floor_m: r.floorHeights.ground, typical_floor_m: r.floorHeights.typical, gia_rate: r.rates.gia,
+      nia_residential: r.rates.niaResidential, nia_residential_ground: r.rates.niaResidentialGround, nia_other: r.rates.niaOther, home_sizes_m2: r.homeSizes },
+    uses: USES.map(u => ({ id: u.id, name: u.name, colour: u.colour, excluded: !!u.excluded })),
+    volumes: vols.map(v => ({
+      id: v.id, building: v.building, use: useOf(v.use).name, use_id: v.use, level: v.level, ground: v.ground,
+      storeys: v.storeys, base_m: round(v.z0), top_m: round(v.z1), height_m: round(v.z1 - v.z0), first_floor_m: round(v.first), typical_floor_m: round(v.typical),
+      footprint_mm: v.polys[0][0].map(q => local(o, q)), holes_mm: v.polys[0].slice(1).map(h => h.map(q => local(o, q))),
+      footprint_area_m2: round(v.area, 2), gea_m2: round(v.gea, 1), gia_m2: round(v.gia, 1), nia_m2: round(v.nia, 1),
+      gia_rate: r.rates.gia, nia_first_rate: v.niaFirst, nia_rate: v.niaRate, homes: v.homes.map(h => round(h, 2)),
+    })),
+  }, null, 1);
+}
+
+// ---------- figures: CSV ----------
+export function csv(opt, vols = volumes(opt)) {
+  const r = opt.project.rules, q = s => (/[",\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : String(s)), f = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
+  const homes = r.homeSizes.map(m2 => `Homes at ${m2} m2`);
+  const head = ['Building', 'Volume', 'Use', 'Part', 'Storeys', 'Base (m)', 'Top (m)', 'Footprint (m2)', 'GEA (m2)', 'GIA (m2)', 'NIA (m2)', ...homes];
+  const part = { all: 'whole volume', gf: 'ground floor', up: 'storeys above the ground floor' };
+  const rows = vols.map(v => [v.building, v.id, useOf(v.use).name, part[v.level], v.storeys, f(v.z0, 2), f(v.z1, 2), f(v.area), f(v.gea), f(v.gia), f(v.nia), ...v.homes.map(h => f(h))]);
+  const t = figures(opt.buildings, r);
+  const total = ['Total (parking left out)', '', '', '', '', '', '', f(t.footprint), f(t.total.gea), f(t.total.gia), f(t.total.nia), ...t.homes.map(h => f(h.n))];
+  const note = [`Option: ${opt.name}. Exported ${new Date().toLocaleString('en-GB')} from the KCA Massing Tool. Early-stage estimates: GIA and NIA are shares of GEA set in Settings.`];
+  return '﻿' + [note, [], head, ...rows, [], total].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
+}
+
+// ---------- 2D: DXF (R12, millimetres, truncated) ----------
+const ACI = { residential: 5, retail: 30, commercial: 3, community: 6, parking: 8 };
+export function dxf(opt, o, vols = volumes(opt)) {
+  const out = [], put = (...kv) => { for (let i = 0; i < kv.length; i += 2) out.push(String(kv[i]), String(kv[i + 1])); };
+  const layer = s => s.replace(/[^A-Za-z0-9_-]+/g, '_').toUpperCase();
+  const layers = [...USES.map(u => [`KCA-MASSING-${layer(u.id)}`, ACI[u.id] || 7]), ['KCA-MASSING-TEXT', 7], ['KCA-SITE-BOUNDARY', 1], ['KCA-RESTRICTED', 8], ['KCA-ORIGIN', 1]];
+  put(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$INSUNITS', 70, 4, 0, 'ENDSEC');
+  put(0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 70, layers.length);
+  for (const [n, c] of layers) put(0, 'LAYER', 2, n, 70, 0, 62, c, 6, 'CONTINUOUS');
+  put(0, 'ENDTAB', 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES');
+  const poly = (ring, lay, z = 0) => {
+    put(0, 'POLYLINE', 8, lay, 66, 1, 10, 0, 20, 0, 30, z, 70, 1);
+    for (const p of ring) { const [x, y] = local(o, p); put(0, 'VERTEX', 8, lay, 10, x, 20, y, 30, z); }
+    put(0, 'SEQEND', 8, lay);
+  };
+  const text = (s, p, h, lay) => { const [x, y] = local(o, p); put(0, 'TEXT', 8, lay, 10, x, 20, y, 30, 0, 40, h, 1, s, 72, 1, 11, x, 21, y, 31, 0, 73, 2); };
+  for (const v of vols) {
+    for (const ring of v.polys[0]) poly(ring, `KCA-MASSING-${layer(v.use)}`);
+    if (v.level !== 'gf') text(`${v.id} (${v.level === 'up' ? v.storeys + 1 : v.storeys})`, innerPoint(v.polys[0][0]), 1500, 'KCA-MASSING-TEXT');
+  }
+  const ex = extras(opt);
+  if (ex.site) poly(ex.site, 'KCA-SITE-BOUNDARY');
+  for (const r of ex.restricted) poly(r.points, 'KCA-RESTRICTED');
+  const L = 5000; // the cross at 0,0: 5 m each way
+  put(0, 'LINE', 8, 'KCA-ORIGIN', 10, -L, 20, 0, 30, 0, 11, L * 2, 21, 0, 31, 0);
+  put(0, 'LINE', 8, 'KCA-ORIGIN', 10, 0, 20, -L, 30, 0, 11, 0, 21, L * 2, 31, 0);
+  put(0, 'CIRCLE', 8, 'KCA-ORIGIN', 10, 0, 20, 0, 30, 0, 40, 1000);
+  put(0, 'TEXT', 8, 'KCA-ORIGIN', 10, 1500, 20, -2500, 30, 0, 40, 1000, 1, `0,0 = E ${o.e} N ${o.n}`);
+  put(0, 'ENDSEC', 0, 'EOF');
+  return out.join('\r\n') + '\r\n';
+}
+
+// ---------- triangles of a floor with holes ----------
+export function triangulate(poly) {
+  const [o, ...h] = poly, tri = ShapeUtils.triangulateShape(o.map(p => new Vector2(p[0], p[1])), h.map(r => r.map(p => new Vector2(p[0], p[1]))));
+  return { pts: [o, ...h].flat(), tri };
+}
+
+// ---------- SketchUp: COLLADA 1.4.1 (millimetres, truncated, Z up) ----------
+const xml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const ncname = s => 'n' + String(s).replace(/[^A-Za-z0-9_.-]/g, '_');
+// A closed solid: floor, roof and walls, as triangles facing out. pts in mm, z in mm
+export function prism(poly, z0, z1) {
+  const { pts, tri } = triangulate(poly), n = pts.length, P = [];
+  for (const [x, y] of pts) P.push([x, y, z0]);
+  for (const [x, y] of pts) P.push([x, y, z1]);
+  const T = [];
+  for (const [a, b, c] of tri) { T.push([a, c, b]); T.push([a + n, b + n, c + n]); } // floor faces down, roof up
+  let s = 0;
+  for (const ring of poly) { // rings: outer anticlockwise, holes clockwise, so a → b always has the solid on its left
+    for (let i = 0; i < ring.length; i++) { const a = s + i, b = s + (i + 1) % ring.length; T.push([a, b, b + n]); T.push([a, b + n, a + n]); }
+    s += ring.length;
+  }
+  return { P, T };
+}
+export function dae(opt, o, vols = volumes(opt), when = new Date()) {
+  const used = [...new Set(vols.map(v => v.use))], geo = [], nodes = new Map();
+  const L = p => local(o, p);
+  for (const v of vols) {
+    const poly = v.polys[0].map(r => r.map(L)), { P, T } = prism(poly, mm(v.z0), mm(v.z1)), gid = ncname('g-' + v.id);
+    geo.push(`<geometry id="${gid}" name="${xml(v.id)}"><mesh><source id="${gid}-p"><float_array id="${gid}-pa" count="${P.length * 3}">${P.flat().join(' ')}</float_array><technique_common><accessor source="#${gid}-pa" count="${P.length}" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source><vertices id="${gid}-v"><input semantic="POSITION" source="#${gid}-p"/></vertices><triangles material="m" count="${T.length}"><input semantic="VERTEX" source="#${gid}-v" offset="0"/><p>${T.flat().join(' ')}</p></triangles></mesh></geometry>`);
+    if (!nodes.has(v.building)) nodes.set(v.building, []);
+    nodes.get(v.building).push(`<node id="${ncname('v-' + v.id)}" name="${xml(v.id)}"><instance_geometry url="#${gid}"><bind_material><technique_common><instance_material symbol="m" target="#mat-${v.use}"/></technique_common></bind_material></instance_geometry></node>`);
+  }
+  // lines: site boundary, restricted areas and the cross at 0,0
+  const lineGeo = (id, rings, mat) => {
+    const P = [], I = [];
+    for (const r of rings) { const s = P.length; r.forEach(q => P.push(q)); for (let i = 0; i < r.length - (r.closed === false ? 1 : 0); i++) I.push(s + i, s + (i + 1) % r.length); }
+    geo.push(`<geometry id="${id}"><mesh><source id="${id}-p"><float_array id="${id}-pa" count="${P.length * 3}">${P.flat().join(' ')}</float_array><technique_common><accessor source="#${id}-pa" count="${P.length}" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source><vertices id="${id}-v"><input semantic="POSITION" source="#${id}-p"/></vertices><lines material="m" count="${I.length / 2}"><input semantic="VERTEX" source="#${id}-v" offset="0"/><p>${I.join(' ')}</p></lines></mesh></geometry>`);
+    return `<instance_geometry url="#${id}"><bind_material><technique_common><instance_material symbol="m" target="#${mat}"/></technique_common></bind_material></instance_geometry>`;
+  };
+  const ex = extras(opt), more = [];
+  if (ex.site) more.push(`<node id="n-site" name="Site boundary">${lineGeo('g-site', [ex.site.map(p => [...L(p), 0])], 'mat-site')}</node>`);
+  if (ex.restricted.length) more.push(`<node id="n-restricted" name="Restricted areas">${lineGeo('g-restricted', ex.restricted.map(r => r.points.map(p => [...L(p), 0])), 'mat-restricted')}</node>`);
+  const C = 5000, a = [[-C, 0, 0], [2 * C, 0, 0]], b = [[0, -C, 0], [0, 2 * C, 0]];
+  a.closed = false; b.closed = false;
+  more.push(`<node id="n-origin" name="Origin 0,0 = E ${o.e} N ${o.n}">${lineGeo('g-origin', [a, b], 'mat-site')}</node>`);
+  const fx = (id, hex) => { const [r, g, bl] = rgb(hex).map(c => (c / 255).toFixed(4)); return `<effect id="fx-${id}"><profile_COMMON><technique sid="common"><lambert><diffuse><color>${r} ${g} ${bl} 1</color></diffuse></lambert></technique></profile_COMMON></effect>`; };
+  const mats = [...used.map(u => [u, useOf(u).colour, useOf(u).name]), ['site', '#d92d20', 'Site boundary'], ['restricted', '#6b7280', 'Restricted area']];
+  const stamp = when.toISOString().replace(/\.\d+Z$/, 'Z');
+  return `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><contributor><authoring_tool>KCA Massing Tool</authoring_tool><comments>${xml(opt.name)}: 0,0 = E ${o.e} N ${o.n} (real coordinates, metres)</comments></contributor><created>${stamp}</created><modified>${stamp}</modified><unit name="millimeter" meter="0.001"/><up_axis>Z_UP</up_axis></asset>
+<library_effects>${mats.map(([id, hex]) => fx(id, hex)).join('')}</library_effects>
+<library_materials>${mats.map(([id, , name]) => `<material id="mat-${id}" name="${xml(name)}"><instance_effect url="#fx-${id}"/></material>`).join('')}</library_materials>
+<library_geometries>
+${geo.join('\n')}
+</library_geometries>
+<library_visual_scenes><visual_scene id="scene" name="${xml(opt.name)}">
+${[...nodes].map(([bn, list]) => `<node id="${ncname('b-' + bn)}" name="${xml(bn)}">${list.join('')}</node>`).join('\n')}
+${more.join('\n')}
+</visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#scene"/></scene>
+</COLLADA>
+`;
+}
+
+// ---------- IFC4, real coordinates in metres (Forma, viewers) ----------
+const B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+// A GlobalId that stays the same for the same name, so a volume keeps it from one export to the next
+export function guid(s) {
+  let h = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
+  for (let i = 0; i < s.length; i++) for (let k = 0; k < 4; k++) h[k] = Math.imul(h[k] ^ s.charCodeAt(i), 16777619 + k * 2) >>> 0;
+  for (let k = 0; k < 4; k++) { h[k] ^= h[k] >>> 15; h[k] = Math.imul(h[k], 0x2c1b3c6d) >>> 0; h[k] ^= h[(k + 1) % 4] >>> 12; }
+  const bytes = h.flatMap(x => [x >>> 24, (x >>> 16) & 255, (x >>> 8) & 255, x & 255]);
+  let n = 0n; for (const b of bytes) n = (n << 8n) | BigInt(b);
+  let out = B64[Number(n >> 126n) & 3]; // 2 bits, then 21 characters of 6 bits
+  for (let i = 20; i >= 0; i--) out += B64[Number((n >> BigInt(i * 6)) & 63n)];
+  return out;
+}
+// IFC text: quotes doubled, anything past ASCII as \X2\hex\X0\
+const str = s => "'" + String(s).replace(/'/g, "''").replace(/\\/g, '\\\\').replace(/[^\x20-\x7e]+/g, m => '\\X2\\' + [...m].map(c => c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join('') + '\\X0\\') + "'";
+const real = v => { const s = (Math.round(v * 1e6) / 1e6).toString(); return /[.eE]/.test(s) ? s.replace(/e/, 'E') : s + '.'; };
+export function ifc(opt, vols = volumes(opt), when = new Date(), bng = false) {
+  const L = [], add = s => { L.push(s); return '#' + L.length; };
+  const key = safe(opt.name);
+  const pt3 = ([x, y, z]) => add(`IFCCARTESIANPOINT((${real(x)},${real(y)},${real(z)}))`);
+  const pt2 = ([x, y]) => add(`IFCCARTESIANPOINT((${real(x)},${real(y)}))`);
+  const units = [add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)'), add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')];
+  const ua = add(`IFCUNITASSIGNMENT((${units.join(',')}))`);
+  const zDir = add('IFCDIRECTION((0.,0.,1.))'), xDir = add('IFCDIRECTION((1.,0.,0.))'), o3 = pt3([0, 0, 0]);
+  const world = add(`IFCAXIS2PLACEMENT3D(${o3},${zDir},${xDir})`);
+  const north = add('IFCDIRECTION((0.,1.))');
+  const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${world},${north})`);
+  const body = add(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`);
+  const project = add(`IFCPROJECT(${str(guid(key + '|project'))},$,${str(opt.name)},${str('Massing option from the KCA Massing Tool')},$,$,$,(${ctx}),${ua})`);
+  if (bng) { // British National Grid: the coordinates in the file are already eastings and northings
+    const crs = add(`IFCPROJECTEDCRS('EPSG:27700','British National Grid','OSGB36',$,'Transverse Mercator',$,${units[0]})`);
+    add(`IFCMAPCONVERSION(${ctx},${crs},0.,0.,0.,1.,0.,1.)`);
+  }
+  const place = (rel, p) => add(`IFCLOCALPLACEMENT(${rel},${add(`IFCAXIS2PLACEMENT3D(${p ? pt3(p) : o3},$,$)`)})`);
+  const sitePl = place('$');
+  const site = add(`IFCSITE(${str(guid(key + '|site'))},$,'Site',$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
+  add(`IFCRELAGGREGATES(${str(guid(key + '|agg-site'))},$,$,$,${project},(${site}))`);
+  // a surface style per use
+  const style = {};
+  for (const u of new Set(vols.map(v => v.use))) {
+    const [r, g, b] = rgb(useOf(u).colour).map(c => real(c / 255));
+    const col = add(`IFCCOLOURRGB($,${r},${g},${b})`), sh = add(`IFCSURFACESTYLESHADING(${col},0.)`);
+    style[u] = add(`IFCSURFACESTYLE(${str(useOf(u).name)},.BOTH.,(${sh}))`);
+  }
+  const buildings = [];
+  for (const bn of [...new Set(vols.map(v => v.building))]) {
+    const bPl = place(sitePl), bld = add(`IFCBUILDING(${str(guid(key + '|b|' + bn))},$,${str(bn)},$,$,${bPl},$,$,.ELEMENT.,$,$,$)`);
+    buildings.push(bld);
+    const elems = [];
+    for (const v of vols.filter(x => x.building === bn)) {
+      const [ox, oy] = v.polys[0][0][0], rel = r => r.map(([x, y]) => [x - ox, y - oy]);
+      const ring = r => { const p = rel(r); return add(`IFCPOLYLINE((${[...p, p[0]].map(pt2).join(',')}))`); };
+      const [outer, ...holes] = v.polys[0];
+      const prof = holes.length ? add(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${ring(outer)},(${holes.map(ring).join(',')}))`) : add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${ring(outer)})`);
+      const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${o3},$,$)`)},${zDir},${real(v.z1 - v.z0)})`);
+      add(`IFCSTYLEDITEM(${solid},(${style[v.use]}),$)`);
+      const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)}))`);
+      const el = add(`IFCBUILDINGELEMENTPROXY(${str(guid(key + '|v|' + v.id))},$,${str(v.id)},${str(useOf(v.use).name)},${str('Massing volume')},${place(bPl, [ox, oy, v.z0])},${shape},$,.NOTDEFINED.)`);
+      elems.push(el);
+      const prop = (n, val) => add(`IFCPROPERTYSINGLEVALUE(${str(n)},$,${val},$)`);
+      const ps = [prop('Building', `IFCLABEL(${str(v.building)})`), prop('Volume', `IFCLABEL(${str(v.id)})`), prop('Use', `IFCLABEL(${str(useOf(v.use).name)})`),
+        prop('Storeys', `IFCINTEGER(${v.storeys})`), prop('Base level', `IFCLENGTHMEASURE(${real(v.z0)})`), prop('Top level', `IFCLENGTHMEASURE(${real(v.z1)})`),
+        prop('Footprint area', `IFCAREAMEASURE(${real(v.area)})`), prop('GEA', `IFCAREAMEASURE(${real(v.gea)})`), prop('GIA', `IFCAREAMEASURE(${real(v.gia)})`), prop('NIA', `IFCAREAMEASURE(${real(v.nia)})`),
+        ...opt.project.rules.homeSizes.map((m2, i) => prop(`Homes at ${m2} m2`, `IFCREAL(${real(v.homes[i])})`))];
+      const pset = add(`IFCPROPERTYSET(${str(guid(key + '|ps|' + v.id))},$,'KCA_Massing',$,(${ps.join(',')}))`);
+      add(`IFCRELDEFINESBYPROPERTIES(${str(guid(key + '|rp|' + v.id))},$,$,$,(${el}),${pset})`);
+    }
+    add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${str(guid(key + '|in|' + bn))},$,$,$,(${elems.join(',')}),${bld})`);
+  }
+  if (buildings.length) add(`IFCRELAGGREGATES(${str(guid(key + '|agg-b'))},$,$,$,${site},(${buildings.join(',')}))`);
+  const stamp = when.toISOString().replace(/\.\d+Z$/, '');
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\nFILE_NAME(${str(key + '_MASSING_REAL_m.ifc')},'${stamp}',(''),('KCA'),'KCA Massing Tool','KCA Massing Tool','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${L.map((s, i) => `#${i + 1}=${s};`).join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+}
+
+// ---------- Rhino: plain data for rhino.js, which runs in a worker ----------
+export function rhinoData(opt, o, vols = volumes(opt)) {
+  const ex = extras(opt), L = r => r.map(p => local(o, p)), f = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
+  return {
+    name: opt.name, origin: o, uses: USES.map(u => ({ id: u.id, name: u.name, colour: rgb(u.colour) })),
+    vols: vols.map(v => ({
+      id: v.id, building: v.building, use: v.use, z0: mm(v.z0), z1: mm(v.z1), rings: v.polys[0].map(L),
+      floors: Array.from({ length: v.storeys - 1 }, (_, k) => mm(v.z0 + v.first + k * v.typical)),
+      text: { Building: v.building, Volume: v.id, Use: useOf(v.use).name, Storeys: String(v.storeys), 'Base level (m)': f(v.z0, 3), 'Top level (m)': f(v.z1, 3),
+        'Footprint (m2)': f(v.area), 'GEA (m2)': f(v.gea), 'GIA (m2)': f(v.gia), 'NIA (m2)': f(v.nia),
+        ...Object.fromEntries(opt.project.rules.homeSizes.map((m2, i) => [`Homes at ${m2} m2`, f(v.homes[i])])) },
+    })),
+    site: ex.site && L(ex.site), restricted: ex.restricted.map(r => ({ name: r.name, ring: L(r.points) })),
+  };
+}
+
+// ---------- README ----------
+export function readme(opt, o, p, made, when = new Date()) {
+  const has = k => made.includes(k), f = k => p.files.find(x => x.key === k);
+  const line = k => (has(k) ? `  ${f(k).folder}\\${f(k).name}` : null);
+  return [
+    `${opt.name} - exported from the KCA Massing Tool on ${when.toLocaleString('en-GB')}`,
+    '',
+    'Export origin',
+    `  0,0,0 in the Revit, Rhino, SketchUp and DXF files is the real point E ${o.e} m, N ${o.n} m.`,
+    '  Those files are TRUNCATED: add E and N to get back to real coordinates. Levels are from the tool\'s 0.',
+    '  A red cross marks 0,0 in the Rhino, SketchUp and DXF files: it has to land on the origin of the software',
+    '  (Revit: the internal origin; Rhino and SketchUp: the world origin; CAD: 0,0).',
+    '  The IFC is in REAL coordinates, in metres.',
+    '',
+    'Files',
+    ...[
+      [line('option'), 'the option file: open it again in the tool (real coordinates)'],
+      [line('rhino'), 'Rhino 7, millimetres: one solid per volume on a layer per use, with its figures as attribute user text'],
+      [line('sketchup'), 'SketchUp: File > Import > COLLADA (.dae). Millimetres; a group per building, a material per use'],
+      [line('revit'), 'Revit masses: KCA tab > BIM Management > Projects > Massing Import (pyRevit, KCA extension)'],
+      [line('dxf'), '2D footprints, site boundary and restricted areas, millimetres; Link CAD with Origin to Internal Origin'],
+      [line('ifc'), 'IFC4 for Forma and viewers, metres, real coordinates'],
+      [line('csv'), 'the figures per volume (Excel)'],
+    ].filter(([l]) => l).flatMap(([l, d]) => [l, `      ${d}`]),
+    '',
+    'Figures are early-stage estimates: GEA is the outline drawn times the storeys; GIA and NIA are shares of it.',
+  ].join('\r\n') + '\r\n';
+}
