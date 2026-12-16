@@ -23,6 +23,7 @@
   <div class="seg" role="group" aria-label="View">
     <button id="plan" aria-pressed="true">Plan</button><button id="v3d" aria-pressed="false">3D</button>
   </div>
+  <button id="sun" aria-pressed="false" title="Sun and shadows in 3D at a date and time">Sun</button>
   <span class="fill"></span>
   <button id="under">Load underlay</button>
   <button id="settings">Settings</button>
@@ -69,6 +70,14 @@
       <button id="axo" aria-pressed="true">Axonometric</button><button id="persp" aria-pressed="false">Perspective</button>
       <select id="views" title="Saved views"><option value="">Views…</option></select><input id="vname" autocomplete="off" aria-label="Name of the view" hidden><button id="vdel" title="Delete this view" hidden>×</button>
     </div>
+    <div id="sunbar" hidden>
+      <select id="smonth" aria-label="Month"></select><input id="sday" type="number" min="1" max="31" aria-label="Day">
+      <span class="seg" id="sdays"><button data-m="3" data-d="21">21 Mar</button><button data-m="6" data-d="21">21 Jun</button><button data-m="12" data-d="21">21 Dec</button></span>
+      <button id="splay" aria-label="Play the day" title="Play the day">▶</button>
+      <input id="stime" type="range" step="any" aria-label="Time of day">
+      <b id="sclock"></b><span id="snote"></span>
+      <button id="sclose" aria-label="Close the sun" title="Close the sun">×</button>
+    </div>
     <div id="toast" role="status" hidden></div>
     <div id="bar"><span id="hint"></span><span id="xy"></span></div>
   </section>
@@ -108,6 +117,14 @@
     <p class="note">From east, anticlockwise. Ortho, Shift and the corner arrows follow it and the square to it. <button type="button" id="axpick">Pick from drawing</button></p>
     <label>Other directions <span><input name="others" autocomplete="off" placeholder="such as 45, 120"> °</span></label>
     <p class="note">Optional, separated by commas. The view cube can be turned to any of them, or to true north.</p>
+  </fieldset>
+  <fieldset><legend>Location, for the sun</legend>
+    <label>Latitude <span><input name="lat" type="number" min="-90" max="90" step="any"> °</span></label>
+    <label>Longitude <span><input name="lon" type="number" min="-180" max="180" step="any"> °</span></label>
+    <label>True north <span><input name="north" type="number" min="-90" max="90" step="any"> °</span></label>
+    <label>Time zone <span><input name="zone" autocomplete="off" placeholder="Europe/London"></span></label>
+    <p class="note" id="locnote"></p>
+    <p class="note">True north: how far it is turned from grid north (up the drawing), anticlockwise. Time zone as Europe/London, so the clock moves to summer time. <button type="button" id="locbng">From the drawing (British National Grid)</button></p>
   </fieldset>
   <fieldset><legend>Floor to floor</legend>
     <label>Ground floor <span><input name="ground" type="number" min="1000" max="20000" step="any" required> mm</span></label>
@@ -168,6 +185,7 @@
     <tr><td><b>Angle</b> or <kbd>G</kbd></td><td>click a corner where two lines meet, or the vertex and a point on each side, then where the arc goes. The side you click on picks which angle is measured</td></tr>
     <tr><td><b>Text</b> or <kbd>T</kbd></td><td>click and type the note, then <kbd>Enter</kbd>. Double-click a note to change it</td></tr>
     <tr><td>Annotations</td><td>are saved with the option and shown in plan only. Click one to select it, drag it to move its line, arc or note, and press <kbd>Delete</kbd> to remove it. An end of a dimension, or the corner of an angle, put on a corner or side of a building goes with it when the building moves or turns, or that side or corner is dragged. After adding or removing corners it stays where it was. Notes do not move. <b>Annotations</b> shows or hides them all</td></tr>
+    <tr><td><b>Sun</b></td><td>shadows in 3D at a date and time: pick the day (or 21 Mar, 21 Jun, 21 Dec), drag the time between sunrise and sunset, or press ▶ to play the day. The clock is the local one, with summer time. The place comes from <b>Settings › Location</b>; when that is empty and the drawing is in British National Grid coordinates, it is worked out from them, true north too. The ring of the view cube shows true north</td></tr>
     <tr><td><kbd>F</kbd> / <kbd>A</kbd></td><td>fit buildings / fit everything</td></tr>
     <tr><td>3D</td><td>click to select. Drag the dot on top of a volume of the selected building to add or take away storeys. Double-click a volume to edit its footprint as in plan; <kbd>Esc</kbd> or a click outside finishes. Right drag, or <kbd>Shift</kbd> + middle drag, orbits around the selected building (or all of them if none is selected). Middle drag, or <kbd>Shift</kbd> + right drag, pans. Wheel zooms</td></tr>
   </table>

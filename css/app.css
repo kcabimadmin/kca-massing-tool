@@ -40,6 +40,10 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #keep[aria-pressed=true] { background: var(--on); color: #fff; }
 #keep svg { width: 10px; height: 12px; overflow: visible; } #keep[aria-pressed=false] .shackle { transform: translate(0, -2px); }
 #keep span { max-width: 0; overflow: hidden; transition: max-width .15s, margin .15s; } #keep:hover span, #keep:focus-visible span { max-width: 150px; margin: 0 4px 0 6px; }
+#sunbar { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); font-size: 13px; max-width: calc(100% - 24px); flex-wrap: wrap; }
+#sunbar .seg button { padding: 3px 9px; } #sunbar > button { padding: 3px 9px; }
+#sday { width: 52px; } #stime { width: 220px; accent-color: #d99a00; padding: 0; border: 0; }
+#sclock { min-width: 72px; font-variant-numeric: tabular-nums; } #snote { color: var(--soft); }
 #lens { position: absolute; right: 12px; top: 12px; }
 #lens button { padding: 4px 12px; }
 .way { display: flex; gap: 8px; align-items: flex-start; justify-content: flex-start; margin: 10px 0; }
@@ -89,6 +93,7 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 dialog fieldset { border: 0; padding: 0; margin: 14px 0 0; } dialog legend { font-weight: 600; padding: 0 0 4px; }
 dialog fieldset label { display: flex; justify-content: space-between; align-items: center; margin: 5px 0; }
 dialog input[type=number] { width: 90px; text-align: right; }
+dialog input[name=zone] { width: 125px; }
 fieldset label span { width: 125px; }
 dialog td { padding: 3px 12px 3px 0; vertical-align: top; } dialog li { margin: 3px 0; }
 kbd { border: 1px solid #b8c0ca; border-radius: 3px; padding: 0 4px; font: inherit; font-size: 12px; background: #f7f8fa; }

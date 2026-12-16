@@ -10,6 +10,8 @@ import * as RS from '../js/restrict.js';
 import * as PN from '../js/pin.js';
 import * as TY from '../js/types.js';
 import * as ST from '../js/site.js';
+import * as GE from '../js/geo.js';
+import * as SU from '../js/sun.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -377,4 +379,17 @@ for (const f of process.argv.slice(2)) {
   for (let i = 0; i < 200; i++) u.near([c[0] + i, c[1]], 2);
   console.log(`${f.split(/[\\/]/).pop()}: units ${d.units}, ${d.segs.length / 4} segments, ${d.texts.length} texts, ${d.layers.length} layers, read ${t1 | 0} ms, index ${t2 | 0} ms, snap ${((performance.now() - t) / 200).toFixed(2)} ms, long ${u.long.length}, left out ${JSON.stringify(d.ignored)}, box ${u.box.map(v => v.toFixed(1))}`);
 }
+test('location and sun', () => {
+  const p = GE.bngToLatLon(651409.903, 313177.270); near(p.lat, 52.657570, 1e-5); near(p.lon, 1.717922, 1e-5); // the OS guide's worked example
+  const l = GE.fromBng(530000, 180400); near(l.lat, 51.507, 0.001); near(l.north, 1.466, 0.01); // London: true north 1.47° west of grid north
+  assert.ok(GE.isBng(530000, 180000)); assert.ok(!GE.isBng(120, 80)); // a local drawing is not National Grid
+  assert.equal(GE.utcOffset('Europe/London', 6, 21, 12), 1); assert.equal(GE.utcOffset('Europe/London', 12, 21, 12), 0); assert.ok(!GE.zoneOk('Mars/Base'));
+  const loc = { ...l, north: 0 }, noon = SU.sunAt(loc, 6, 21, 13.1); near(noon.azimuth, 180, 3); near(noon.altitude, 62, 0.5); // midsummer, 1 pm BST: high in the south
+  assert.ok(noon.vec[1] < 0 && noon.vec[2] > 0); // south is down the drawing when true north is up it
+  const turned = SU.sunAt({ ...loc, north: 90 }, 6, 21, 13.1); near(turned.vec[0], -noon.vec[1], 1e-9); // north turned to -X: south is +X
+  const d = SU.daylight(loc, 6, 21); near(d.rise, 4.73, 0.05); near(d.set, 21.35, 0.05); // sunrise 4:43, sunset 21:21 BST
+  assert.deepEqual(SU.locate(null, [530000, 180400]).from, 'grid'); assert.equal(SU.locate(null, [10, 10]), null); assert.equal(SU.locate({ lat: 40, lon: -3, north: 0, zone: 'Europe/Madrid' }, null).zone, 'Europe/Madrid');
+  const o = M.newOption(); o.project.location = { lat: 51.5, lon: -0.1, north: 1.5, zone: 'Europe/London' }; assert.deepEqual(M.readOption(JSON.stringify(o)).project.location, o.project.location);
+  o.project.location = { lat: 95, lon: 0 }; assert.equal(M.readOption(JSON.stringify(o)).project.location, undefined); // what cannot be read is left out
+});
 console.log(`${n} tests passed`);

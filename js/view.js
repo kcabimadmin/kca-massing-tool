@@ -53,10 +53,16 @@ export class View {
     this.r.setPixelRatio(devicePixelRatio);
     this.scene = new T.Scene();
     this.scene.background = new T.Color('#f7f8fa');
-    this.scene.add(new T.HemisphereLight('#ffffff', '#b9c0c9', 2.2));
-    const sun = new T.DirectionalLight('#ffffff', 1.8);
-    sun.position.set(-0.6, -1, 1.4);
-    this.scene.add(sun);
+    this.hemi = new T.HemisphereLight('#ffffff', '#b9c0c9', 2.2);
+    this.light = new T.DirectionalLight('#ffffff', 1.8);
+    this.light.position.set(-0.6, -1, 1.4);
+    this.scene.add(this.hemi, this.light);
+    // The sun, for shadows in 3D (sun.js): a light that casts shadows, and a clear ground that only shows them
+    this.r.shadowMap.enabled = true; this.r.shadowMap.type = T.PCFSoftShadowMap;
+    this.sunL = new T.DirectionalLight('#fff4e2', 2.4); this.sunL.castShadow = true; this.sunL.visible = false;
+    this.sunL.shadow.mapSize.set(4096, 4096); this.sunL.shadow.bias = -0.0004; this.sunL.shadow.normalBias = 0.15;
+    this.scene.add(this.sunL, this.sunL.target);
+    this.sunVec = null; // towards the sun, in the drawing's axes; null: no shadows
     this.lines = new T.Group(); this.masses = new T.Group();
     this.scene.add(this.lines, this.masses);
     this.flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 4000);
@@ -412,6 +418,40 @@ export class View {
         this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : off ? '#6b7280' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : off ? 0.25 : 0.6 })));
       }
     }
+    this.shade();
+  }
+  // Shadows: solid volumes cast and take them, and a clear ground under everything shows them
+  shade() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, low = Infinity, top = 0;
+    for (const b of this.buildings) for (const [id, l] of tierLevels(b, this.rules)) {
+      const t = b.tiers.find(q => q.id === id); if (!t) continue;
+      for (const q of t.outline.points) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+      low = Math.min(low, l.from); top = Math.max(top, l.to);
+    }
+    this.extent = Number.isFinite(x0) ? { c: [(x0 + x1) / 2 - this.o[0], (y0 + y1) / 2 - this.o[1]], r: Math.max(20, Math.hypot(x1 - x0, y1 - y0) / 2), low, top } : null;
+    if (!this.sunVec || !this.extent) return;
+    for (const m of this.masses.children) if (m.isMesh && !m.material.transparent) m.castShadow = m.receiveShadow = true;
+    const { c, r } = this.extent, s = 12 * r + 2000;
+    const ground = new T.Mesh(new T.PlaneGeometry(s, s), new T.ShadowMaterial({ opacity: 0.28, depthWrite: false }));
+    ground.position.set(c[0], c[1], low - 0.03); ground.receiveShadow = true; ground.renderOrder = -2;
+    this.masses.add(ground);
+  }
+  // Points the sun light along v (towards the sun, drawing axes), or switches it off with null
+  setSun(v) {
+    const was = !!this.sunVec;
+    this.sunVec = v && v[2] > 0 ? v : null;
+    if (was !== !!this.sunVec && this.mode === '3d') this.build3d();
+    this.draw();
+  }
+  aimSun() {
+    const v = this.sunVec, e = this.extent, on = !!(v && e);
+    this.sunL.visible = on; this.light.visible = !on; this.hemi.intensity = on ? 1.5 : 2.2;
+    if (!on) return;
+    const alt = Math.asin(Math.min(1, v[2])), reach = Math.min(e.top / Math.max(Math.tan(alt), 0.08), 8 * e.r); // how far the longest shadow goes
+    const R = e.r + reach * 0.5 + 5, c = new T.Vector3(e.c[0] - v[0] * reach * 0.5, e.c[1] - v[1] * reach * 0.5, e.low), d = R + e.top + 50;
+    this.sunL.target.position.copy(c); this.sunL.position.set(c.x + v[0] * d, c.y + v[1] * d, c.z + v[2] * d);
+    const k = this.sunL.shadow.camera; k.left = k.bottom = -R; k.right = k.top = R; k.near = 1; k.far = 2 * d + e.top; k.updateProjectionMatrix();
+    this.sunL.target.updateMatrixWorld(); this.sunL.updateMatrixWorld();
   }
   pick(x, y) {
     const r = new T.Raycaster();
@@ -464,6 +504,7 @@ export class View {
     if (this.mode === '3d') {
       this.lens();
       this.masses.visible = true;
+      this.aimSun();
       this.r.render(this.scene, this.cam);
       this.cam.updateMatrixWorld();
       this.clashes();

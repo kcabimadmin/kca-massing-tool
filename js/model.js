@@ -301,6 +301,11 @@ export function readOption(text) {
   if (!Array.isArray(o.project.underlays)) o.project.underlays = [];
   if (!num(o.project.axis, -360, 360)) o.project.axis = 0;
   if (o.project.directions !== undefined) o.project.directions = (Array.isArray(o.project.directions) ? o.project.directions : []).filter(d => num(d, -360, 360)).slice(0, 12); // further directions for the view cube, degrees
+  { // where the project is, for the sun: { lat, lon (degrees), north (true north from grid north, degrees anticlockwise), zone (time zone, such as Europe/London) }
+    const l = o.project.location;
+    if (l && num(l.lat, -90, 90) && num(l.lon, -180, 180)) o.project.location = { lat: l.lat, lon: l.lon, north: num(l.north, -180, 180) ? l.north : 0, zone: typeof l.zone === 'string' && l.zone ? l.zone.slice(0, 60) : 'Europe/London' };
+    else delete o.project.location;
+  }
   o.project.restricted = readRestricted(o.project.restricted);
   const site = readSite(o.project.site);
   if (site) o.project.site = site; else delete o.project.site;

@@ -8,6 +8,8 @@ import { makeSite, GAP } from './site.js';
 import { makePin } from './pin.js';
 import { makeTypes } from './types.js';
 import { makeCube, fly } from './cube.js';
+import { makeSun } from './sun.js';
+import { fromBng, isBng, zoneOk } from './geo.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -30,10 +32,11 @@ let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; wai
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
 
 const view = new View($('gl'), $('ov'));
+let sun = { refresh() { }, north: () => 0 }; // made further down, with the view cube
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
-  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r), shift: () => shift,
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
@@ -146,6 +149,7 @@ function refresh() {
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
   if (isWhole()) tier = find(sel).tiers[0].id; // the base, which carries everything on it
   view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); setAxis(mainAxis()); turnPlan();
+  sun.refresh(); // the location may have changed (Settings, undo)
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
   view.setBuildings(opt.buildings, rules());
@@ -498,7 +502,7 @@ const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('
 function load(o, h) {
   stopDraw(); endLen(false); view.part = null;
   opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
-  underPanel(); refresh(); view.placed = false; view.fit(box(false));
+  underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
 }
 async function open() {
   if (!leaveOk()) return;
@@ -535,6 +539,7 @@ function mode(m) {
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
   $('xy').textContent = ''; $('lens').hidden = m !== '3d';
+  sun.refresh();
   hint();
 }
 function select(id, tid = null, all = false) {
@@ -1606,7 +1611,10 @@ $('vdel').onclick = () => {
 };
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
-makeCube(view, { axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
+// The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
+const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
+sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
+makeCube(view, { north: () => sun.north(), axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
@@ -1634,14 +1642,27 @@ function fill(r, a = opt.project.axis || 0) {
   for (const k in r.rates) v[k] = r.rates[k] * 100;
   for (const k in v) form.elements[k].value = Number(v[k].toFixed(4));
 }
-$('settings').onclick = () => { fill(rules()); $('dset').returnValue = ''; $('dset').showModal(); };
+function fillLoc(l = opt.project.location) { // the location; empty, the placeholders show what the drawing gives
+  const c = centre(), g = c && isBng(c[0], c[1]) ? fromBng(c[0], c[1]) : null;
+  for (const k of ['lat', 'lon', 'north', 'zone']) { form.elements[k].value = l?.[k] ?? ''; form.elements[k].placeholder = g ? String(g[k]) : k === 'zone' ? 'Europe/London' : ''; }
+  $('locnote').textContent = l ? '' : g ? 'Not set: the sun uses the values shown in grey, from the National Grid coordinates of the drawing.' : 'Not set. Type the latitude and longitude, or draw in British National Grid coordinates.';
+}
+$('locbng').onclick = () => { const c = centre(); if (c && isBng(c[0], c[1])) fillLoc(fromBng(c[0], c[1])); else toast('The drawing is not in British National Grid coordinates. Type the latitude and longitude.'); };
+$('settings').onclick = () => { fill(rules()); fillLoc(); $('dset').returnValue = ''; $('dset').showModal(); };
 $('setdef').onclick = () => fill(M.defaultRules(), 0);
 $('axpick').onclick = () => { $('dset').close(''); if (view.mode !== 'plan') mode('plan'); setTool('select'); pickAxis = []; hint(); };
 $('setno').onclick = () => $('dset').close('');
 $('dset').onclose = () => {
   if ($('dset').returnValue !== 'ok') return;
-  const v = k => Number(form.elements[k].value);
+  const v = k => Number(form.elements[k].value), f = k => form.elements[k].value.trim();
+  let loc = null; // both latitude and longitude, or no location
+  if (f('lat') && f('lon') && Math.abs(v('lat')) <= 90 && Math.abs(v('lon')) <= 180) {
+    const zone = zoneOk(f('zone')) ? f('zone') : 'Europe/London';
+    if (f('zone') && zone !== f('zone')) toast(`"${f('zone')}" is not a time zone this browser knows, so Europe/London is used. Write it as Europe/Madrid, Asia/Dubai…`, 7000);
+    loc = { lat: v('lat'), lon: v('lon'), north: f('north') ? ((v('north') + 540) % 360) - 180 : 0, zone };
+  } else if (f('lat') || f('lon')) toast('The location needs both latitude and longitude; it was not changed.', 6000);
   change(() => {
+    if (loc) opt.project.location = loc; else if (!f('lat') && !f('lon')) delete opt.project.location;
     opt.project.axis = ((v('axis') % 180) + 180) % 180;
     opt.project.directions = [...new Set((form.elements.others.value.match(/-?\d+(\.\d+)?/g) || []).map(x => Math.round((((+x % 180) + 180) % 180) * 1000) / 1000))].slice(0, 12);
     opt.project.rules = {

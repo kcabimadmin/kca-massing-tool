@@ -104,7 +104,7 @@ export function makeCube(view, opts) {
     // ring and true north: the part behind the cube first
     const ring = [];
     for (let i = 0; i <= 72; i++) { const t = i / 72 * 2 * Math.PI; ring.push(scrW([RING * Math.cos(t), RING * Math.sin(t), -1])); }
-    const letters = [['N', [0, 1]], ['E', [1, 0]], ['S', [0, -1]], ['W', [-1, 0]]].map(([l, d]) => ({ l, p: scrW([d[0] * (RING + 0.32), d[1] * (RING + 0.32), -1]) }));
+    const tn = opts.north?.() || 0, letters = [['N', [0, 1]], ['E', [1, 0]], ['S', [0, -1]], ['W', [-1, 0]]].map(([l, d]) => { const w = toWorld([d[0], d[1], 0], tn); return { l, p: scrW([w[0] * (RING + 0.32), w[1] * (RING + 0.32), -1]) }; }); // true north, from the project location
     const ringPart = back => {
       g.strokeStyle = '#9aa3ae'; g.lineWidth = 5; g.lineCap = 'round'; g.globalAlpha = 0.45;
       g.beginPath();
@@ -233,7 +233,7 @@ export function makeCube(view, opts) {
     e.stopPropagation(); pick.blur();
     if (!menu.hidden && menu.className === 'up') { menu.hidden = true; return; }
     const main = opts.axis() || 0, cur = turnOf(), same = a => Math.abs(small(a) - cur) < 1e-9;
-    const items = [['True north', () => turnTo(0), same(0)], [`Main direction, ${deg(main)}`, () => turnTo(null), same(main)]];
+    const tn = opts.north?.() || 0, items = [['True north', () => turnTo(tn), same(tn)], [`Main direction, ${deg(main)}`, () => turnTo(null), same(main)]];
     for (const d of opts.others?.() || []) { const a = d * Math.PI / 180; items.push([`Direction ${deg(a)}`, () => turnTo(a), same(a)]); }
     items.push(['Add or change directions in Settings…', () => opts.settings?.()]);
     openMenu(items, SIZE, SIZE + 4, true);
