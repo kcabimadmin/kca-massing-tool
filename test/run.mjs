@@ -14,6 +14,8 @@ import * as GE from '../js/geo.js';
 import * as SU from '../js/sun.js';
 import * as HO from '../js/hours.js';
 import * as SP from '../js/sunpos.js';
+import * as SH from '../js/sheet.js';
+import { PdfPage, colour, textWidth } from '../js/pdf.js';
 import * as OR from '../js/orig.js';
 import * as XP from '../js/exp.js';
 
@@ -460,4 +462,48 @@ test('export: origin, volumes and files', () => {
   o.project.origin = og; assert.deepEqual(M.readOption(JSON.stringify(o)).project.origin, og);
   o.project.origin = { e: 'x' }; assert.equal(M.readOption(JSON.stringify(o)).project.origin, undefined);
 });
+test('sheet: paper, scale and the plan', () => {
+  const s = SH.newSheet([E, N], 30); s.size = 'A1';
+  const L = SH.layout(s); assert.equal(L.W, 841); assert.equal(L.H, 594);
+  s.orient = 'portrait'; assert.equal(SH.layout(s).W, 594); s.orient = 'landscape';
+  const w = SH.toWorld(s, L, [L.W / 2, L.H / 2]); near(w[0], E); near(w[1], N); // the middle of the paper is the centre
+  const a = SH.toWorld(s, L, [0, L.H / 2]), b = SH.toWorld(s, L, [L.W, L.H / 2]); near(G.dist(a, b), 841 * 0.5); // 841 mm at 1:500 is 420.5 m
+  near(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, 30); // along the sheet's angle
+  const top = SH.toWorld(s, L, [L.W / 2, 0]); near(Math.atan2(top[1] - N, top[0] - E) * 180 / Math.PI, 120); // up the paper is square to it
+  const p = SH.toPaper(s, L, [E + 12.3, N - 45.6]), q = SH.toWorld(s, L, p); near(q[0], E + 12.3); near(q[1], N - 45.6);
+  const pts = rect(E + 1000, N + 500, 150, 80), f = SH.fitSheet({ ...s, rot: 0 }, L, pts);
+  assert.equal(f.scale, 200); // 150 m across the 821 mm above the title block needs 1:194 with a margin
+  const fitted = { ...s, rot: 0, ...f }, P = pts.map(v => SH.toPaper(fitted, L, v));
+  assert.ok(P.every(([x, y]) => x > L.inner[0] && x < L.inner[2] && y > L.inner[1] && y < L.block[1])); // inside, clear of the title block
+  assert.equal(SH.barLength(500), 25); assert.equal(SH.barLength(1250, 0.75), 50); assert.equal(SH.barLength(100), 5);
+  assert.equal(SH.readSheet({ ...s, size: 'B2' }), null); assert.equal(SH.readSheet({ ...s, c: [1] }), null);
+  const r = SH.readSheet({ ...s, rot: 390, title: 'x'.repeat(500), status: 'Nope' }); near(r.rot, 30); assert.equal(r.title.length, 120); assert.equal(r.status, 'Preliminary');
+  const o = M.newOption(); assert.equal(SH.areaRows(o), null);
+  o.buildings = [{ id: 'b', name: 'B01', base: 0, tiers: [M.newTier(rect(E, N, 20, 10), 4, 'residential')] }];
+  const t = SH.areaRows(o); near(t.total.gea, 800); assert.equal(t.uses.length, 1);
+  o.sheet = s; assert.deepEqual(M.readOption(JSON.stringify(o)).sheet.c, [E, N]); // kept in the option file
+});
+const page = new PdfPage(420, 297);
+test('PDF writer: drawing', () => {
+  assert.deepEqual(colour('#1d4ed8'), [29, 78, 216, 1]); assert.deepEqual(colour('#fff'), [255, 255, 255, 1]); assert.deepEqual(colour('rgba(220,38,38,.4)'), [220, 38, 38, 0.4]);
+  near(textWidth('Ab 1', 10), (667 + 556 + 278 + 556) / 100); near(textWidth('Ab', 10, true), (722 + 611) / 100);
+  const g = page;
+  g.save(); g.translate(10, 20); g.beginPath(); g.moveTo(0, 0); g.lineTo(100, 0); g.strokeStyle = '#ff0000'; g.lineWidth = 0.5; g.stroke(); g.restore();
+  g.beginPath(); g.arc(50, 50, 10, 0, 2 * Math.PI); g.globalAlpha = 0.5; g.fillStyle = '#00ff00'; g.fill(); g.globalAlpha = 1;
+  g.font = '700 5px Helvetica'; g.textAlign = 'center'; g.fillText('Site (A) · 1:500 m²', 100, 100);
+  const body = g.out.join('\n');
+  assert.ok(body.includes('28.35 785.2 m') && body.includes('311.81 785.2 l'), body.slice(0, 200)); // 10, 20 mm from the top left, in points from the bottom left
+  assert.ok(body.includes('1.42 w')); // 0.5 mm
+  assert.ok(body.includes('(Site \\(A\\) \\267 1:500 m\\262) Tj') && body.includes('/F2 5 Tf'));
+  assert.equal(g.alphas.size, 2);
+});
+{ // the file: every object where the table says it is
+  const text = Buffer.from(await page.bytes('Test')).toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF'));
+  const xref = Number(text.match(/startxref\n(\d+)/)[1]); assert.ok(text.slice(xref).startsWith('xref'));
+  const offs = [...text.slice(xref).matchAll(/(\d{10}) 00000 n/g)].map(m => Number(m[1]));
+  assert.equal(offs.length, 7); offs.forEach((o, i) => assert.ok(text.slice(o).startsWith(`${i + 1} 0 obj`)));
+  assert.ok(text.includes('/MediaBox [0 0 1190.55 841.89]') && text.includes('/FlateDecode')); // A3 in points, compressed
+  n++; console.log('ok  PDF writer: the file');
+}
 console.log(`${n} tests passed`);

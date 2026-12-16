@@ -1,0 +1,10 @@
+/* Sheet (sheet.js) */
+#sheetbar { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); font-size: 13px; max-width: calc(100% - 24px); flex-wrap: wrap; }
+#sheetbar > button { padding: 3px 9px; }
+#sheetbar select { padding: 2px 4px; }
+#sheetbar label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+#sheetbar input[type=checkbox] { margin: 0; }
+#sheetbar .shrot { width: 70px; text-align: right; padding: 2px 4px; }
+#sheetbar .x { border: 0; color: var(--soft); }
+#dsheet label { display: flex; justify-content: space-between; align-items: center; margin: 5px 0; }
+#dsheet label input, #dsheet label select { width: 260px; }

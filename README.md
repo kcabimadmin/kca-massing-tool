@@ -15,6 +15,7 @@ Phase 0: the drawing test.
 | `js/snap.js` | underlay index, snap, ortho |
 | `js/view.js` | plan and 3D |
 | `js/main.js` | interface |
+| `js/sheet.js`, `js/pdf.js` | print sheet with title block; PDF writer |
 | `sw.js` | offline copy; add new files to its list |
 | `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js` |
 

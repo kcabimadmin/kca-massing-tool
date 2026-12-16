@@ -13,6 +13,7 @@ import { makeHours } from './hours.js';
 import { fromBng, isBng, zoneOk } from './geo.js';
 import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
+import { makeSheet } from './sheet.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -69,6 +70,13 @@ const library = makeTypes({
   add: b => change(() => { opt.buildings.push(b); }),
   plan: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); select(null); },
   done: id => select(id),
+});
+// Sheet: a paper frame at a scale over the plan, with the title block, written to PDF (sheet.js)
+const sheet = makeSheet({
+  view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, stage: $('stage'), button: $('sheet'),
+  idle: () => tool === 'select' && !drag && !busy(), plan: () => mode('plan'), drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  paper: () => { site.draw(); restrict.draw(); notes.draw(); }, underlays: () => underlays,
+  underlayPoints: () => { const b = box(true); return b ? [[b[0], b[1]], [b[2], b[3]]] : []; }, say: s => { $('hint').textContent = s; },
 });
 // The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
 let turned = localStorage.getItem('kca-plan-turned') === '1';
@@ -1246,7 +1254,7 @@ function placeKeep() {
 view.after = () => { site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); };
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
-const drawn = view.after; view.after = () => { drawn(); pin.draw(); }; // pins over everything
+const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
 
 function startPull(e, g) {
   if (pinBlock()) return;
