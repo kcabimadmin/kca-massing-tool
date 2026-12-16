@@ -9,11 +9,12 @@ const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
 
 // Directions a corner can be moved in: X, Y, and along each of its two sides
-let axis = 0; // the main design direction, radians
-export const setAxis = a => { axis = a; };
+let axis = 0, axisName = null; // the design direction of the building being edited, radians, and its name when there are several
+export const setAxis = (a, name = null) => { axis = a; axisName = name; };
 export function axesAt(p, i) {
   const c = Math.cos(axis), s0 = Math.sin(axis), turned = Math.abs(s0) > 1e-9 && Math.abs(c) > 1e-9;
-  const n = p.length, out = [{ u: [c, s0], kind: turned ? 'Main direction' : 'X axis', colour: '#c02626' }, { u: [-s0, c], kind: turned ? 'Square to main' : 'Y axis', colour: '#15803d' }];
+  const nm = axisName && axisName !== 'Main' ? axisName : null;
+  const n = p.length, out = [{ u: [c, s0], kind: nm ? `Along ${nm}` : turned ? 'Main direction' : 'X axis', colour: '#c02626' }, { u: [-s0, c], kind: nm ? `Square to ${nm}` : turned ? 'Square to main' : 'Y axis', colour: '#15803d' }];
   const add = (u, kind) => { if (!out.some(o => Math.abs(o.u[0] * u[1] - o.u[1] * u[0]) < 0.02)) out.push({ u, kind, colour: '#1d4ed8' }); };
   for (const q of [p[(i + n - 1) % n], p[(i + 1) % n]]) {
     const u = unit(q, p[i]); // away from the side, so the arrow is not drawn on top of it

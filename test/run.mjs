@@ -419,6 +419,17 @@ for (const f of process.argv.slice(2)) {
   for (let i = 0; i < 200; i++) u.near([c[0] + i, c[1]], 2);
   console.log(`${f.split(/[\\/]/).pop()}: units ${d.units}, ${d.segs.length / 4} segments, ${d.texts.length} texts, ${d.layers.length} layers, read ${t1 | 0} ms, index ${t2 | 0} ms, snap ${((performance.now() - t) / 200).toFixed(2)} ms, long ${u.long.length}, left out ${JSON.stringify(d.ignored)}, box ${u.box.map(v => v.toFixed(1))}`);
 }
+test('design directions: several, the active one, each building its own', () => {
+  const old = M.newOption(); delete old.project.dirs; delete old.project.dir; old.project.axis = 200; old.project.directions = [45, 20];
+  old.buildings = [{ id: 'A', name: 'A', base: 0, dir: 'gone', tiers: [M.newTier(rect(E, N, 10, 10), 3, 'retail')] }];
+  const o = M.readOption(JSON.stringify(old)), p = o.project; // saved with one direction: it is "Main"
+  assert.deepEqual(p.dirs.map(d => [d.name, d.a]), [['Main', 20], ['Direction 2', 45]]); assert.equal(p.dir, 'main'); assert.equal(p.axis, undefined);
+  assert.equal(o.buildings[0].dir, undefined); assert.equal(M.dirOf(p, o.buildings[0]).name, 'Main'); // its direction is gone: the first
+  p.dirs.push({ id: 'dT', name: 'Tower', a: 30 }); p.dir = 'dT'; o.buildings[0].dir = 'dT';
+  assert.deepEqual(M.readOption(JSON.stringify(o)), o); // kept in the file
+  assert.equal(M.activeDir(p).name, 'Tower'); assert.equal(M.dirOf(p, { tiers: [] }).name, 'Main'); near(M.toRad(M.dirOf(p, o.buildings[0])), Math.PI / 6);
+  assert.equal(M.fold(-30), 150); assert.equal(M.fold(181), 1);
+});
 test('location and sun', () => {
   const p = GE.bngToLatLon(651409.903, 313177.270); near(p.lat, 52.657570, 1e-5); near(p.lon, 1.717922, 1e-5); // the OS guide's worked example
   const l = GE.fromBng(530000, 180400); near(l.lat, 51.507, 0.001); near(l.north, 1.466, 0.01); // London: true north 1.47° west of grid north

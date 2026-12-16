@@ -23,6 +23,10 @@ header strong { margin-right: 8px; white-space: nowrap; }
 main { flex: 1; display: flex; min-height: 0; }
 nav { display: flex; flex-direction: column; gap: 6px; padding: 10px 8px; border-right: 1px solid var(--line); }
 nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+#dir { width: 0; min-width: 100%; padding: 4px 2px; font: inherit; font-size: 13px; border-radius: 4px; text-overflow: ellipsis; } /* the active design direction; as wide as the buttons */
+#dirs { width: 100%; border-collapse: collapse; } #dirs th { font-weight: 400; color: var(--soft); text-align: left; font-size: 12px; padding: 0 0 2px; }
+#dirs td { padding: 2px 6px 2px 0; vertical-align: middle; } #dirs .dn { width: 100%; } #dirs td:first-child { width: 100%; } #dirs input[type=number] { width: 80px; } #dirs td:nth-child(2) { white-space: nowrap; }
+#dirs .x { padding: 0 7px; border: 0; color: var(--soft); } #dirs button { white-space: nowrap; }
 #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #f7f8fa; }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #ov { cursor: default; } #ov.draw { cursor: crosshair; } #ov.grab { cursor: move; }

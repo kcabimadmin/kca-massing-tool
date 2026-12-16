@@ -32,7 +32,7 @@ let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the
 const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
 let picked = null; // the saved view just picked, until the camera moves
-let pickAxis = null; // the points clicked to take the main direction from the drawing
+let pickAxis = null; // the points clicked to take a design direction from the drawing
 let zsel = null; // the ground floor zone or courtyard being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
 let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false;
@@ -78,12 +78,14 @@ view.under = () => { hours.under(); site.under(); restrict.under(); }; view.grou
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
-const mainAxis = () => (opt.project.axis || 0) * Math.PI / 180; // radians
+// Design directions: the active one (picked beside Ortho) for what is drawn new; a building keeps its own
+const mainAxis = () => M.toRad(M.activeDir(opt.project)); // radians
+const axisOf = b => (b ? M.toRad(M.dirOf(opt.project, b)) : mainAxis());
 // Building library: types placed with one click; the team adds its own (types.js)
 const library = makeTypes({
   view, opt: () => opt, rules, axis: mainAxis, toast, hint, button: $('library'),
   selected: () => (!more.length && find(sel)) || null,
-  add: b => change(() => { opt.buildings.push(b); }),
+  add: b => change(() => { b.dir = M.activeDir(opt.project).id; opt.buildings.push(b); }),
   plan: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); select(null); },
   done: id => select(id),
 });
@@ -130,7 +132,7 @@ function hint() {
     : `Click the first corner or press Enter to close. Area so far ${num(area(cur ? [...pts, cur.p] : pts))} m².`;
   else if (!$('len').hidden) s = 'Type the length in mm and press Enter. The highlighted side moves; Tab moves the other end instead.';
   else if (zoneAsk) s = 'Click the side the strip runs along. Esc cancels.';
-  else if (pickAxis) s = pickAxis.length ? 'Click a second point. The line between them is the main direction.' : 'Click two points along the main direction, such as the ends of a side of the site. Esc cancels.';
+  else if (pickAxis) s = pickAxis.length ? 'Click a second point. The line between them gives the direction. Esc goes back to Settings.' : 'Click a line to take its direction, or click two points along it, such as two corners of the site. Esc goes back to Settings.';
   else if (zoneOf()) s = zoneOf().strip ? 'Drag the inner edge of the strip, or click its depth to type it. Delete removes the strip. Esc goes back to the building.'
     : 'Drag a side, a corner or the zone. Click a dimension to type it. Double-click a side to add a corner. Delete removes the zone or the selected corner. Esc goes back to the building.';
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
@@ -179,7 +181,8 @@ function refresh() {
   { const t = act(find(sel)), z = zsel && !more.length && !t?.on && t?.groundZones?.find(q => q.id === zsel); // a selected zone is shown on its storey
     if (z && !M.zoneOn(t, z, view.zlev?.t === t.id ? Math.min(view.zlev.s, t.storeys - 1) : 0)) view.zlev = { t: t.id, s: M.zoneSpan(t, z)[0] }; }
   if (isWhole()) tier = find(sel).tiers[0].id; // the base, which carries everything on it
-  view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); setAxis(mainAxis()); turnPlan();
+  { const d = sel ? M.dirOf(opt.project, find(sel)) : M.activeDir(opt.project); setAxis(M.toRad(d), opt.project.dirs.length > 1 ? d.name : null); } // the arrows of a corner follow the building's direction
+  view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); turnPlan(); dirBar();
   sun.refresh(); hours.refresh(); // the location may have changed (Settings, undo); is the sun hours result still this option's?
   if (busy()) { mv = null; rt = null; view.snap = null; closeDim(); } // anything else that changes the option or the selection starts the move again
   view.path = null; view.spin = null; view.ghost = shifting(tool) && sel ? movers() : null;
@@ -305,6 +308,8 @@ function selPanel() {
       if (was) commit(was);
     };
     use.onchange = () => { const q = vol(find(id)); if (q) { last.use = use.value; change(() => { q.use = use.value; }); } };
+    const bdir = el('select', { id: 'bdir', title: 'The design direction Ortho and the corner arrows follow when this building is edited' });
+    bdir.onchange = () => { const q = find(id); bdir.blur(); if (q) change(() => { q.dir = bdir.value; }); };
     for (const i of [name, st]) i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
     const line = (s, i) => el('label', { className: 'row' }, s, i);
     const del = el('button', { textContent: t.on ? 'Delete volume' : 'Delete' });
@@ -313,12 +318,16 @@ function selPanel() {
     add.onclick = () => setTool('draw', id); cut.onclick = split;
     const dup = el('button', { textContent: 'Duplicate' });
     dup.onclick = () => paste(find(sel));
-    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('div', { id: 'courts' }), el('table', { id: 'bfig' }),
+    $('sel').replaceChildren(line('Name', name), ...(many ? [el('table', { id: 'vols' })] : []), line(t.on ? 'Storeys above' : 'Storeys', st), line('Use', use), line('Direction', bdir), clearRow([id]), ...(t.on ? [] : [el('div', { id: 'zones' })]), el('div', { id: 'courts' }), el('table', { id: 'bfig' }),
       el('p', {}, add, ...(many ? [' ', cut] : [])), el('p', {}, dup, ' ', el('span', { id: 'bpin' }), ' ', del));
   }
   if (document.activeElement !== $('bname')) $('bname').value = b.name;
   if (document.activeElement !== $('bst')) $('bst').value = t.storeys;
   $('buse').value = t.use; $('clear').put();
+  { const s = $('bdir'), ds = opt.project.dirs; // shown when there is more than one direction
+    s.closest('label').hidden = ds.length < 2;
+    s.replaceChildren(...ds.map(d => el('option', { value: d.id, textContent: `${d.name} ${Number(d.a.toFixed(2))}°` })));
+    s.value = M.dirOf(opt.project, b).id; s.disabled = !!b.pinned; }
   $('bst').disabled = !!b.pinned; $('bpin').replaceChildren(pinBtn([b]));
   $('bst').closest('label').hidden = $('buse').closest('label').hidden = isWhole(); // whole: storeys and use belong to each volume
   if (many) {
@@ -849,6 +858,7 @@ function nearSegs(p, r, skip) {
   return out;
 }
 const ortho = () => orthoOn !== shift;
+const startAxis = () => axisOf(find(zoneFor?.b ?? onto)); // a zone, courtyard or volume on top follows its building; a new building the active direction
 function typed() { // what is in the length and angle boxes, or null when they are empty
   if ($('dim').hidden) return null;
   const n = v => { const s = v.replace(/[\s,]/g, ''); return s === '' ? null : Number(s); };
@@ -896,7 +906,8 @@ function free(w, r, from, first) {
 function polar(w, r, from, first, segs) {
   const px = view.px(), tol = 10 / px, list = [];
   for (const a of bases) list.push({ a, kind: pts.length > 1 ? 'last' : 'start' });
-  list.push({ a: mainAxis(), kind: 'main' });
+  const ds = opt.project.dirs, own = M.activeDir(opt.project);
+  for (const d of [own, ...ds.filter(x => x !== own)]) list.push({ a: M.toRad(d), kind: 'main', name: ds.length > 1 && d.name !== 'Main' ? d.name : null }); // every design direction, the active one first
   const zt = zoneFor && find(zoneFor.b)?.tiers.find(t => t.id === zoneFor.t), refs = [...(zt ? edges(zt.outline.points) : []), ...(snapOn ? nearSegs(w, 60 / px) : [])];
   for (const s of refs) if (dist(s[0], s[1]) > 0.5) list.push({ a: Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]), kind: 'ref', s });
   let best = null;
@@ -910,7 +921,7 @@ function polar(w, r, from, first, segs) {
   if (!best) return null;
   const { u, c, k } = best, on = [from[0] + u[0] * dist(from, w), from[1] + u[1] * dist(from, w)];
   const a = alongRay(from, u, w, r, snapOn ? [...segs, ...nearSegs(on, r)] : [], pts.length > 1 ? first : null);
-  const kind = c.kind === 'last' ? (k % 2 ? 'Perpendicular' : 'In line') : c.kind === 'main' ? 'Main direction' : c.kind === 'start' ? (k % 2 ? 'Square' : 'Along') : k % 2 ? 'Square to line' : 'Parallel';
+  const kind = c.kind === 'last' ? (k % 2 ? 'Perpendicular' : 'In line') : c.kind === 'main' ? (c.name ? `${k % 2 ? 'Square to' : 'Along'} ${c.name}` : k % 2 ? 'Square to main' : 'Main direction') : c.kind === 'start' ? (k % 2 ? 'Square' : 'Along') : k % 2 ? 'Square to line' : 'Parallel';
   return { ...a, dir: u, guide: { p: from, u, colour: '#c2410c', kind }, par: c.kind === 'ref' && k % 2 === 0 ? c.s : null };
 }
 function track() {
@@ -944,7 +955,7 @@ function place() {
   cur = aim();
   if (!cur) return;
   if (cur.kind === 'Close') return finish();
-  if (!pts.length) { bases = cur.angles?.length ? cur.angles : [mainAxis()]; pts = [cur.p]; }
+  if (!pts.length) { bases = cur.angles?.length ? cur.angles : [startAxis()]; pts = [cur.p]; }
   else {
     const from = pts[pts.length - 1], d = dist(from, cur.p);
     if (typed() && !(d >= 0.1)) return toast('Lengths are in millimetres. The shortest side is 100 mm.');
@@ -991,7 +1002,7 @@ function finish() {
     b.tiers.push(t);
     const e = M.stackError(b);
     if (e) { b.tiers.pop(); return toast(e); }
-  } else { b = M.newBuilding(opt, p, last.storeys, last.use); opt.buildings.push(b); }
+  } else { b = M.newBuilding(opt, p, last.storeys, last.use); b.dir = M.activeDir(opt.project).id; opt.buildings.push(b); }
   stopDraw(); commit(before); setTool('select'); sel = b.id; tier = t?.id ?? null; refresh();
   $('bst').focus(); $('bst').select();
 }
@@ -1014,7 +1025,7 @@ function takeLine() {
   toast(`The line on layer ${c.layer} is not closed: ${c.stop ? 'it splits in two, and ' : ''}its ends are ${fmtMm(c.gap)} mm apart. Click on along the boundary to the first corner, or press Enter to close it with a straight side.`, 10000);
   closeDim(); cur = null; track();
 }
-function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [mainAxis()]; cur = null; track(); } }
+function back() { if (pts.length) { pts = pts.slice(0, -1); if (!pts.length) return stopDraw(); const n = pts.length; if (n > 1) bases = [Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0])]; else bases = [startAxis()]; cur = null; track(); } }
 
 // ---------- move from one point to another ----------
 // Always snaps, also with Snap off: it is the tool for exact moves. The option does not change until
@@ -1049,7 +1060,7 @@ function aimMove() {
     return s || { p: view.toWorld(...mouse, z), z, kind: null };
   }
   const o = mv.p, w = view.toWorld(...mouse, mv.z), go = (u, l) => [o[0] + u[0] * l, o[1] + u[1] * l], dir = p => (dist(o, p) > 1e-6 ? unit(o, p) : null);
-  const s = catchPoint(others), square = shift && orthoDir(o, s && s.kind !== 'On line' ? s.p : w, [mainAxis(), ...mv.angles]), v = typed();
+  const s = catchPoint(others), square = shift && orthoDir(o, s && s.kind !== 'On line' ? s.p : w, [axisOf(find(sel)), mainAxis(), ...mv.angles]), v = typed();
   if (v) {
     const u = v.a !== null ? (Number.isFinite(v.a) ? [Math.cos(v.a * Math.PI / 180), Math.sin(v.a * Math.PI / 180)] : null) : square || (!moved && cur?.dir) || dir(s ? s.p : w);
     moved = false;
@@ -1106,16 +1117,27 @@ function placeMove(e) {
   commit(before); setTool('select');
 }
 
-// ---------- main design direction, from two points of the drawing ----------
+// ---------- a design direction from the drawing, for a row of Settings ----------
+// A click on a line takes its direction; a click on a corner or midpoint, or away from lines, starts two points.
+// Settings opens again with the angle in the row, as it was left.
+let pickRow = null; // the angle box of the row being picked for
 function pickPoint() {
   const w = view.toWorld(...mouse), r = 11 / view.px(), s = snapTo(w, r, nearSegs(w, r)), p = s ? s.p : w;
-  if (!pickAxis.length) { pickAxis = [p]; return hint(); }
-  const a = pickAxis[0];
-  pickAxis = null; view.snap = null;
-  if (dist(a, p) < 0.1) { toast('The two points are too close.'); return hint(); }
-  const deg = ((Math.atan2(p[1] - a[1], p[0] - a[0]) * 180 / Math.PI) % 180 + 180) % 180;
-  change(() => { opt.project.axis = Math.round(deg * 1000) / 1000; });
-  toast(`Main direction ${Number(opt.project.axis.toFixed(2))}°. Ortho and the arrows now follow it; Settings shows it.`);
+  let rad = null;
+  if (!pickAxis.length) {
+    if (s?.kind === 'On line' && s.angles.length) rad = s.angles[0];
+    else { pickAxis = [p]; return hint(); }
+  } else {
+    const a = pickAxis[0];
+    if (dist(a, p) < 0.1) { toast('The two points are too close. Click a second point further away.'); return hint(); }
+    rad = Math.atan2(p[1] - a[1], p[0] - a[0]);
+  }
+  endPick(M.fold(rad * 180 / Math.PI));
+}
+function endPick(deg = null) {
+  pickAxis = null; view.snap = null; view.draw(); hint();
+  if (pickRow && deg !== null) { pickRow.value = Number(deg.toFixed(3)); pickRow.dispatchEvent(new Event('input')); }
+  pickRow = null; $('dset').returnValue = ''; $('dset').showModal();
 }
 
 // ---------- rotate about a point ----------
@@ -1542,6 +1564,7 @@ function hover(e) {
   }
   if (drag?.box) return moveBox();
   if (pics.picking) { coords(view.toWorld(...mouse)); return view.draw(); }
+  if (pickAxis && !drag) { const w = view.toWorld(...mouse), r = 11 / view.px(), s = snapTo(w, r, nearSegs(w, r)); view.snap = s; coords(s ? s.p : w); return view.draw(); } // what a click would take
   if (notes.move(mouse) || site.move(mouse) || restrict.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
     if (drag.pinned) { if (!drag.told && dist(mouse, drag.down) >= 4) { drag.told = true; toast(drag.pinned); } return; } // pinned: a click still selects
@@ -1661,7 +1684,7 @@ addEventListener('keydown', e => {
     if (busy()) return refresh();
     if (zoneAsk) { zoneAsk = false; return hint(); }
     if (pics.cancel()) return;
-    if (pickAxis) { pickAxis = null; view.snap = null; view.draw(); return hint(); }
+    if (pickAxis) return endPick(); // back to Settings as it was
     if (tool !== 'select') return setTool('select');
     if (view.part) { view.part = null; view.draw(); return hint(); }
     if (zoneOf()) return pickZone(null);
@@ -1751,7 +1774,7 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
 hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, stage: $('stage'), panel: $('hours'), toast, changed: () => list() }); // sun hours (hours.js); its per-building figures go in Buildings
-makeCube(view, { north: () => sun.north(), axis: mainAxis, others: () => opt.project.directions || [], settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
+makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
@@ -1790,9 +1813,49 @@ addEventListener('drop', e => {
 });
 
 const form = $('fset');
-function fill(r, a = opt.project.axis || 0) {
-  form.elements.axis.value = Number(a.toFixed(3));
-  form.elements.others.value = (opt.project.directions || []).join(', '); // further directions, for the view cube
+// The design directions in Settings: a row each, with its name, angle, Pick (from the drawing) and ×
+function dirRow(d) {
+  const name = el('input', { className: 'dn', value: d.name, maxLength: 30, autocomplete: 'off' }), a = el('input', { type: 'number', min: -360, max: 360, step: 'any', value: Number(d.a.toFixed(3)), required: true });
+  name.setAttribute('aria-label', 'Name of the direction'); a.setAttribute('aria-label', 'Angle in degrees');
+  const pick = el('button', { type: 'button', textContent: 'Pick', title: 'From the drawing: click a line, or two points' }), x = el('button', { type: 'button', className: 'x', textContent: '×', title: 'Remove this direction' });
+  pick.onclick = () => { pickRow = a; $('dset').close(''); if (view.mode !== 'plan') mode('plan'); setTool('select'); pickAxis = []; hint(); };
+  x.onclick = () => { x.closest('tr').remove(); dirButtons(); };
+  const r = el('tr', {}, el('td', {}, name), el('td', {}, a, ' °'), el('td', {}, pick), el('td', {}, x));
+  r.dataset.id = d.id;
+  return r;
+}
+function dirButtons() { const n = $('dirrows').children.length; for (const x of $('dirrows').querySelectorAll('.x')) x.disabled = n < 2; $('diradd').disabled = n >= M.MAX_DIRS; }
+$('diradd').onclick = () => {
+  const used = new Set([...$('dirrows').querySelectorAll('.dn')].map(i => i.value.trim()));
+  let k = $('dirrows').children.length + 1; while (used.has(`Direction ${k}`)) k++;
+  const r = dirRow({ id: M.dirId(), name: `Direction ${k}`, a: 0 }); $('dirrows').append(r); dirButtons(); r.querySelector('.dn').select();
+};
+// New list of directions: a building whose direction is gone takes the first; so does the active one
+function setDirs(list) {
+  const p = opt.project, ids = new Set(list.map(d => d.id));
+  p.dirs = list.slice(0, M.MAX_DIRS);
+  if (!ids.has(p.dir)) p.dir = p.dirs[0].id;
+  for (const b of opt.buildings) if (b.dir && !ids.has(b.dir)) delete b.dir;
+}
+// The active direction, beside Ortho; the last item opens Settings
+function dirBar() {
+  const s = $('dir'), ds = opt.project.dirs, key = JSON.stringify([ds, opt.project.dir]);
+  if (s.dataset.key !== key) {
+    s.replaceChildren(...ds.map(d => el('option', { value: d.id, textContent: `${d.name} ${Number(d.a.toFixed(2))}°` })), el('option', { value: '+', textContent: 'Edit directions…' }));
+    s.dataset.key = key;
+  }
+  s.value = M.activeDir(opt.project).id;
+}
+$('dir').onchange = () => {
+  const v = $('dir').value; $('dir').blur();
+  if (v === '+') { dirBar(); return $('settings').click(); }
+  const d = opt.project.dirs.find(x => x.id === v);
+  if (!d) return dirBar();
+  change(() => { opt.project.dir = v; });
+  toast(`Working on ${d.name}, ${Number(d.a.toFixed(2))}°. Ortho, Shift, the view cube and new buildings follow it; buildings already drawn keep their own.`);
+};
+function fill(r, dirs = true) {
+  if (dirs) { $('dirrows').replaceChildren(...opt.project.dirs.map(dirRow)); dirButtons(); }
   const v = { ground: r.floorHeights.ground * 1000, typical: r.floorHeights.typical * 1000, h0: r.homeSizes[0], h1: r.homeSizes[1] ?? r.homeSizes[0] };
   for (const k in r.rates) v[k] = r.rates[k] * 100;
   for (const k in v) form.elements[k].value = Number(v[k].toFixed(4));
@@ -1813,8 +1876,7 @@ function fillOrg(o = opt.project.origin) {
 }
 $('orgsug').onclick = () => { const s = suggest(opt); if (s) fillOrg(s); else toast('Draw the site boundary or a building first.'); };
 $('settings').onclick = () => { fill(rules()); fillLoc(); fillOrg(); $('dset').returnValue = ''; $('dset').showModal(); };
-$('setdef').onclick = () => fill(M.defaultRules(), 0);
-$('axpick').onclick = () => { $('dset').close(''); if (view.mode !== 'plan') mode('plan'); setTool('select'); pickAxis = []; hint(); };
+$('setdef').onclick = () => fill(M.defaultRules(), false); // the rules only: the directions belong to the site
 $('setno').onclick = () => $('dset').close('');
 $('dset').onclose = () => {
   if ($('dset').returnValue !== 'ok') return;
@@ -1830,8 +1892,7 @@ $('dset').onclose = () => {
   change(() => {
     if (org) opt.project.origin = org; else if (!f('oe') && !f('on')) delete opt.project.origin;
     if (loc) opt.project.location = loc; else if (!f('lat') && !f('lon')) delete opt.project.location;
-    opt.project.axis = ((v('axis') % 180) + 180) % 180;
-    opt.project.directions = [...new Set((form.elements.others.value.match(/-?\d+(\.\d+)?/g) || []).map(x => Math.round((((+x % 180) + 180) % 180) * 1000) / 1000))].slice(0, 12);
+    setDirs([...$('dirrows').children].map((r, i) => ({ id: r.dataset.id, name: r.querySelector('.dn').value.trim() || `Direction ${i + 1}`, a: M.fold(Number(r.querySelector('input[type=number]').value) || 0) })));
     opt.project.rules = {
       floorHeights: { ground: v('ground') / 1000, typical: v('typical') / 1000 },
       rates: { gia: v('gia') / 100, niaResidential: v('niaResidential') / 100, niaResidentialGround: v('niaResidentialGround') / 100, niaOther: v('niaOther') / 100 },

@@ -32,7 +32,7 @@ export const defaultRules = () => ({
 });
 export const newOption = () => ({
   format: FORMAT, version: VERSION, name: 'Option 1',
-  project: { name: '', units: 'm', underlays: [], rules: defaultRules(), axis: 0, restricted: [] }, // axis: main design direction, degrees from east, anticlockwise; restricted: see restrict.js
+  project: { name: '', units: 'm', underlays: [], rules: defaultRules(), dirs: [{ id: 'main', name: 'Main', a: 0 }], dir: 'main', restricted: [] }, // dirs: design directions (see below); restricted: see restrict.js
   buildings: [],
   views: [], // saved 3D views: { name, kind: 'axo' | 'persp', pos, tgt (real coordinates, metres), half, zoom }
   notes: [], // dimensions, angles and text in plan; see notes.js
@@ -40,6 +40,31 @@ export const newOption = () => ({
 
 let seq = 0;
 const uid = p => p + Date.now().toString(36) + (seq++).toString(36);
+
+// ---------- design directions ----------
+// project.dirs: [{ id, name, a }], a in degrees from east, anticlockwise, 0 to 180; at least one. project.dir: the
+// active one, which Ortho, Shift and the view cube follow and new buildings take. A building keeps the one it was
+// drawn with (b.dir); without it, or when that one is gone, it has the first.
+export const MAX_DIRS = 12;
+export const dirId = () => uid('d');
+export const activeDir = p => p.dirs?.find(d => d.id === p.dir) || p.dirs?.[0] || { id: 'main', name: 'Main', a: 0 };
+export const dirOf = (p, b) => (b && p.dirs?.find(d => d.id === b.dir)) || p.dirs?.[0] || activeDir(p);
+export const toRad = d => d.a * Math.PI / 180;
+export const fold = a => Math.round((((a % 180) + 180) % 180) * 1000) / 1000; // degrees, a line's direction from 0 to 180
+// Saved before there were several: the main direction and the other directions of the view cube
+export function readDirs(p) {
+  const ok = d => d && typeof d.id === 'string' && d.id && typeof d.name === 'string' && d.name.trim() && num(d.a, -360, 360);
+  let list = Array.isArray(p.dirs) ? p.dirs.filter(ok).map(d => ({ id: d.id.slice(0, 40), name: d.name.trim().slice(0, 30), a: fold(d.a) })) : [];
+  list = list.filter((d, i) => list.findIndex(x => x.id === d.id) === i).slice(0, MAX_DIRS);
+  if (!list.length) {
+    list = [{ id: 'main', name: 'Main', a: fold(num(p.axis, -360, 360) ? p.axis : 0) }];
+    const more = Array.isArray(p.directions) ? p.directions.filter(d => num(d, -360, 360)) : [];
+    for (const d of more) if (list.length < MAX_DIRS && !list.some(x => x.a === fold(d))) list.push({ id: 'd' + list.length, name: `Direction ${list.length + 1}`, a: fold(d) });
+  }
+  p.dirs = list;
+  if (!list.some(d => d.id === p.dir)) p.dir = list[0].id;
+  delete p.axis; delete p.directions;
+}
 
 export const zoneId = () => uid('z');
 export const newTier = (points, storeys, use, on = null) =>
@@ -136,7 +161,7 @@ export function splitBuilding(opt, b) {
   const top = topStoreys(b), all = { buildings: [...opt.buildings] }, out = [];
   for (const t of structuredClone(b.tiers)) {
     if (!t.on) { out.push({ ...structuredClone(b), tiers: [t] }); continue; }
-    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, ...(b.clearance ? { clearance: { ...b.clearance } } : {}), tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
+    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, ...(b.dir ? { dir: b.dir } : {}), ...(b.clearance ? { clearance: { ...b.clearance } } : {}), tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
     all.buildings.push(n); out.push(n);
   }
   return out;
@@ -335,8 +360,7 @@ export function readOption(text) {
   if (!rulesOk(o.project?.rules)) bad('The settings in this file are incomplete.');
   if (typeof o.name !== 'string' || !Array.isArray(o.buildings)) bad('This option file is incomplete.');
   if (!Array.isArray(o.project.underlays)) o.project.underlays = [];
-  if (!num(o.project.axis, -360, 360)) o.project.axis = 0;
-  if (o.project.directions !== undefined) o.project.directions = (Array.isArray(o.project.directions) ? o.project.directions : []).filter(d => num(d, -360, 360)).slice(0, 12); // further directions for the view cube, degrees
+  readDirs(o.project); // design directions; an older file's main direction becomes "Main"
   { // where the project is, for the sun: { lat, lon (degrees), north (true north from grid north, degrees anticlockwise), zone (time zone, such as Europe/London) }
     const l = o.project.location;
     if (l && num(l.lat, -90, 90) && num(l.lon, -180, 180)) o.project.location = { lat: l.lat, lon: l.lon, north: num(l.north, -180, 180) ? l.north : 0, zone: typeof l.zone === 'string' && l.zone ? l.zone.slice(0, 60) : 'Europe/London' };
@@ -358,6 +382,7 @@ export function readOption(text) {
         !Array.isArray(b.tiers) || !b.tiers.length) fail();
     if (b.clearance !== undefined && !(typeof b.clearance?.on === 'boolean' && num(b.clearance.m, 0.1, 500))) fail();
     ids.add(b.id);
+    if (b.dir !== undefined && !o.project.dirs.some(d => d.id === b.dir)) delete b.dir; // its direction is gone: the first one
     const seen = new Set();
     for (const t of b.tiers) {
       // A tier is listed after the one it sits on, so stacks cannot loop

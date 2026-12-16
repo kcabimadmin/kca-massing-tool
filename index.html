@@ -49,10 +49,11 @@
     <hr>
     <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
     <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
+    <select id="dir" title="The design direction to work on: Ortho, Shift, the view cube and new buildings follow it" aria-label="Design direction"></select>
     <hr>
     <button id="fit" title="Fit buildings, or everything if there are none (F)">Fit</button>
     <button id="fitall" title="Fit everything (A)">Fit all</button>
-    <button id="turn" aria-pressed="false" title="Turn the plan so the main direction lies across the screen" hidden>Turn plan</button>
+    <button id="turn" aria-pressed="false" title="Turn the plan so the direction in use lies across the screen" hidden>Turn plan</button>
   </nav>
   <section id="stage">
     <canvas id="gl"></canvas>
@@ -135,10 +136,8 @@
   <h2>Settings</h2>
   <p>These apply to every building in this option and are saved with it.</p>
   <fieldset><legend>Site</legend>
-    <label>Main direction <span><input name="axis" type="number" min="-360" max="360" step="any" required> °</span></label>
-    <p class="note">From east, anticlockwise. Ortho, Shift and the corner arrows follow it and the square to it. <button type="button" id="axpick">Pick from drawing</button></p>
-    <label>Other directions <span><input name="others" autocomplete="off" placeholder="such as 45, 120"> °</span></label>
-    <p class="note">Optional, separated by commas. The view cube can be turned to any of them, or to true north.</p>
+    <table id="dirs"><thead><tr><th>Direction</th><th>Angle</th><th></th><th></th></tr></thead><tbody id="dirrows"></tbody></table>
+    <p class="note">Angles from east, anticlockwise. Pick the one to work on beside Ortho: Ortho, Shift, the view cube and new buildings follow it. Each building keeps the direction it was drawn with. <button type="button" id="diradd">Add direction</button></p>
   </fieldset>
   <fieldset><legend>Location, for the sun</legend>
     <label>Latitude <span><input name="lat" type="number" min="-90" max="90" step="any"> °</span></label>
@@ -198,8 +197,8 @@
     <tr><td><kbd>Tab</kbd></td><td>from length to angle (0° is east, anticlockwise)</td></tr>
     <tr><td><kbd>Backspace</kbd></td><td>remove the last corner while drawing</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>cancel</td></tr>
-    <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment. With ortho off, a side still catches when it is near square to the last one, in line with it, along the main direction, or parallel or square to a line nearby or to a side of the building a zone is drawn in; red strokes mark the two parallel lines</td></tr>
-    <tr><td>Main direction</td><td>in <b>Settings</b>, the angle the site is laid out on, typed or picked from two points of the drawing. Ortho starts each outline on it, and the corner arrows and Shift follow it. <b>Turn plan</b> turns the plan so it lies across the screen; a north arrow shows where north is</td></tr>
+    <tr><td><kbd>F3</kbd> / <kbd>F8</kbd></td><td>snap / ortho; hold <kbd>Shift</kbd> to switch ortho for a moment. With ortho off, a side still catches when it is near square to the last one, in line with it, along one of the directions, or parallel or square to a line nearby or to a side of the building a zone is drawn in; red strokes mark the two parallel lines</td></tr>
+    <tr><td>Directions</td><td>in <b>Settings</b>, the angles the site is laid out on, each with a name, such as Main and Tower: typed, or <b>Pick</b> and click a line of the drawing, or two points. Choose the one to work on in the list under <b>Ortho</b>: Ortho starts each new outline on it, Shift and the view cube follow it, and the Sheet's <b>Main direction</b> turns to it. Each building keeps the direction it was drawn with, so its corner arrows and Ortho follow that one when it is edited; change it under <b>Selected building</b>. <b>Turn plan</b> turns the plan so the direction in use lies across the screen; a north arrow shows where north is</td></tr>
     <tr><td>Wheel, middle or right drag</td><td>zoom, pan</td></tr>
     <tr><td>Selected building</td><td>drag it to move it; <kbd>Delete</kbd> removes it</td></tr>
     <tr><td>Views</td><td>in 3D, <b>Views… › Save this view</b> keeps the camera with a name, such as "From the park"; pick it again from the list to come back to it. The views are saved in the option file. <b>×</b> beside the list deletes the view just picked; the camera glides there</td></tr>

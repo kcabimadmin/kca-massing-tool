@@ -4,7 +4,7 @@
 // Kept in the option as opt.sheet; the project name, client and job number go in opt.project, so a new
 // option keeps them. Paper lengths in millimetres, from the top left corner, y down.
 import { PdfPage, textWidth } from './pdf.js';
-import { figures, USES } from './model.js';
+import { figures, USES, activeDir } from './model.js';
 
 export const SIZES = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] }; // landscape
 export const SCALES = [100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000];
@@ -167,7 +167,7 @@ export function makeSheet(ctx) {
   const btn = (text, title, f, cls = '') => { const b = el('button', { type: 'button', textContent: text, title, className: cls }); b.onclick = f; return b; };
   const bar = el('div', { id: 'sheetbar', hidden: true },
     el('b', { textContent: 'Sheet' }), size, orient, el('label', {}, 'Scale ', scale), el('label', {}, 'Angle ', rot, ' °'),
-    btn('Main direction', 'Turn the sheet to the main direction of the site', () => set(s => { s.rot = mainTurn(); })),
+    btn('Main direction', 'Turn the sheet to the design direction picked beside Ortho', () => set(s => { s.rot = mainTurn(); })),
     btn('Fit', 'Centre the sheet on the buildings at the largest scale that fits', () => set(s => { refit(s); })),
     el('label', { title: 'Areas by use and homes, above the title block' }, table, ' Areas'),
     btn('Title block…', 'Project, drawing title, number, revision and who drew it', () => openTitles()),
@@ -188,7 +188,7 @@ export function makeSheet(ctx) {
   }
   // A change to the sheet, as one step of undo
   function set(f) { ctx.change(() => { const s = sheet() || newSheet(here(), mainTurn()); f(s); opt().sheet = s; }); fill(); view.draw(); }
-  const mainTurn = () => { let a = (opt().project.axis || 0) % 180; if (a > 90) a -= 180; if (a <= -90) a += 180; return a; };
+  const mainTurn = () => { let a = activeDir(opt().project).a % 180; if (a > 90) a -= 180; if (a <= -90) a += 180; return a; };
   const here = () => [...view.c];
   function refit(s) {
     const pts = opt().buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)), site = opt().project.site?.points || [];

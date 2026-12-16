@@ -65,7 +65,7 @@ export function fly(view, to, done) {
 }
 
 // ---------- the cube ----------
-// opts: axis() main direction (radians, from east anticlockwise), others() further directions (degrees),
+// opts: axis() active design direction (radians, from east anticlockwise), dirs() all of them as { name, a (radians), on },
 // fit() box to fit for Home, home() / setHome(v) the saved Home view, moved() after the camera moves,
 // settings() opens Settings, toast(text)
 export function makeCube(view, opts) {
@@ -232,9 +232,9 @@ export function makeCube(view, opts) {
   pick.onclick = e => {
     e.stopPropagation(); pick.blur();
     if (!menu.hidden && menu.className === 'up') { menu.hidden = true; return; }
-    const main = opts.axis() || 0, cur = turnOf(), same = a => Math.abs(small(a) - cur) < 1e-9;
-    const tn = opts.north?.() || 0, items = [['True north', () => turnTo(tn), same(tn)], [`Main direction, ${deg(main)}`, () => turnTo(null), same(main)]];
-    for (const d of opts.others?.() || []) { const a = d * Math.PI / 180; items.push([`Direction ${deg(a)}`, () => turnTo(a), same(a)]); }
+    const cur = turnOf(), same = a => Math.abs(small(a) - cur) < 1e-9;
+    const tn = opts.north?.() || 0, items = [['True north', () => turnTo(tn), same(tn)]];
+    for (const d of opts.dirs?.() || [{ name: 'Main', a: opts.axis() || 0, on: true }]) items.push([`${d.name}, ${deg(d.a)}`, () => turnTo(d.on ? null : d.a), same(d.a)]); // the active one follows it when it changes
     items.push(['Add or change directions in Settings…', () => opts.settings?.()]);
     openMenu(items, SIZE, SIZE + 4, true);
   };
