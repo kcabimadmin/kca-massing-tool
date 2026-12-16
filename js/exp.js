@@ -25,10 +25,23 @@ const closed = p => [...p.map(q => [q[0], q[1]]), [p[0][0], p[0][1]]];
 const open = r => r.slice(0, -1);
 const mp = p => [[closed(p)]];
 // Outer ring anticlockwise, holes clockwise; tiny scraps (under 0.01 m²) left out
+// Rings from the cuts can come back with repeated points and spikes (out and back along the same line, as a
+// courtyard that touches the outline): those are taken out, as are points on a straight line (under 1 mm off)
+function clean(r) {
+  const p = r.slice();
+  for (let i = 0, n = 0; p.length >= 3 && n < p.length; ) {
+    const a = p[(i + p.length - 1) % p.length], b = p[i], c = p[(i + 1) % p.length];
+    const ac = Math.hypot(c[0] - a[0], c[1] - a[1]), off = ac < 1e-3 ? 0 : Math.abs((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / ac;
+    const back = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0; // turns back on itself
+    // a point on a straight line, a repeated point, or the tip of a spike
+    if (off < 1e-3 || (back && off < 1e-2)) { p.splice(i, 1); n = 0; i %= Math.max(p.length, 1); } else { i = (i + 1) % p.length; n++; }
+  }
+  return p;
+}
 function tidy(multi) {
   const out = [];
   for (const poly of multi) {
-    const [o, ...h] = poly.map(open);
+    const [o, ...h] = poly.map(r => clean(open(r)));
     if (!o || o.length < 3 || area(o) < 0.01) continue;
     out.push([signedArea(o) < 0 ? o.reverse() : o, ...h.filter(r => r.length >= 3 && area(r) >= 0.0001).map(r => (signedArea(r) > 0 ? r.reverse() : r))]);
   }
