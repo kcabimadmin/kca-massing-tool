@@ -27,8 +27,11 @@ export function make3dm(rh, d) {
     const [outer, ...holes] = v.rings;
     const ex = rh.Extrusion.create(curve(outer, v.z0), v.z1 - v.z0, true);
     if (!ex) { problems.push(v.id); continue; }
-    // inner profiles are given in the profile's own plane: from the first corner of the outline, at z 0
-    for (const h of holes) if (!ex.addInnerProfile(curve(h.map(([x, y]) => [x - outer[0][0], y - outer[0][1]]), 0))) problems.push(v.id + ' (courtyard)');
+    // inner profiles are given in the profile's own plane: origin at the first corner of the outline, X along its
+    // first side (Max, 16/12/2026: courtyards of turned buildings came out turned too)
+    const pl = ex.getPathPlane(0), O = pl.Origin, X = pl.XAxis, Y = pl.YAxis;
+    const local = ([x, y]) => [(x - O.X) * X.X + (y - O.Y) * X.Y, (x - O.X) * Y.X + (y - O.Y) * Y.Y];
+    for (const h of holes) if (!ex.addInnerProfile(curve(h.map(local), 0))) problems.push(v.id + ' (courtyard)');
     objects.addExtrusion(ex, att(byUse[v.use], v.id, v.text));
     for (const z of v.floors) for (const r of v.rings) objects.addCurve(curve(r, z), att(fl, `${v.id} floor`));
   }
