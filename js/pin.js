@@ -23,7 +23,7 @@ export function broken(was, now) {
     for (const t of b.tiers) for (const z of t.groundZones || []) {
       const nt = tiers.get(t.id), nz = nt?.groundZones?.find(x => x.id === z.id);
       if (!z.pinned || !nt) continue; // gone with its building
-      if (!nz || (nz.pinned && JSON.stringify(nt.outline) === JSON.stringify(t.outline) && text(nz, ['use']) !== text(z, ['use']))) return say('This ground floor zone');
+      if (!nz || (nz.pinned && JSON.stringify(nt.outline) === JSON.stringify(t.outline) && text(nz, ['use', 'from', 'storeys']) !== text(z, ['use', 'from', 'storeys']))) return say('This ground floor zone');
     }
   }
   const areas = now.project.restricted || [];

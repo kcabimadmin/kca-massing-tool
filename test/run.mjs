@@ -98,6 +98,26 @@ test('ground floor zones', () => {
   o.buildings[0].tiers[0].groundZones[0].side = 9; assert.throws(() => M.readOption(JSON.stringify(o)));
   const k = G.pieces([rect(E, N, 10, 10), rect(E + 5, N, 10, 10), rect(E + 2, N + 2, 2, 2)], f => (f[0] || f[1]) && !f[2]); near(k.reduce((s, p) => s + G.area(p), 0), 146, 1e-6);
 });
+test('use zones on upper storeys of a podium', () => {
+  const t = M.newTier(rect(E, N, 40, 20), 6, 'residential'), b = { id: 'b', name: 'B', base: 0, tiers: [t] }, r = M.defaultRules();
+  const z = (id, x, use, from, storeys) => ({ id, type: 'drawn', points: rect(E + x, N - 1, 10, 22), use, from, storeys }); // 10 x 20 inside
+  t.groundZones.push(z('a', 0, 'retail', 0, 1), z('b', 0, 'community', 1, 1), z('c', 30, 'commercial', 0, 2));
+  let f = M.figures([b], r);
+  near(f.byUse.retail.gea, 200); near(f.byUse.community.gea, 200); near(f.byUse.commercial.gea, 400); near(f.byUse.residential.gea, 4800 - 800); near(f.total.gea, 4800);
+  near(f.byUse.residential.nia, 400 * 0.5 + (400 + 3200) * 0.75); // only L00 at the ground floor rate
+  assert.deepEqual(M.zoneBands(t).map(q => [q.s0, q.s1, q.zones.map(x => x.id).join()]), [[0, 1, 'a,c'], [1, 2, 'b,c'], [2, 6, '']]);
+  t.storeys = 1; f = M.figures([b], r); near(f.byUse.community.gea, 200); near(f.byUse.retail.gea, 0); near(f.byUse.commercial.gea, 200); // a zone above the top comes down to it, and the later one wins
+  t.storeys = 6;
+  const o = M.newOption(); o.buildings = [b];
+  const v = XP.volumes(o);
+  assert.deepEqual(v.map(x => [x.id, x.use, x.level, x.levels, x.storeys, x.ground]), [['B-a-GF1', 'retail', 'gf', 'L00', 1, true], ['B-a-GF2', 'commercial', 'gf', 'L00', 1, true], ['B-a-GF3', 'residential', 'gf', 'L00', 1, true],
+    ['B-a-L01-1', 'community', 'part', 'L01', 1, false], ['B-a-L01-2', 'commercial', 'part', 'L01', 1, false], ['B-a-L01-3', 'residential', 'part', 'L01', 1, false], ['B-a-L02', 'residential', 'part', 'L02 to L05', 4, false]]);
+  near(v[3].z0, 4.2); near(v[6].z0, 7.4); near(v[6].z1, 4.2 + 5 * 3.2);
+  const sum = k => v.reduce((a, x) => a + x[k], 0); f = M.figures([b], r); near(sum('gea'), f.total.gea); near(sum('nia'), f.total.nia); near(sum('gea'), 4800);
+  const old = structuredClone(o); for (const q of old.buildings[0].tiers[0].groundZones) { delete q.from; delete q.storeys; } // saved before zones could go up
+  const back = M.readOption(JSON.stringify(old)).buildings[0].tiers[0].groundZones; assert.deepEqual(back.map(q => [q.from, q.storeys]), [[0, 1], [0, 1], [0, 1]]);
+  assert.deepEqual(M.readOption(JSON.stringify(o)).buildings[0].tiers[0].groundZones.map(q => [q.from, q.storeys]), [[0, 1], [1, 1], [0, 2]]);
+});
 test('the area two outlines share', () => {
   const a = rect(E, N, 10, 10), u = [[0, 0], [12, 0], [12, 10], [8, 10], [8, 4], [4, 4], [4, 10], [0, 10]].map(([x, y]) => [E + x, N + y]);
   near(sum(G.shared(a, rect(E + 6, N + 7, 10, 10))), 12, 1e-5); near(sum(G.shared(a, rect(E + 2, N + 2, 3, 3))), 9, 1e-5);

@@ -3,7 +3,7 @@
 import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat, around, inside, onEdge } from './geom.js';
-import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, overlaps, tooClose, clearOf, courtsOf, cleanCourts, solidPieces } from './model.js';
+import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, zoneBands, overlaps, tooClose, clearOf, courtsOf, cleanCourts, solidPieces } from './model.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -281,10 +281,12 @@ export class View {
     if (this.mode === '3d') this.build3d();
     this.draw();
   }
-  zones(t) { // zoneParts, kept while the volume does not change
+  // The storey whose zones the plan shows for a volume: the one picked for the selected volume, else the ground floor
+  planStorey(t) { return this.zlev && this.zlev.t === t.id && this.sel && this.tier === t.id ? Math.min(this.zlev.s, t.storeys - 1) : 0; }
+  zones(t, s = this.planStorey(t)) { // zoneParts of a storey, kept while the volume does not change
     if (t.on || !t.groundZones?.length) return null;
-    const k = JSON.stringify([t.outline.points, t.groundZones, t.courts]);
-    if (!this.zoneCache.has(k)) { if (this.zoneCache.size > 300) this.zoneCache.clear(); this.zoneCache.set(k, zoneParts(t)); }
+    const k = JSON.stringify([s, t.storeys, t.outline.points, t.groundZones, t.courts]);
+    if (!this.zoneCache.has(k)) { if (this.zoneCache.size > 300) this.zoneCache.clear(); this.zoneCache.set(k, zoneParts(t, s)); }
     return this.zoneCache.get(k);
   }
   findHits() {
@@ -396,12 +398,12 @@ export class View {
         if (off && !faded) { m.material.transparent = true; m.material.opacity = 0.14; m.material.depthWrite = false; }
         m.position.z = l.from;
         m.userData = { id: b.id, tier: t.id };
-        for (const z of this.zones(t)?.parts || []) for (const q of z.pieces) { // the ground floor of each zone, drawn over the faces of the volume
+        if (!t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
           const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
           const zo = faded ? m.material.opacity : this.dim(z.use) && !sel ? 0.14 : 1; // a zone picked out stays solid in a faded volume
-          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[1] - l.from, bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
+          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0], bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
           if (sel) zm.material.emissive.set('#333333');
-          zm.position.z = l.from;
+          zm.position.z = l.floors[band.s0];
           this.masses.add(zm);
         }
         const e = [];
@@ -736,7 +738,8 @@ export class View {
       const colour = this.tagColour(b, t);
       if (t.on) { this.text(`${this.mark(t)}+${t.storeys} st`, x, y, { bold: true, colour }); this.tag(b, t, x, y, 11); continue; }
       this.text(this.mark(t) + b.name, x, y - 8, { bold: true, size: 13, colour: this.hit.has(t.id) ? RED : undefined });
-      this.text(`${t.storeys} st`, x, y + 8, { colour });
+      const lv = this.planStorey(t); // the zones shown are of another storey than the ground floor
+      this.text(`${t.storeys} st${lv ? ` · zones at L${String(lv).padStart(2, '0')}` : ''}`, x, y + 8, { colour });
       this.tag(b, t, x, y + 8, 11, 14);
     }
   }

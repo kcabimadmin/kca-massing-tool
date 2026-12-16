@@ -9,7 +9,7 @@
 // files that have no units of their own; levels from the tool's 0.
 import clip from '../lib/clip.js';
 import { ShapeUtils, Vector2 } from '../lib/three.core.js';
-import { USES, useOf, tierLevels, zoneShape, courtsOf, figures } from './model.js';
+import { USES, useOf, tierLevels, zoneShape, zoneBands, levelName, courtsOf, figures } from './model.js';
 import { signedArea, area, innerPoint } from './geom.js';
 import { shapeOf } from './restrict.js';
 
@@ -37,10 +37,14 @@ function tidy(multi) {
 const netOf = poly => area(poly[0]) - poly.slice(1).reduce((s, r) => s + area(r), 0);
 
 // ---------- volumes ----------
-// Each volume (tier) of each building, in the order drawn. A volume on the ground with ground floor zones is
-// cut in two: its ground floor, one piece per use (zones of the same use that touch are one piece), and the
-// storeys above as one. Courtyards are holes. A piece in two parts gives two volumes.
-//   { id, building, tier, use, level: 'all' | 'gf' | 'up', storeys, ground (counts as a ground floor),
+// Each volume (tier) of each building, in the order drawn. A volume on the ground with use zones is cut into
+// runs of storeys with the same zones, each one piece per use (zones of the same use that touch are one piece).
+// With zones on the ground floor only, that is its ground floor by use (-GF1, -GF2...) and the storeys above
+// as one (-UP); runs higher up are named by their first level (-L01-1, -L02...). Courtyards are holes. A
+// piece in two parts gives two volumes.
+//   { id, building, tier, use, level: 'all' | 'gf' (ground floor) | 'up' (all above the ground floor) |
+//     'part' (any other run of storeys), levels (such as 'L01 to L03'; '' on a volume that is not on the
+//     ground), storeys, ground (counts as a ground floor),
 //     z0, z1, first, typical (floor to floor, metres), polys: [[outer, ...holes]] real coordinates, area (m²) }
 export function volumes(opt) {
   const rules = opt.project.rules, out = [];
@@ -51,26 +55,33 @@ export function volumes(opt) {
       const solid = courtsOf(t).length ? clip.difference(mp(t.outline.points), ...courtsOf(t).map(c => mp(c.points))) : mp(t.outline.points);
       const add = (suffix, use, level, polys, storeys, z0, ground) => {
         const parts = tidy(polys);
+        const i0 = L.floors.indexOf(z0), levels = t.on ? '' : levelName(i0) + (storeys > 1 ? ` to ${levelName(i0 + storeys - 1)}` : '');
         parts.forEach((p, k) => out.push({
-          id: id + suffix + (parts.length > 1 ? `-${k + 1}` : ''), building: b.name, tier: t.id, use, level, storeys, ground,
-          z0, z1: L.floors[L.floors.indexOf(z0) + storeys] ?? L.to, first: L.floors[L.floors.indexOf(z0) + 1] - z0, typical: fh.typical,
+          id: id + suffix + (parts.length > 1 ? `-${k + 1}` : ''), building: b.name, tier: t.id, use, level, levels, storeys, ground, of: t.storeys,
+          z0, z1: L.floors[L.floors.indexOf(z0) + storeys] ?? L.to, top: L.to, first: L.floors[L.floors.indexOf(z0) + 1] - z0, typical: fh.typical,
           polys: [p], area: netOf(p),
         }));
       };
-      const zones = t.on ? [] : t.groundZones || [];
-      if (!zones.length) return add('', t.use, 'all', solid, t.storeys, L.from, !t.on);
-      // ground floor by use: the later zone wins where zones meet; the rest keeps the volume's use
-      const shapes = zones.map(z => mp(zoneShape(t, z))), byUse = new Map();
-      zones.forEach((z, k) => {
-        let p = clip.intersection(solid, shapes[k]);
-        if (k + 1 < zones.length && p.length) p = clip.difference(p, ...shapes.slice(k + 1));
-        if (p.length) byUse.set(z.use, byUse.has(z.use) ? clip.union(byUse.get(z.use), p) : p);
-      });
-      const rest = clip.difference(solid, ...shapes);
-      if (rest.length) byUse.set(t.use, byUse.has(t.use) ? clip.union(byUse.get(t.use), rest) : rest);
-      let k = 0;
-      for (const [use, p] of byUse) add(`-GF${++k}`, use, 'gf', p, 1, L.from, true);
-      if (t.storeys > 1) add('-UP', t.use, 'up', solid, t.storeys - 1, L.floors[1], false);
+      const bands = zoneBands(t);
+      if (bands.length === 1 && !bands[0].zones.length) return add('', t.use, 'all', solid, t.storeys, L.from, !t.on);
+      for (const { s0, s1, zones } of bands) {
+        const n = s1 - s0, z0 = L.floors[s0], top = s1 === t.storeys;
+        if (!zones.length) { // no zone on these storeys: one piece; above the ground floor up to the top, as before zones could go up
+          add(s0 === 1 && top ? '-UP' : `-${levelName(s0)}`, t.use, s0 === 1 && top ? 'up' : 'part', solid, n, z0, !s0);
+          continue;
+        }
+        // by use: the later zone wins where zones meet; the rest keeps the volume's use
+        const shapes = zones.map(z => mp(zoneShape(t, z))), byUse = new Map();
+        zones.forEach((z, k) => {
+          let p = clip.intersection(solid, shapes[k]);
+          if (k + 1 < zones.length && p.length) p = clip.difference(p, ...shapes.slice(k + 1));
+          if (p.length) byUse.set(z.use, byUse.has(z.use) ? clip.union(byUse.get(z.use), p) : p);
+        });
+        const rest = clip.difference(solid, ...shapes);
+        if (rest.length) byUse.set(t.use, byUse.has(t.use) ? clip.union(byUse.get(t.use), rest) : rest);
+        let k = 0;
+        for (const [use, p] of byUse) add(s0 ? `-${levelName(s0)}-${++k}` : `-GF${++k}`, use, !s0 && n === 1 ? 'gf' : 'part', p, n, z0, !s0);
+      }
     });
   }
   return out.map(v => ({ ...v, ...areasOf(v, rules) }));
@@ -128,7 +139,7 @@ export function revitJson(opt, o, vols = volumes(opt), when = new Date()) {
       nia_residential: r.rates.niaResidential, nia_residential_ground: r.rates.niaResidentialGround, nia_other: r.rates.niaOther, home_sizes_m2: r.homeSizes },
     uses: USES.map(u => ({ id: u.id, name: u.name, colour: u.colour, excluded: !!u.excluded })),
     volumes: vols.map(v => ({
-      id: v.id, building: v.building, use: useOf(v.use).name, use_id: v.use, level: v.level, ground: v.ground,
+      id: v.id, building: v.building, use: useOf(v.use).name, use_id: v.use, level: v.level, levels: v.levels, ground: v.ground,
       storeys: v.storeys, base_m: round(v.z0), top_m: round(v.z1), height_m: round(v.z1 - v.z0), first_floor_m: round(v.first), typical_floor_m: round(v.typical),
       footprint_mm: v.polys[0][0].map(q => local(o, q)), holes_mm: v.polys[0].slice(1).map(h => h.map(q => local(o, q))),
       footprint_area_m2: round(v.area, 2), gea_m2: round(v.gea, 1), gia_m2: round(v.gia, 1), nia_m2: round(v.nia, 1),
@@ -143,7 +154,7 @@ export function csv(opt, vols = volumes(opt)) {
   const homes = r.homeSizes.map(m2 => `Homes at ${m2} m2`);
   const head = ['Building', 'Volume', 'Use', 'Part', 'Storeys', 'Base (m)', 'Top (m)', 'Footprint (m2)', 'GEA (m2)', 'GIA (m2)', 'NIA (m2)', ...homes];
   const part = { all: 'whole volume', gf: 'ground floor', up: 'storeys above the ground floor' };
-  const rows = vols.map(v => [v.building, v.id, useOf(v.use).name, part[v.level], v.storeys, f(v.z0, 2), f(v.z1, 2), f(v.area), f(v.gea), f(v.gia), f(v.nia), ...v.homes.map(h => f(h))]);
+  const rows = vols.map(v => [v.building, v.id, useOf(v.use).name, part[v.level] || v.levels, v.storeys, f(v.z0, 2), f(v.z1, 2), f(v.area), f(v.gea), f(v.gia), f(v.nia), ...v.homes.map(h => f(h))]);
   const t = figures(opt.buildings, r);
   const total = ['Total (parking left out)', '', '', '', '', '', '', f(t.footprint), f(t.total.gea), f(t.total.gia), f(t.total.nia), ...t.homes.map(h => f(h.n))];
   const note = [`Option: ${opt.name}. Exported ${new Date().toLocaleString('en-GB')} from the KCA Massing Tool. Early-stage estimates: GIA and NIA are shares of GEA set in Settings.`];
@@ -168,7 +179,7 @@ export function dxf(opt, o, vols = volumes(opt)) {
   const text = (s, p, h, lay) => { const [x, y] = local(o, p); put(0, 'TEXT', 8, lay, 10, x, 20, y, 30, 0, 40, h, 1, s, 72, 1, 11, x, 21, y, 31, 0, 73, 2); };
   for (const v of vols) {
     for (const ring of v.polys[0]) poly(ring, `KCA-MASSING-${layer(v.use)}`);
-    if (v.level !== 'gf') text(`${v.id} (${v.level === 'up' ? v.storeys + 1 : v.storeys})`, innerPoint(v.polys[0][0]), 1500, 'KCA-MASSING-TEXT');
+    if (v.level !== 'gf' && v.z1 === v.top) text(`${v.id} (${v.of})`, innerPoint(v.polys[0][0]), 1500, 'KCA-MASSING-TEXT');
   }
   const ex = extras(opt);
   if (ex.site) poly(ex.site, 'KCA-SITE-BOUNDARY');

@@ -175,6 +175,9 @@ function refresh() {
   more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
+  if (view.zlev && (view.zlev.t !== tier || more.length)) view.zlev = null; // the storey of the zones in plan is of the selected volume only
+  { const t = act(find(sel)), z = zsel && !more.length && !t?.on && t?.groundZones?.find(q => q.id === zsel); // a selected zone is shown on its storey
+    if (z && !M.zoneOn(t, z, view.zlev?.t === t.id ? Math.min(view.zlev.s, t.storeys - 1) : 0)) view.zlev = { t: t.id, s: M.zoneSpan(t, z)[0] }; }
   if (isWhole()) tier = find(sel).tiers[0].id; // the base, which carries everything on it
   view.sel = sel; view.tier = tier; view.also = more; view.whole = isWhole(); setAxis(mainAxis()); turnPlan();
   sun.refresh(); hours.refresh(); // the location may have changed (Settings, undo); is the sun hours result still this option's?
@@ -345,34 +348,47 @@ function courtsPanel(b, t) {
   draw.onclick = () => { draw.blur(); if (view.mode !== 'plan') mode('plan'); setTool('draw', null, { b: id, t: tid, court: true }); };
   p.replaceChildren(el('h3', { textContent: 'Courtyards' }), ...(rows.length ? [el('table', { id: 'ctab' }, el('tr', {}, ...['', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows)] : []), el('p', {}, draw));
 }
-// Ground floor zones of the selected volume
+// Use zones of the selected volume, each on one or more of its storeys (L00 the ground floor). The plan shows
+// the zones of one storey of the selected volume, picked here; a new zone goes on that storey.
 function zonesPanel(b, t) {
-  const { parts, rest } = view.zones(t) || { parts: [], rest: area(t.outline.points) }, id = b.id, tid = t.id;
+  const n = t.storeys, s = view.planStorey(t), id = b.id, tid = t.id, { rest } = view.zones(t) || { rest: M.netArea(t) };
   const zone = zid => find(id)?.tiers.find(x => x.id === tid)?.groundZones.find(z => z.id === zid);
-  const rows = parts.map(({ z, area: a }) => {
+  const levels = (from, v, title) => { const e = el('select', { className: 'zl', title }, ...Array.from({ length: n - from }, (_, k) => el('option', { value: from + k, textContent: M.levelName(from + k) }))); e.value = v; return e; };
+  const show = v => { view.zlev = { t: tid, s: v }; refresh(); };
+  const rows = t.groundZones.map(z => {
+    const [a0, a1] = M.zoneSpan(t, z);
+    let a = 0; // over all its storeys; where a later zone takes part of a storey, that part is not counted here
+    for (let k = a0; k < a1; k++) a += view.zones(t, k)?.parts.find(p => p.z === z)?.area || 0;
     const use = el('select', { title: 'Use' }, ...M.USES.map(u => el('option', { value: u.id, textContent: u.name })));
-    use.value = z.use; use.onchange = () => change(() => { zone(z.id).use = use.value; last.zone = use.value; });
+    use.value = z.use; use.onchange = () => { use.blur(); change(() => { zone(z.id).use = use.value; last.zone = use.value; }); };
     const d = el('span', { className: 'dot' }); d.style.background = M.useOf(z.use).colour;
-    let how = el('span', { className: 'note', textContent: 'Drawn' });
-    if (z.type === 'strip') {
-      const mm = el('input', { inputMode: 'decimal', autocomplete: 'off', value: fmtMm(z.depth), className: 'zd', title: 'Depth from the side, in mm' });
-      mm.onfocus = () => mm.select();
-      mm.onkeydown = e => { if (e.key === 'Enter') mm.blur(); else if (e.key === 'Escape') { mm.value = fmtMm(z.depth); mm.blur(); } };
-      mm.onchange = () => { const v = Number(mm.value.replace(/[\s,]/g, '')); if (!(v >= 100 && v <= 500000)) { mm.value = fmtMm(z.depth); return toast('The depth goes from 100 to 500,000 mm.'); } last.depth = v / 1000; change(() => { zone(z.id).depth = v / 1000; }); };
-      how = el('span', { title: 'Depth from the side' }, mm, ' mm');
+    let lv = el('span', { className: 'note', textContent: 'L00' });
+    if (n > 1) {
+      const lo = levels(0, a0, 'Lowest level of this zone'), hi = levels(a0, a1 - 1, 'Highest level of this zone');
+      lo.onchange = () => { const v = +lo.value; lo.blur(); view.zlev = { t: tid, s: v }; change(() => { const q = zone(z.id); q.storeys = Math.max(1, a1 - v); q.from = v; }); };
+      hi.onchange = () => { const v = +hi.value; hi.blur(); change(() => { zone(z.id).storeys = v - a0 + 1; }); };
+      lv = el('span', { className: 'zlv', title: 'From the lowest level to the highest' }, lo, '–', hi);
     }
-    const x = el('button', { textContent: '\u00d7', className: 'x', title: 'Remove this zone' });
+    const x = el('button', { textContent: '×', className: 'x', title: 'Remove this zone' });
     x.onclick = () => change(() => { const q = find(id).tiers.find(v => v.id === tid); q.groundZones = q.groundZones.filter(v => v.id !== z.id); });
-    const row = el('tr', { className: z.id === zsel ? 'on' : '', title: 'Click to edit this zone on the drawing' }, el('td', {}, d, use), el('td', { textContent: num(a) }), el('td', {}, x));
-    row.onclick = e => { if (!e.target.closest('select, input, button') && view.mode === 'plan') pickZone(z.id === zsel ? null : z.id); };
+    const row = el('tr', { className: (z.id === zsel ? 'on' : '') + (s >= a0 && s < a1 ? '' : ' away'), title: 'Click to edit this zone on the drawing' }, el('td', {}, d, use), el('td', {}, lv), el('td', { textContent: num(a) }), el('td', {}, x));
+    row.onclick = e => {
+      if (e.target.closest('select, input, button') || view.mode !== 'plan') return;
+      if (z.id !== zsel && !(s >= a0 && s < a1)) view.zlev = { t: tid, s: a0 }; // to its storey, to edit it there
+      pickZone(z.id === zsel ? null : z.id);
+    };
     return row;
   });
-  const draw = el('button', { textContent: 'Draw a zone', title: 'Draw it a little past the facade: only the part inside counts, so it still reaches the facade when the outline is stretched' });
-  draw.onclick = () => { draw.blur(); setTool('draw', null, { b: id, t: tid }); };
-  $('zones').replaceChildren(el('h3', { textContent: 'Ground floor' }),
-    ...(rows.length ? [el('table', { id: 'ztab' }, el('tr', {}, ...['Use', 'm²', ''].map(s => el('th', { textContent: s }))), ...rows),
-      el('p', { className: 'note', textContent: `The other ${num(rest)} m² are ${M.useOf(t.use).name.toLowerCase()}.` })]
-      : [el('p', { className: 'note', textContent: `All ${M.useOf(t.use).name.toLowerCase()}. Give part of it another use:` })]),
+  const draw = el('button', { textContent: 'Draw a zone', title: `On ${M.levelName(s)}. Draw it a little past the facade: only the part inside counts, so it still reaches the facade when the outline is stretched` });
+  draw.onclick = () => { draw.blur(); if (view.mode !== 'plan') mode('plan'); setTool('draw', null, { b: id, t: tid, s }); };
+  const pick = n > 1 ? levels(0, s, 'The storey whose zones the plan shows') : null;
+  if (pick) pick.onchange = () => { const v = +pick.value; pick.blur(); zsel = null; show(v); };
+  const name = M.useOf(t.use).name.toLowerCase();
+  $('zones').replaceChildren(el('h3', { textContent: 'Use zones' }),
+    ...(pick ? [el('label', { className: 'row', title: 'The plan shows the zones of this storey; a new zone goes on it' }, 'Plan at', pick)] : []),
+    ...(rows.length ? [el('table', { id: 'ztab' }, el('tr', {}, ...[['Use'], ['Levels'], ['m²', 'Over all its levels'], ['']].map(([q, tip]) => el('th', { textContent: q, title: tip || '' }))), ...rows),
+      el('p', { className: 'note', textContent: `On ${M.levelName(s)}, the other ${num(rest)} m² are ${name}.` })]
+      : [el('p', { className: 'note', textContent: `All ${name}. Give part of a storey another use:` })]),
     el('p', {}, draw));
 }
 // A strip along the selected side, or along the next side clicked
@@ -959,10 +975,11 @@ function finish() {
       stopDraw(); commit(before); setTool('select'); zsel = id; refresh();
       return toast(`Courtyard of ${num(area(p))} m², through all ${t.storeys} storeys of this volume.`);
     }
-    if (!M.zoneParts({ ...t, groundZones: [{ id: 'x', type: 'drawn', points: p, use: 'retail' }] }).parts[0].area) return toast('The zone has to be at least in part inside the ground floor.');
+    const zs = Math.min(zoneFor.s || 0, t.storeys - 1); // on the storey the plan shows
+    if (!M.zoneParts({ ...t, groundZones: [{ id: 'x', type: 'drawn', points: p, use: 'retail', from: zs, storeys: 1 }] }, zs).parts[0].area) return toast('The zone has to be at least in part inside the volume.');
     const before = snapText();
     const id = M.zoneId();
-    t.groundZones.push({ id, type: 'drawn', points: p, use: last.zone || (t.use === 'retail' ? 'residential' : 'retail') });
+    t.groundZones.push({ id, type: 'drawn', points: p, use: last.zone || (t.use === 'retail' ? 'residential' : 'retail'), from: zs, storeys: 1 });
     stopDraw(); commit(before); setTool('select'); zsel = id; return refresh();
   }
   const before = snapText(), host = find(onto);

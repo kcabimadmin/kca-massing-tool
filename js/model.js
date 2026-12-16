@@ -2,7 +2,8 @@
 //   project  - rules snapshot; becomes the separate project file in phase 1
 //   building - name, base level, stack of tiers
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
-//              floorHeights (null = project heights), groundZones (uses on part of the ground floor),
+//              floorHeights (null = project heights), groundZones (uses on part of one or more storeys, ground volumes only;
+//              the name stays from when they were on the ground floor only),
 //              courts (courtyards: holes through every storey of the volume, [{ id, points }])
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
@@ -160,10 +161,32 @@ export function tierLevels(b, rules) {
 }
 export const heightOf = (b, rules) => Math.max(...[...tierLevels(b, rules).values()].map(l => l.to)) - b.base;
 
-// ---------- ground floor zones ----------
-// A zone gives part of the ground floor of a volume on the ground another use. A strip runs along one
-// side, a set depth in; a drawn zone is any outline. Only what is inside the volume counts, and where
-// zones meet the later one wins. What no zone takes keeps the volume's use.
+// ---------- use zones ----------
+// A zone gives part of one or more storeys of a volume on the ground another use: from (its first storey,
+// 0 = the ground floor, L00) and storeys (1 or more). A strip runs along one side, a set depth in; a drawn
+// zone is any outline. Only what is inside the volume counts, and where zones meet on a storey the later one
+// wins. What no zone takes keeps the volume's use. Saved zones without from and storeys are on L00 only.
+export const levelName = s => 'L' + String(s).padStart(2, '0');
+// The storeys a zone takes, [first, past the last], kept inside its volume: when the volume loses storeys,
+// a zone above its new top comes down to its top storey
+export function zoneSpan(t, z) {
+  const a = Math.min(Math.max(0, z.from || 0), t.storeys - 1);
+  return [a, Math.min(t.storeys, a + Math.max(1, z.storeys || 1))];
+}
+const zonesOf = t => (t.on ? [] : t.groundZones || []);
+export const zoneOn = (t, z, s) => { const [a, b] = zoneSpan(t, z); return s >= a && s < b; };
+// Runs of storeys with the same zones, bottom up: [{ s0, s1 (past the last), zones }]
+export function zoneBands(t) {
+  const zs = zonesOf(t), cuts = new Set([0, t.storeys]);
+  for (const z of zs) zoneSpan(t, z).forEach(s => cuts.add(s));
+  const c = [...cuts].sort((x, y) => x - y), out = [];
+  for (let i = 0; i + 1 < c.length; i++) {
+    const zones = zs.filter(z => zoneOn(t, z, c[i])), last = out[out.length - 1];
+    if (last && last.zones.length === zones.length && last.zones.every((z, k) => z === zones[k])) last.s1 = c[i + 1];
+    else out.push({ s0: c[i], s1: c[i + 1], zones });
+  }
+  return out;
+}
 export function zoneShape(t, z) {
   if (z.type === 'drawn') return z.points;
   const p = t.outline.points, n = p.length, a = p[z.side % n], b = p[(z.side + 1) % n], u = unit(a, b), s = Math.sign(signedArea(p)) || 1;
@@ -185,9 +208,10 @@ export function netArea(t) {
 // Courtyards that are wholly inside the outline and apart from each other, so they can be cut as holes
 export const cleanCourts = t => courtsOf(t).every((z, i) => within(z.points, t.outline.points) && courtsOf(t).every((w, j) => j <= i || !overlap(z.points, w.points)));
 
-// The ground floor by use: each zone's own pieces, and the rest. Courtyards take their part from every zone.
-export function zoneParts(t) {
-  const zs = t.on ? [] : t.groundZones || [], all = [t.outline.points, ...zs.map(z => zoneShape(t, z)), ...courtsOf(t).map(z => z.points)];
+// One storey by use (s, 0 = the ground floor): each zone on it, its own pieces, and the rest. Courtyards take
+// their part from every zone.
+export function zoneParts(t, s = 0) {
+  const zs = zonesOf(t).filter(z => zoneOn(t, z, s)), all = [t.outline.points, ...zs.map(z => zoneShape(t, z)), ...courtsOf(t).map(z => z.points)];
   const parts = zs.map((z, k) => { const p = pieces(all, f => f[0] && f[k + 1] && !f.slice(k + 2).some(Boolean)); return { z, use: z.use, pieces: p, area: p.reduce((s, q) => s + area(q), 0) }; });
   const total = netArea(t), used = parts.reduce((s, q) => s + q.area, 0);
   return { parts, rest: Math.max(0, total - used) };
@@ -229,10 +253,13 @@ export function figures(buildings, rules) {
     const a = netArea(t);
     if (t.on) { add(t.use, a * t.storeys, false); continue; }
     footprint += a;
-    const { parts, rest } = t.groundZones?.length ? zoneParts(t) : { parts: [], rest: a };
-    for (const z of parts) add(z.use, z.area, true);
-    add(t.use, rest, true);
-    add(t.use, a * (t.storeys - 1), false);
+    for (const { s0, s1, zones } of zoneBands(t)) { // the first storey counts as a ground floor
+      const { parts, rest } = zones.length ? zoneParts(t, s0) : { parts: [], rest: a };
+      for (const [ground, n] of [[true, s0 ? 0 : 1], [false, s1 - s0 - (s0 ? 0 : 1)]]) if (n) {
+        for (const z of parts) add(z.use, z.area * n, ground);
+        add(t.use, rest * n, ground);
+      }
+    }
   }
   const total = { gea: 0, gia: 0, nia: 0 };
   for (const u of USES) if (!u.excluded) for (const k in total) total[k] += byUse[u.id][k];
@@ -346,6 +373,10 @@ export function readOption(text) {
       for (const z of t.groundZones) if (typeof z?.id !== 'string' || !useOf(z.use) || !(z.type === 'strip' ? Number.isInteger(z.side) && z.side >= 0 && z.side < p.length && num(z.depth, 0.1, 500)
         : z.type === 'drawn' && Array.isArray(z.points) && z.points.every(q => Array.isArray(q) && num(q[0], -1e9, 1e9) && num(q[1], -1e9, 1e9)) && outlineOk(z.points))) fail();
       t.groundZones = t.groundZones.map(z => (z.type === 'strip' ? { id: z.id, type: 'drawn', points: zoneShape(t, z), use: z.use, ...(z.pinned ? { pinned: true } : {}) } : z)); // strips are no longer offered: drawn zones from now on
+      for (const z of t.groundZones) { // first storey and storeys; saved before zones could go up: L00, one storey
+        z.from = Number.isInteger(z.from) && num(z.from, 0, 199) ? z.from : 0;
+        z.storeys = Number.isInteger(z.storeys) && num(z.storeys, 1, 200) ? z.storeys : 1;
+      }
       seen.add(t.id);
     }
   }
