@@ -50,6 +50,14 @@ test('annotations in plan', () => {
   assert.deepEqual(M.readOption(JSON.stringify(o)).notes.map(n => n.id), ['n1', 'n2', 'n3']); // what cannot be read is left out
   delete o.notes; assert.deepEqual(M.readOption(JSON.stringify(o)).notes, []); // files from before annotations
 });
+test('reference lines', () => {
+  const q = NT.squareTo([E, N], [E + 10, N + 3], 0); near(q[0], E + 10); near(q[1], N); const r = NT.squareTo([E, N], [E + 2, N + 9], Math.PI / 4); near(r[0] - E, r[1] - N); near(r[0] - E, 5.5); // along a main direction of 45°
+  const o = M.newOption(); o.buildings = [{ id: 'A', name: 'A', base: 0, tiers: [{ ...M.newTier(rect(E, N, 10, 10), 3, 'retail'), id: 'tA' }] }];
+  o.notes = [{ id: 'l1', type: 'line', a: [E + 10, N + 10], b: [E + 60, N + 40] }, { id: 'l2', type: 'line', a: [E, N], b: [E, N] }];
+  const ok = M.readOption(JSON.stringify(o)); assert.deepEqual(ok.notes.map(n => n.id), ['l1']); // a line with no length is left out
+  const was = structuredClone(ok); ok.buildings[0].tiers[0].outline.points = rect(E + 3, N, 10, 10); NT.followNotes(ok, was);
+  near(ok.notes[0].a[0], E + 13); near(ok.notes[0].b[0], E + 60); // the end on the corner goes with it, the free end stays
+});
 test('annotations follow the buildings', () => {
   const seg = [[[E + 10, N], [E + 10, N + 50]]];
   const f = NT.perpendicular([E, N + 20], [E + 10.2, N + 21], 2, seg); near(f.p[0], E + 10); near(f.p[1], N + 20); assert.equal(f.kind, 'Perpendicular');

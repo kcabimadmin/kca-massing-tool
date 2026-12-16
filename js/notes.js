@@ -1,16 +1,17 @@
-// Annotations in plan, as in Revit: dimensions, angles and text notes. They are kept in the option
-// (opt.notes, real coordinates in metres) and only shown in plan for now. They do not follow the
-// buildings: a dimension stays where it was put when a building moves.
+// Annotations in plan, as in Revit: dimensions, angles, text notes and reference lines. They are kept in
+// the option (opt.notes, real coordinates in metres) and only shown in plan for now. Ends put on a building
+// follow it (followNotes); text does not.
 //   dim   - a, b: the points measured; u: the direction measured along; at: a point on the dimension line
 //   angle - c: the vertex; a0: where the arc starts and sweep: how far it turns anticlockwise (radians); r: its radius
 //   text  - p: its middle; s: the words
+//   line  - a, b: its ends. A reference line, as Revit's reference planes: buildings catch it
 import { dist, unit, segDist } from './geom.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
 
-export const TOOLS = ['dim', 'angle', 'text'];
-const INK = '#374151', ON = '#1d4ed8', TAU = 2 * Math.PI, FONT = '400 13px "Segoe UI", system-ui, sans-serif';
+export const TOOLS = ['dim', 'angle', 'text', 'line'];
+const INK = '#374151', ON = '#1d4ed8', REF = '#0e7490', TAU = 2 * Math.PI, FONT = '400 13px "Segoe UI", system-ui, sans-serif';
 let seq = 0;
 const nid = () => 'n' + Date.now().toString(36) + (seq++).toString(36);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
@@ -43,6 +44,11 @@ export function angleAt(c, d1, d2, q) {
     if (wrap(t - a0) < sweep) return { a0, sweep, r: dist(c, q) };
   }
   return null;
+}
+// w brought onto the main direction through a, or the square to it, whichever is nearer
+export function squareTo(a, w, axis) {
+  const x = clean(polar(axis)), y = [-x[1], x[0]], d = sub(w, a), u = Math.abs(dot(d, x)) >= Math.abs(dot(d, y)) ? x : y;
+  return add(a, u, dot(d, u));
 }
 export const degrees = sweep => `${Number((sweep * 180 / Math.PI).toFixed(1))}°`;
 // Two directions that are not the same line, from the angles of the lines met at a corner
@@ -100,6 +106,7 @@ export function followNotes(opt, was) {
   for (const n of opt.notes) {
     const w = was.notes?.find(x => x.id === n.id && x.type === n.type);
     if (w) Object.assign(n, structuredClone(w)); // from where it was before the edit, so a drag can call this at every step
+    if (n.type === 'line') { const A = go(n.a), B = go(n.b); if (A) n.a = A.v; if (B) n.b = B.v; continue; }
     if (n.type === 'dim') {
       const A = go(n.a), B = go(n.b);
       if (!A && !B) continue;
@@ -134,12 +141,13 @@ export function readNotes(list) {
   const p = q => Array.isArray(q) && q.length === 2 && q.every(v => n(v, -1e9, 1e9));
   return (Array.isArray(list) ? list : []).filter(x => typeof x?.id === 'string' && (
     x.type === 'dim' ? p(x.a) && p(x.b) && p(x.u) && Math.abs(Math.hypot(...x.u) - 1) < 1e-6 && p(x.at)
+    : x.type === 'line' ? p(x.a) && p(x.b) && dist(x.a, x.b) > 1e-4
     : x.type === 'angle' ? p(x.c) && n(x.a0, -10, 10) && n(x.sweep, 1e-6, Math.PI) && n(x.r, 1e-4, 1e7)
     : x.type === 'text' && p(x.p) && typeof x.s === 'string' && !!x.s.trim() && x.s.length <= 500));
 }
 
 // ---------- the tools ----------
-// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w), segs(w, r), axis(), deselect(), toast(s), input }
+// ctx: { view, opt(), change(f), commit(before), snap() (the option as text), catchAt(w, skipId), segs(w, r), shift(), axis(), deselect(), toast(s), input }
 export function makeNotes(ctx) {
   const { view } = ctx;
   let tool = null, pts = [], rays = null, cur = null, snap = null, square = false;
@@ -199,8 +207,14 @@ export function makeNotes(ctx) {
     if (on) { g.strokeStyle = ON; g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(x - w - 2, y - h - 2, 2 * w + 4, 2 * h + 4); g.setLineDash([]); }
     view.text(n.s, x, y, { size: 13, colour: col });
   }
+  function drawLine(n, col, on) { // dash and dot, as a reference plane; the ends show when selected, to drag them
+    const g = view.g, a = S(n.a), b = S(n.b);
+    g.strokeStyle = col; line(a, b, on ? 1.5 : 1.2, [12, 4, 2, 4]);
+    if (on) for (const p of [a, b]) { g.beginPath(); g.arc(...p, 4, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.5; g.stroke(); }
+  }
   function drawNote(n, col, on = false) {
-    if (n.type === 'dim') drawDim(n, col); else if (n.type === 'angle') drawAngle(n, col); else drawText(n, col, on);
+    if (n.type === 'line') drawLine(n, col === INK ? REF : col, on);
+    else if (n.type === 'dim') drawDim(n, col); else if (n.type === 'angle') drawAngle(n, col); else drawText(n, col, on);
   }
   function preview() {
     const g = view.g;
@@ -208,6 +222,10 @@ export function makeNotes(ctx) {
     if (tool === 'dim' && cur) {
       if (pts.length === 1) { line(S(pts[0]), S(cur), 1.5, [6, 4]); if (dist(S(pts[0]), S(cur)) > 40) view.text(fmtMm(dist(pts[0], cur)), ...add(S(pts[0]), sub(S(cur), S(pts[0])), 0.5), { size: 12, colour: ON }); }
       if (pts.length === 2) drawDim({ a: pts[0], b: pts[1], u: dimDir(pts[0], pts[1], cur, square, ctx.axis()), at: cur }, ON);
+    }
+    if (tool === 'line' && cur && pts.length) {
+      drawLine({ a: pts[0], b: cur }, ON, false);
+      if (dist(S(pts[0]), S(cur)) > 40) view.text(fmtMm(dist(pts[0], cur)), ...add(S(pts[0]), sub(S(cur), S(pts[0])), 0.5), { size: 12, colour: ON });
     }
     if (tool === 'angle' && cur) {
       if (rays) {
@@ -230,7 +248,8 @@ export function makeNotes(ctx) {
     let best = null, bd = 7;
     const take = (id, d) => { if (d < bd) { bd = d; best = id; } };
     for (const n of list()) {
-      if (n.type === 'dim') {
+      if (n.type === 'line') take(n.id, segDist(m, S(n.a), S(n.b)));
+      else if (n.type === 'dim') {
         const { a, b, d, at } = dimText(n);
         take(n.id, Math.min(segDist(m, add(a, d, -4), add(b, d, 4)), dist(m, at) * 0.5));
       } else if (n.type === 'angle') {
@@ -248,8 +267,14 @@ export function makeNotes(ctx) {
   // ---------- placing ----------
   function track(m, sh) {
     square = sh;
-    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'angle' && !rays;
+    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || (tool === 'angle' && !rays);
     snap = point ? ctx.catchAt(w) : null;
+    if (tool === 'line' && pts.length && sh) { // square: along the main direction or across it, up to what was caught
+      cur = squareTo(pts[0], snap ? snap.p : w, ctx.axis());
+      if (snap) snap = { ...snap, p: cur, kind: snap.kind === 'Corner' ? 'Level with corner' : snap.kind };
+      redraw();
+      return cur;
+    }
     if (tool === 'dim' && pts.length === 1 && snap?.kind !== 'Corner') { // the square from the first point to a face wins over a midpoint or a point on it
       const r = 11 / view.px(), f = perpendicular(pts[0], w, r, ctx.segs(w, r));
       if (f) snap = f;
@@ -266,6 +291,12 @@ export function makeNotes(ctx) {
   function click() {
     if (!cur) return;
     if (tool === 'text') return startEdit(null, cur);
+    if (tool === 'line') {
+      if (!pts.length) { pts = [cur]; return redraw(); }
+      if (dist(pts[0], cur) < 0.1) return ctx.toast('A reference line has to be at least 100 mm long.');
+      const a = pts[0]; pts = []; snap = null; make({ type: 'line', a, b: cur });
+      return;
+    }
     if (tool === 'dim') {
       if (pts.length < 2) { if (!pts.length || dist(pts[0], cur) > 0.0005) pts.push(cur); return redraw(); }
       const n = { type: 'dim', a: pts[0], b: pts[1], u: dimDir(pts[0], pts[1], cur, square, ctx.axis()), at: cur };
@@ -323,7 +354,8 @@ export function makeNotes(ctx) {
     if (!id) { if (sel) { sel = null; redraw(); } return false; }
     ctx.deselect();
     sel = id;
-    drag = { id, from: view.toWorld(...m), down: m, was: structuredClone(find(id)), before: ctx.snap(), live: false };
+    const n = find(id), end = n.type === 'line' ? ['a', 'b'].find(k => dist(m, S(n[k])) < 9) : undefined; // an end of a line moves alone
+    drag = { id, end, from: view.toWorld(...m), down: m, was: structuredClone(n), before: ctx.snap(), live: false };
     redraw();
     return true;
   }
@@ -335,7 +367,15 @@ export function makeNotes(ctx) {
     drag.live = true;
     const n = find(drag.id), w = view.toWorld(...m), d = sub(w, drag.from), was = drag.was;
     if (!n) { drag = null; return false; }
-    if (n.type === 'dim') n.at = add(was.at, d);
+    snap = null;
+    if (n.type === 'line' && drag.end) { // catches corners and lines, but not the line itself; Shift keeps it square
+      const k = drag.end, o = k === 'a' ? n.b : n.a;
+      snap = ctx.catchAt(w, n.id);
+      let q = snap ? snap.p : add(was[k], d);
+      if (ctx.shift?.()) q = squareTo(o, q, ctx.axis());
+      if (dist(q, o) >= 0.1) n[k] = q;
+    } else if (n.type === 'line') { n.a = add(was.a, d); n.b = add(was.b, d); }
+    else if (n.type === 'dim') n.at = add(was.at, d);
     else if (n.type === 'angle') n.r = Math.max(1e-3, was.r + dist(was.c, w) - dist(was.c, drag.from));
     else n.p = add(was.p, d);
     redraw();
@@ -344,7 +384,7 @@ export function makeNotes(ctx) {
   function up() {
     if (!drag) return false;
     const d = drag;
-    drag = null;
+    drag = null; snap = null;
     if (d.live) ctx.commit(d.before);
     redraw();
     return true;
@@ -352,7 +392,7 @@ export function makeNotes(ctx) {
   function stopDrag() { // Esc while dragging: back where it was
     const n = drag && find(drag.id);
     if (n) Object.assign(n, drag.was);
-    drag = null; redraw();
+    drag = null; snap = null; redraw();
   }
 
   return {
@@ -386,6 +426,8 @@ export function makeNotes(ctx) {
       return true;
     },
     drop() { if (sel) { sel = null; redraw(); } },
+    // The reference lines, for the buildings to catch while they are shown; skip: ids to leave out
+    segs(skip) { return shown ? list().filter(n => n.type === 'line' && !skip?.has(n.id)).map(n => [n.a, n.b]) : []; },
     cancel() { pts = []; rays = null; drag = null; endEdit(false); },
     hint() {
       if (editing) return 'Type the note, then Enter. Esc cancels.';
@@ -393,8 +435,11 @@ export function makeNotes(ctx) {
         : 'Click where the dimension line goes. Hold Shift to measure along the main direction or square to it.';
       if (tool === 'angle') return rays ? 'Click where the arc goes. The side you click on picks which of the four angles is measured.'
         : !pts.length ? 'Click a corner where two lines meet. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
+      if (tool === 'line') return !pts.length ? 'Click where the reference line starts. It catches corners, midpoints and lines.'
+        : 'Click where it ends. Hold Shift to keep it along the main direction or square to it. Buildings catch these lines.';
       if (tool === 'text') return 'Click where the note goes and type it. Enter finishes; the tool stays on for the next one.';
       const n = sel && find(sel);
+      if (n && plan() && n.type === 'line') return 'Drag the line to move it, or an end to move that end alone (Shift keeps it square). Delete removes it.';
       if (n && plan()) return n.type === 'text' ? 'Drag the note to move it. Double-click it to change the words. Delete removes it.'
         : n.type === 'dim' ? 'Drag the dimension to move its line. Delete removes it.' : 'Drag the angle to move its arc in or out. Delete removes it.';
       return null;

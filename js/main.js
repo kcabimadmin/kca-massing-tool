@@ -36,10 +36,11 @@ let sun = { refresh() { }, north: () => 0 }; // made further down, with the view
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
-  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r), shift: () => shift,
+  catchAt: (w, skip) => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r, skip && new Set([skip]))); }, segs: (w, r) => nearSegs(w, r), shift: () => shift,
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
 });
-const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext' };
+const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline' };
+let rKey = 0; // when R was pressed: R then P is a reference line, as in Revit
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
 const restrict = makeRestrict({
   view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
@@ -580,7 +581,7 @@ function remove() {
 // What Pin and Unpin act on: the selected note, restricted area or ground floor zone, else the selected buildings
 function pinTargets() {
   const n = notes.sel && (opt.notes || []).find(x => x.id === notes.sel);
-  if (n) return [{ o: n, name: n.type === 'dim' ? 'The dimension' : n.type === 'angle' ? 'The angle' : 'The note' }];
+  if (n) return [{ o: n, name: n.type === 'dim' ? 'The dimension' : n.type === 'angle' ? 'The angle' : n.type === 'line' ? 'The reference line' : 'The note' }];
   const r = restrict.sel && (opt.project.restricted || []).find(x => x.id === restrict.sel);
   if (r) return [{ o: r, name: r.name }];
   if (site.sel && opt.project.site) return [{ o: opt.project.site, name: 'The site boundary' }];
@@ -717,6 +718,7 @@ function nearSegs(p, r, skip) {
   }
   out.push(...restrict.segs()); // and the edges of restricted areas, to draw up to them
   out.push(...site.segs()); // and the site boundary
+  out.push(...notes.segs(skip)); // and the reference lines
   return out;
 }
 const ortho = () => orthoOn !== shift;
@@ -899,6 +901,7 @@ function sides(own) {
     for (const t of b.tiers) if (ids.has(t.id) === own) for (const z of d3 ? [lv.get(t.id).from, lv.get(t.id).to] : [0]) out.push({ z, segs: edges(t.outline.points) });
   }
   if (!own) for (const u of underlays) if (u.on) out.push({ z: 0, segs: u.near(view.toWorld(...mouse, 0), (d3 ? 44 : 11) / view.px()) });
+  if (!own && !d3) out.push({ z: 0, segs: notes.segs() }); // reference lines, in plan
   return out;
 }
 // Nearest corner on screen, else midpoint, else point on a line
@@ -1548,6 +1551,8 @@ addEventListener('keydown', e => {
   }
   if (inDim) return;
   if (k === 'tab' && tool === 'select' && sel && !more.length && find(sel).tiers.length > 1 && !drag) { e.preventDefault(); return nextDown(); }
+  if (k === 'p' && Date.now() - rKey < 1000 && !drag) { rKey = 0; e.preventDefault(); return setTool('line'); } // R P: reference line
+  if (k === 'r') rKey = Date.now();
   const pk = k.length === 1 && !e.repeat && pin.key(k); // PN pins, UP unpins, as in Revit
   if (pk && !drag) { e.preventDefault(); return pin.set(pinTargets(), pk === 'pin'); }
   const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), l: () => library.open(), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
