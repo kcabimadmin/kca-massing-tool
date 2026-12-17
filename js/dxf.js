@@ -112,10 +112,10 @@ export function parseDxf(text) {
   }
 
   let seg = new Float64Array(1 << 16), ns = 0;
-  const segLayer = [], segColour = [], segEnt = [], entClosed = [], texts = [];
+  const segLayer = [], segColour = [], segEnt = [], entClosed = [], entElev = [], texts = [];
   let col = 0; // colour of the entity being drawn
   let ent = -1; // the line, polyline or arc being drawn: the importer (imp.js) takes each one as a whole
-  const start = closed => { entClosed.push(!!closed); ent = entClosed.length - 1; };
+  const start = (closed, z = 0) => { entClosed.push(!!closed); entElev.push(Number.isFinite(z) ? z : 0); ent = entClosed.length - 1; }; // z: elevation, as a polyline's (imp.js reads it as a height)
   function line(a, b, l) {
     if (!(Number.isFinite(a[0] + a[1] + b[0] + b[1])) || (a[0] === b[0] && a[1] === b[1])) return;
     if (ns * 4 + 4 > seg.length) { const s = new Float64Array(seg.length * 2); s.set(seg); seg = s; }
@@ -198,7 +198,7 @@ export function parseDxf(text) {
             else if (c === 42 && v.length) v[v.length - 1][2] = parseFloat(e.v[k]);
           });
           const closed = !!(get(e, 70) & 1);
-          start(closed);
+          start(closed, get(e, 38));
           path(bulged(v, closed), m, l, closed);
           break;
         }
@@ -206,7 +206,7 @@ export function parseDxf(text) {
           const f = get(e, 70);
           if (f & 80) { ignored.MESH = (ignored.MESH || 0) + 1; break; }
           const v = e.verts.filter(q => !(get(q, 70) & 16)).map(q => [get(q, 10), get(q, 20), get(q, 42)]);
-          start(f & 1);
+          start(f & 1, f & 8 ? 0 : get(e, 30)); // 3D polylines: no one elevation
           path(bulged(v, !!(f & 1)), m, l, !!(f & 1));
           break;
         }
@@ -261,7 +261,7 @@ export function parseDxf(text) {
   }
   emit(ents, ID, null, 0);
   if (!ns && !texts.length) throw new Error('No lines were found in this DXF.');
-  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), segColour: Uint32Array.from(segColour), segEnt: Uint32Array.from(segEnt), entClosed, texts, ignored, box: mainBox(seg, ns, texts) };
+  return { units, layers, segs: seg.slice(0, ns * 4), segLayer: Uint16Array.from(segLayer), segColour: Uint32Array.from(segColour), segEnt: Uint32Array.from(segEnt), entClosed, entElev: Float64Array.from(entElev), texts, ignored, box: mainBox(seg, ns, texts) };
 }
 
 // Extent of the drawing. Strays (often something left at 0,0) are dropped when they dwarf the rest.

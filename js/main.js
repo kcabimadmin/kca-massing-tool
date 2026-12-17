@@ -479,7 +479,7 @@ function underPanel() {
       el('div', { className: 'row cols' }, own, col),
       el('details', {}, el('summary', { textContent: `${rows.length} layer${rows.length === 1 ? "" : "s"}` }), el('div', { className: 'row' }, a, n), ...boxes.map(b => b.e)),
       ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : []),
-      ...(kcaLayers(u) ? [el('p', {}, Object.assign(el('button', { textContent: 'Build masses', title: 'Build the buildings, site boundary and no-build areas drawn on its KCA layers' }), { onclick: () => buildFrom(u) }))] : [])));
+      ...(kcaLayers(u) ? [el('p', {}, Object.assign(el('button', { textContent: 'Import masses', title: 'Import the buildings, site boundary and no-build areas drawn on its KCA layers' }), { onclick: () => buildFrom(u) }))] : [])));
   }
   if (!underlays.length && !miss.length) box.append(el('p', { className: 'note', textContent: 'None yet. You can also drop a DXF on the drawing.' }));
   if (miss.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${miss.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
@@ -511,7 +511,7 @@ function askUnits(name, d) {
   });
 }
 let loading = false;
-async function loadDxf(files) {
+async function loadDxf(files, imp = false) { // imp: from Import DXF, which says when there is nothing to build
   if (loading) return;
   loading = true;
   for (const f of files) {
@@ -532,6 +532,7 @@ async function loadDxf(files) {
       underPanel(); refresh();
       if (work && dist(work, c(u)) > 20000) toast(`${f.name} is ${num(dist(work, c(u)) / 1000)} km from the rest. Check its units and coordinates.`, 9000);
       if (kcaLayers(u)) await buildFrom(u);
+      else if (imp) toast(`${f.name} has no KCA layers with lines on them, so it came in as context only. See the layer guide under Underlays.`, 9000);
     } catch (e) { toast(`${f.name}: ${e.message}`, 8000); }
   }
   loading = false;
@@ -545,7 +546,7 @@ const kcaLayers = u => u.layers.some(l => l.count && ['site', 'nobuild', 'court'
 const plural = (n, s) => `${n} ${s}${n === 1 ? '' : 's'}`;
 function askBuild(u, pl) {
   const vols = pl.buildings.reduce((s, b) => s + b.tiers.length, 0), courts = pl.buildings.reduce((s, b) => s + b.tiers.reduce((x, t) => x + (t.courts?.length || 0), 0), 0);
-  $('iname').textContent = `${u.name} is drawn to the KCA layers. Building from it adds:`;
+  $('iname').textContent = `${u.name} is drawn to the KCA layers. Importing it adds:`;
   $('iwhat').replaceChildren(...[
     pl.buildings.length && plural(pl.buildings.length, 'building') + (vols > pl.buildings.length ? ` (${vols} volumes)` : '') + (courts ? `, with ${plural(courts, 'courtyard')}` : ''),
     pl.site && `the site boundary${opt.project.site ? ', in place of the current one' : ''}`,
@@ -560,7 +561,7 @@ function askBuild(u, pl) {
   return new Promise(ok => { const q = $('dimp'); q.returnValue = ''; q.onclose = () => ok(q.returnValue === 'ok'); q.showModal(); });
 }
 async function buildFrom(u) {
-  let pl = readPlan(u, { buildings: opt.buildings.filter(b => b.src !== u.name) }); // names as if what came from this file before were gone
+  let pl = readPlan(u, { buildings: opt.buildings.filter(b => b.src !== u.name), project: opt.project }); // names as if what came from this file before were gone
   if (!pl.found) return toast(`${u.name} has no KCA layers. See the layer guide under Underlays.`, 7000);
   if (!await askBuild(u, pl)) return;
   if (!$('irepc').checked) pl = readPlan(u, opt); // kept: the new ones take other names
@@ -581,6 +582,9 @@ async function buildFrom(u) {
     for (const q of pl.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
     if (pl.site) b = joinBounds(b, bounds(pl.site.points));
     if (b) { if (view.mode !== 'plan') mode('plan'); view.fit(b); }
+    // The KCA layers are now masses: hidden in the underlay, which stays as context. The file is not linked.
+    for (const l of u.layers) if (['site', 'nobuild', 'court', 'mass'].includes(layerKind(l.name)?.kind)) l.on = false;
+    view.showLayers(); underPanel();
   }
   checks = { name: u.name, list: [...pl.warn.map(x => ({ ...x, bad: true })), ...pl.fixed] }; look = null;
   showChecks();
@@ -1796,6 +1800,8 @@ $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.
   }, true);
 }
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
+$('impdxf').onclick = () => $('fimp').click();
+$('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) loadDxf(f, true); };
 $('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadFiles(f); };
 // DXF files are underlays; images and PDFs go under the plan to trace over
 async function loadFiles(f) {

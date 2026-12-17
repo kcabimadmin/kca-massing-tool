@@ -1,44 +1,71 @@
-// Masses from a CAD plan (Max, 16/12/2026). A DXF drawn to the KCA layers (docs/KCA-DXF-guide.md) gives
-// buildings, the site boundary, no-build areas and courtyards; everything else stays an underlay.
-//   KCA-SITE      the site boundary, one closed outline
-//   KCA-NOBUILD   no-build areas
-//   KCA-COURT     courtyards, cut from the volume they are in
-//   KCA-RES-08    a volume: use (RES, RET, COM, CMY, PRK) and storeys counted from the ground.
-//                 One drawn inside another stands on it. A text inside it, on its layer, names the building.
+// Import from a DXF (Max, 16 and 17/12/2026). A DXF drawn to the KCA layers (docs/dxf.html) gives buildings,
+// the site boundary, no-build areas and courtyards; every other layer comes in as context (an underlay).
+// The file is read once, not linked.
+//   KCA_SITE_BOUNDARY     the site boundary, one closed outline
+//   KCA_NO_BUILD          no-build (restricted) areas
+//   KCA_COURTYARD         courtyards, cut from the volume they are in
+//   KCA_MASS_<Use>        a volume, with the use named in full as in the tool: KCA_MASS_Residential, ...
+//                         Storeys counted from the ground: a number inside it, on its layer ("8", "8 storeys",
+//                         "G+7"), or else the polyline's elevation read as the height of its roof in mm.
+//                         One drawn inside another stands on it. Any other text inside it names the building.
+// Case does not matter, and -, _ or a space can part the words. The first scheme (KCA-SITE, KCA-NOBUILD,
+// KCA-COURT, KCA-RES-08) is still read, so files drawn to it keep working.
 // Small faults are put right and listed (fixed); the rest are listed and left out (warn). Each item has a box,
 // in real metres, to zoom to. Nothing here needs the page, so it can be tested.
 import { dist, area, bounds, clean, outlineOk, pathOk, within, inside, overlap, TOL } from './geom.js';
-import { newBuilding, newTier, zoneId } from './model.js';
+import { newBuilding, newTier, zoneId, USES, defaultRules } from './model.js';
 
 export const JOIN = 0.1; // ends up to 100 mm apart are joined without asking
-export const SQUARE = 1; // sides within 1Â° of square to the longest side are squared...
+export const SQUARE = 1; // sides within 1° of square to the longest side are squared...
 export const MOVE = 0.05; // ...if no corner moves more than 50 mm
 export const USE = { RES: 'residential', RESI: 'residential', RET: 'retail', RTL: 'retail', COM: 'commercial', CMY: 'community', CMTY: 'community', PRK: 'parking', PARK: 'parking' };
+const word = s => String(s).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+// The layer of each use, as in the tool's list of uses: KCA_MASS_RESIDENTIAL, KCA_MASS_COMMERCIAL_LIGHT_INDUSTRIAL...
+// The first word alone also works (KCA_MASS_COMMERCIAL), as CAD layer names cannot hold a slash.
+const MASS = new Map(USES.flatMap(u => [[word(u.name), u.id], [word(u.name).split('_')[0], u.id]]));
+export const massLayer = u => 'KCA_MASS_' + word(u.name).split('_')[0]; // the short name, as in the sample plan
+export const LAYERS = ['KCA_SITE_BOUNDARY', 'KCA_NO_BUILD', 'KCA_COURTYARD', ...USES.map(massLayer)];
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000));
 
 // What a layer is for: { kind: 'site' | 'nobuild' | 'court' | 'mass', use, storeys }, 'bad' for a KCA layer
-// the tool does not know, or null for any other layer
+// the tool does not know, or null for any other layer. storeys only in the first scheme (KCA-RES-08).
 export function layerKind(name) {
-  const s = String(name).trim().toUpperCase();
-  if (!/^KCA[-_ ]/.test(s)) return null;
-  if (/^KCA[-_ ]+SITE([-_ ]BOUNDARY)?$/.test(s)) return { kind: 'site' }; // KCA-SITE-BOUNDARY: as the tool's own DXF export
-  if (/^KCA[-_ ]+(NO[-_ ]?BUILD|RESTRICTED)$/.test(s)) return { kind: 'nobuild' };
-  if (/^KCA[-_ ]+(MASSING[-_ ].*|ORIGIN)$/.test(s)) return { kind: 'skip' }; // the rest of that export: no storeys to read
-  if (/^KCA[-_ ]+COURT(YARD)?$/.test(s)) return { kind: 'court' };
-  const m = /^KCA[-_ ]+([A-Z]+)[-_ ]+(\d{1,3})$/.exec(s);
+  const s = String(name).trim().toUpperCase().replace(/[-\s]+/g, '_');
+  if (!/^KCA_/.test(s)) return null;
+  if (/^KCA_+SITE(_BOUNDARY)?$/.test(s)) return { kind: 'site' }; // KCA-SITE-BOUNDARY: as the tool's own DXF export
+  if (/^KCA_+(NO_?BUILD|RESTRICTED)$/.test(s)) return { kind: 'nobuild' };
+  if (/^KCA_+(MASSING_.*|ORIGIN)$/.test(s)) return { kind: 'skip' }; // the rest of that export: no storeys to read
+  if (/^KCA_+COURT(YARD)?$/.test(s)) return { kind: 'court' };
+  const k = /^KCA_+MASS_+(.+)$/.exec(s);
+  if (k) return MASS.has(word(k[1])) ? { kind: 'mass', use: MASS.get(word(k[1])) } : { kind: 'bad' };
+  const m = /^KCA_+([A-Z]+)_+(\d{1,3})$/.exec(s);
   if (m && USE[m[1]] && +m[2] >= 1 && +m[2] <= 200) return { kind: 'mass', use: USE[m[1]], storeys: +m[2] };
   return { kind: 'bad' };
 }
 
-// The lines of each entity on the layers wanted, as point lists: { l, pts, closed }
+// Storeys written in a text: "8", "8 storeys", "8 st", "8F", "L8", "G+7" (ground and 7 above). null if it is not one.
+export function storeysIn(s) {
+  const t = String(s).trim();
+  let m = /^G\s*\+\s*(\d{1,3})$/i.exec(t);
+  if (m) return +m[1] + 1;
+  m = /^(?:L\s*)?(\d{1,3})\s*(?:st|sty|storeys?|stories|floors?|levels?|f|l)?\.?$/i.exec(t);
+  return m && +m[1] >= 1 && +m[1] <= 200 ? +m[1] : null;
+}
+// The height of a roof above the ground into storeys, with the floor heights of the option
+export function storeysOfHeight(h, fh) {
+  const n = h <= fh.ground ? 1 : 1 + Math.round((h - fh.ground) / fh.typical);
+  return { n: Math.max(1, Math.min(200, n)), exact: Math.abs(fh.ground + (n - 1) * fh.typical - h) < 0.01 };
+}
+
+// The lines of each entity on the layers wanted, as point lists: { l, pts, closed, elev }
 function entities(u, want) {
   const by = new Map(), s = u.segs;
   for (let i = 0; i < u.segLayer.length; i++) {
     if (!want.has(u.segLayer[i])) continue;
     const e = u.segEnt ? u.segEnt[i] : i, a = [s[i * 4], s[i * 4 + 1]], b = [s[i * 4 + 2], s[i * 4 + 3]];
     let q = by.get(e);
-    if (!q) by.set(e, q = { l: u.segLayer[i], pts: [a], closed: !!u.entClosed?.[e] });
+    if (!q) by.set(e, q = { l: u.segLayer[i], pts: [a], closed: !!u.entClosed?.[e], elev: u.entElev?.[e] || 0 });
     if (dist(q.pts[q.pts.length - 1], a) > TOL) q.pts.push(a); // a break inside one entity: rare, kept as it is
     q.pts.push(b);
   }
@@ -127,7 +154,7 @@ function tidy(p, fixed, warn, lname) {
   let q = p.length > 3 ? clean(p) : p;
   if (twice) fixed.push(item(`${lname}: ${twice} repeated point${twice > 1 ? 's were' : ' was'} removed.`, q));
   if (q.length >= 3 && !pathOk(q, true)) { warn.push(item(`${lname}: an outline crosses itself. Left out.`, q)); return null; }
-  if (q.length < 3 || area(q) < 1) { warn.push(item(`${lname}: an outline is smaller than 1 mÂ². Left out.`, p)); return null; }
+  if (q.length < 3 || area(q) < 1) { warn.push(item(`${lname}: an outline is smaller than 1 m². Left out.`, p)); return null; }
   if (!outlineOk(q)) { warn.push(item(`${lname}: an outline crosses itself. Left out.`, q)); return null; }
   const s = squareUp(q);
   if (s) { fixed.push(item(`${lname}: ${s.n} side${s.n > 1 ? 's were' : ' was'} squared, moving corners up to ${fmtMm(s.move)} mm.`, s.points)); q = s.points; }
@@ -152,25 +179,54 @@ export function readPlan(u, opt) {
     const name = u.layers[l].name, mine = ents.filter(e => e.l === l), open = [];
     for (const e of mine) {
       const shut = e.pts.length > 2 && dist(e.pts[0], e.pts[e.pts.length - 1]) <= TOL;
-      if (e.closed || shut) rings.push({ l, k, name, raw: shut ? e.pts.slice(0, -1) : e.pts });
+      if (e.closed || shut) rings.push({ l, k, name, raw: shut ? e.pts.slice(0, -1) : e.pts, elev: e.elev });
       else open.push(e);
     }
-    for (const p of chain(open, fixed, warn, name)) rings.push({ l, k, name, raw: p });
+    for (const p of chain(open, fixed, warn, name)) rings.push({ l, k, name, raw: p, elev: 0 });
   }
   for (const r of rings) r.points = tidy(r.raw, fixed, warn, r.name);
   const good = rings.filter(r => r.points);
 
+  // Texts inside a volume, on its layer: each goes to the smallest outline that holds it. A number gives the
+  // storeys, anything else the name of the building.
+  const vols = good.filter(r => r.k.kind === 'mass');
+  for (const r of vols) { r.says = []; r.names = []; }
+  for (const t of u.texts) {
+    if (!t.s.trim()) continue;
+    const r = vols.filter(v => v.l === t.l && inside([t.x, t.y], v.points)).sort((a, b) => area(a.points) - area(b.points))[0];
+    if (!r) continue;
+    const n = storeysIn(t.s);
+    if (n) r.says.push(n); else r.names.push(t.s.trim());
+  }
+  const fh = opt.project?.rules?.floorHeights || defaultRules().floorHeights;
+  for (const r of vols) {
+    if (r.k.storeys) continue; // the first scheme: in the layer name
+    const says = [...new Set(r.says)];
+    if (says.length > 1) { warn.push(item(`${r.name}: two storey numbers in one outline (${says.join(' and ')}). Left out.`, r.points)); r.points = null; continue; }
+    if (says.length) { r.storeys = says[0]; continue; }
+    if (r.elev > 0.5) {
+      const s = storeysOfHeight(r.elev, fh);
+      r.storeys = s.n;
+      if (!s.exact) fixed.push(item(`${r.name}: an elevation of ${fmtMm(r.elev)} mm was read as ${s.n} storey${s.n > 1 ? 's' : ''} (${fmtMm(fh.ground)} mm ground floor, then ${fmtMm(fh.typical)} mm).`, r.points));
+      continue;
+    }
+    warn.push(item(`${r.name}: an outline with no storeys. Put a number inside it on the same layer, such as 8, or give the polyline an elevation. Left out.`, r.points));
+    r.points = null;
+  }
+  for (const r of vols) if (r.points) r.k = { ...r.k, storeys: r.k.storeys || r.storeys };
+  const ok = good.filter(r => r.points);
+
   // Site boundary: the largest outline
-  const sites = good.filter(r => r.k.kind === 'site').sort((a, b) => area(b.points) - area(a.points));
+  const sites = ok.filter(r => r.k.kind === 'site').sort((a, b) => area(b.points) - area(a.points));
   if (sites.length) out.site = { points: sites[0].points };
   for (const r of sites.slice(1)) warn.push(item(`${r.name}: there is more than one site boundary. The largest was used; this one was left out.`, r.points));
 
   // No-build areas
   let seq = 0;
-  good.filter(r => r.k.kind === 'nobuild').forEach((r, i) => out.restricted.push({ id: 'r' + Date.now().toString(36) + (seq++).toString(36), name: `No-build area ${i + 1}`, type: 'drawn', points: r.points }));
+  ok.filter(r => r.k.kind === 'nobuild').forEach((r, i) => out.restricted.push({ id: 'r' + Date.now().toString(36) + (seq++).toString(36), name: `No-build area ${i + 1}`, type: 'drawn', points: r.points }));
 
   // Volumes: the largest first, so one drawn inside another can stand on it
-  const masses = good.filter(r => r.k.kind === 'mass').sort((a, b) => area(b.points) - area(a.points));
+  const masses = ok.filter(r => r.k.kind === 'mass').sort((a, b) => area(b.points) - area(a.points));
   const placed = []; // { r, b, t, top }
   const names = { buildings: [...opt.buildings] };
   for (const r of masses) {
@@ -189,11 +245,10 @@ export function readPlan(u, opt) {
     host.b.tiers.push(t);
     placed.push({ r, b: host.b, t, top: r.k.storeys });
   }
-  // Names from a text inside the building, on the layer of its base volume
+  // Names from a text inside the building, on the layer of its base volume, or else of a volume on it
   const taken = new Set(opt.buildings.map(b => b.name)), roots = placed.filter(p => !p.t.on), rest = [];
   for (const p of roots) {
-    const t = u.texts.find(x => x.l === p.r.l && inside([x.x, x.y], p.r.points) && x.s.trim());
-    const s = t?.s.trim().slice(0, 40);
+    const s = [p, ...placed.filter(q => q.b === p.b && q !== p)].flatMap(q => q.r.names)[0]?.slice(0, 40);
     if (s && !taken.has(s)) { p.b.name = s; taken.add(s); } else rest.push(p);
   }
   let k = 1;
@@ -202,7 +257,7 @@ export function readPlan(u, opt) {
     p.b.name = 'B' + String(k).padStart(2, '0'); taken.add(p.b.name);
   }
   // Courtyards: into the smallest volume that holds them
-  for (const r of good.filter(r => r.k.kind === 'court')) {
+  for (const r of ok.filter(r => r.k.kind === 'court')) {
     const p = placed.filter(q => within(r.points, q.r.points)).sort((a, b) => area(a.r.points) - area(b.r.points))[0];
     if (!p) { warn.push(item(`${r.name}: a courtyard is not inside any volume. Left out.`, r.points)); continue; }
     p.t.courts = [...(p.t.courts || []), { id: zoneId(), points: r.points }];

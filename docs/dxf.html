@@ -19,43 +19,43 @@
 </head>
 <body>
 <h1>Drawing a plan for the KCA Massing Tool</h1>
-<p class="lead">A DXF drawn to these layers builds the masses, the site boundary and the no-build areas in one go. Anything on other layers is simply shown as an underlay.</p>
+<p class="lead">A DXF drawn to these layers builds the masses, the site boundary and the no-build areas in one go. Every other layer comes in as context, to draw over. The DXF is imported once, not linked: change it in CAD and import it again.</p>
 <a class="dl" href="template.dxf" download>Download the sample plan (DXF)</a>
 
 <h2>1. The file</h2>
 <ul>
   <li>Millimetres, in <b>real coordinates</b> (Ordnance Survey grid), in model space. Do not move the drawing to 0,0.</li>
   <li>Save as <b>DXF</b> (ASCII, any version). The tool cannot read DWG: use <i>Save As &gt; DXF</i>.</li>
-  <li>In the tool: <b>Load underlay</b> (or drop the DXF on the drawing), then <b>Build</b>. The button <b>Build masses</b> under Underlays does it again later.</li>
+  <li>In the tool: <b>Import DXF</b> (or drop the DXF on the drawing). If it does not say its units, pick <b>Millimetres</b>. The button <b>Import masses</b> under Underlays does it again later.</li>
 </ul>
 
 <h2>2. The layers</h2>
 <table>
   <tr><th>Layer</th><th>What to draw</th></tr>
-  <tr><td><code>KCA-SITE</code></td><td>The site boundary: one closed outline.</td></tr>
-  <tr><td><code>KCA-NOBUILD</code></td><td>Ground where no building may go: easements, tunnels, protected trees.</td></tr>
-  <tr><td><code>KCA-COURT</code></td><td>Courtyards, drawn inside a volume. They are cut through every storey of it.</td></tr>
-  <tr><td><code>KCA-&lt;USE&gt;-&lt;STOREYS&gt;</code></td><td>A volume. Use: <code>RES</code> residential, <code>RET</code> retail, <code>COM</code> commercial / light industrial, <code>CMY</code> community, <code>PRK</code> parking. Storeys count <b>from the ground</b>: <code>KCA-RES-08</code> is an 8-storey residential block.</td></tr>
+  <tr><td><code>KCA_SITE_BOUNDARY</code></td><td>The site boundary: one closed outline.</td></tr>
+  <tr><td><code>KCA_NO_BUILD</code></td><td>Ground where no building may go: easements, tunnels, protected trees. They come in as restricted areas.</td></tr>
+  <tr><td><code>KCA_COURTYARD</code></td><td>Courtyards, drawn inside a volume. They are cut through every storey of it.</td></tr>
+  <tr><td><code>KCA_MASS_&lt;Use&gt;</code></td><td>A volume, with the use named as in the tool: <code>KCA_MASS_Residential</code>, <code>KCA_MASS_Retail</code>, <code>KCA_MASS_Commercial</code> (commercial / light industrial), <code>KCA_MASS_Community</code>, <code>KCA_MASS_Parking</code>. A new use in the tool brings its own layer.</td></tr>
 </table>
-<p>Upper or lower case, and <code>-</code>, <code>_</code> or a space between the parts, all work. A layer starting with <code>KCA</code> that is not in this table is reported, so typing errors do not go unnoticed.</p>
+<p><b>Draw on the layer itself</b>, not on another layer with the same colour: the tool reads the layer name. Upper or lower case, and <code>_</code>, <code>-</code> or a space between the words, all work. A layer starting with <code>KCA</code> that is not in this table is reported, so typing errors do not go unnoticed. Files drawn to the first names (<code>KCA-SITE</code>, <code>KCA-RES-08</code>…) still work.</p>
 
 <div class="two">
 <div>
 <h2>3. How to draw</h2>
 <ul>
   <li>One <b>closed polyline</b> per outline (<i>PLINE</i> then <i>Close</i>, or <i>BOUNDARY</i>). Lines that meet end to end also work.</li>
-  <li><b>Stacking:</b> an outline drawn inside another stands on it. A retail podium on <code>KCA-RET-01</code> with <code>KCA-RES-08</code> inside it gives 1 storey of retail and 7 of residential above.</li>
-  <li><b>Names:</b> a text inside a volume, on its own layer, names the building (for example <i>Block A</i>). Otherwise they are called B01, B02…</li>
+  <li><b>Storeys</b>, counted from the ground: a text with the number <b>inside the outline and on its layer</b>: <i>8</i>, <i>8 storeys</i> or <i>G+7</i>. Numbers on other layers (street names, OS labels) are ignored. Without a number, the polyline's <i>Elevation</i> is read as the height of the roof in mm (20200 is 6 storeys at 4.2 m and 3.2 m).</li>
+  <li><b>Stacking:</b> an outline drawn inside another stands on it. A podium on <code>KCA_MASS_Retail</code> marked <i>1</i>, with a tower on <code>KCA_MASS_Residential</code> marked <i>8</i> inside it, gives 1 storey of retail and 7 of residential above.</li>
+  <li><b>Names:</b> any other text inside a volume, on its layer, names the building (for example <i>Block A</i>). Otherwise they are called B01, B02…</li>
   <li>Blocks are read. What is inside a block on layer 0 takes the layer of the block.</li>
 </ul>
 </div>
-<div>
-<h2>4. Before sending it</h2>
+<div><h2>4. Before sending it</h2>
 <ol>
   <li><i>OVERKILL</i> on the KCA layers, to remove lines drawn twice.</li>
   <li><i>PEDIT &gt; Join</i> loose lines into polylines.</li>
   <li>Select each outline: <i>Properties</i> should say <b>Closed: Yes</b>.</li>
-  <li>Check the layer names against the table.</li>
+  <li>Check the layer names against the table, and that each volume has its number.</li>
 </ol>
 </div>
 </div>
@@ -75,6 +75,7 @@
 <ul>
   <li>An outline open by more than 100 mm.</li>
   <li>An outline that crosses itself, or is smaller than 1 m².</li>
+  <li>A volume with no storeys, or with two different numbers in it.</li>
   <li>A second site boundary, a courtyard outside any volume, or a volume not taller than the one it stands in.</li>
   <li>A <code>KCA</code> layer the tool does not know.</li>
 </ul>

@@ -4,7 +4,7 @@ import * as G from '../js/geom.js';
 import * as M from '../js/model.js';
 import { parseDxf } from '../js/dxf.js';
 import { Underlay } from '../js/snap.js';
-import { readPlan, layerKind, squareUp } from '../js/imp.js';
+import { readPlan, layerKind, squareUp, storeysIn, LAYERS } from '../js/imp.js';
 import { template } from './tpl.mjs';
 
 let n = 0;
@@ -27,6 +27,37 @@ test('layer names', () => {
   assert.equal(layerKind('KCA-COURT').kind, 'court'); assert.equal(layerKind('KCA-MASSING-RETAIL').kind, 'skip');
   assert.equal(layerKind('KCA-RES8').kind, 'bad'); assert.equal(layerKind('KCA-HOTEL-05').kind, 'bad'); assert.equal(layerKind('KCA-RES-0').kind, 'bad');
   assert.equal(layerKind('A-WALL'), null); assert.equal(layerKind('KCASITE'), null);
+  // The scheme agreed on 17/12: uses named in full, as in the tool
+  assert.deepEqual(layerKind('KCA_MASS_Residential'), { kind: 'mass', use: 'residential' });
+  assert.deepEqual(layerKind('kca-mass-commercial'), { kind: 'mass', use: 'commercial' });
+  assert.deepEqual(layerKind('KCA_MASS_Commercial_Light_Industrial'), { kind: 'mass', use: 'commercial' });
+  assert.equal(layerKind('KCA_MASS_Parking').use, 'parking'); assert.equal(layerKind('KCA_MASS_Community').use, 'community');
+  assert.equal(layerKind('KCA_SITE_BOUNDARY').kind, 'site'); assert.equal(layerKind('KCA_NO_BUILD').kind, 'nobuild'); assert.equal(layerKind('KCA_COURTYARD').kind, 'court');
+  assert.equal(layerKind('KCA_MASS_Hotel').kind, 'bad'); assert.equal(layerKind('KCA_MASS_Resi').kind, 'bad');
+  assert.deepEqual(LAYERS, ['KCA_SITE_BOUNDARY', 'KCA_NO_BUILD', 'KCA_COURTYARD', 'KCA_MASS_RESIDENTIAL', 'KCA_MASS_RETAIL', 'KCA_MASS_COMMERCIAL', 'KCA_MASS_COMMUNITY', 'KCA_MASS_PARKING']);
+  for (const l of LAYERS) assert.notEqual(layerKind(l).kind, 'bad', l);
+});
+
+test('storeys in a text', () => {
+  for (const [s, n] of [['8', 8], [' 8 storeys', 8], ['12 st', 12], ['8F', 8], ['L8', 8], ['G+7', 8], ['3 Floors', 3], ['1 storey', 1]]) assert.equal(storeysIn(s), n, s);
+  for (const s of ['Block A', '0', 'B01', '8 homes', '', '1000']) assert.equal(storeysIn(s), null, s);
+});
+
+test('KCA_MASS_ layers: storeys from a text on the layer, or from the elevation', () => {
+  const T = (l, x, y, s) => ['TEXT', l, [E + x, N + y], s];
+  const src = dxf([['KCA_MASS_Residential', rect(0, 0, 20, 20), true], T('KCA_MASS_Residential', 2, 2, '8'), T('KCA_MASS_Residential', 2, 5, 'North'),
+    ['KCA_MASS_Retail', rect(40, 0, 30, 30), true], T('KCA_MASS_Retail', 42, 2, '1'), ['KCA_MASS_Residential', rect(45, 5, 10, 10), true], T('KCA_MASS_Residential', 46, 6, 'G+5'),
+    ['KCA_MASS_Commercial', rect(100, 0, 10, 10), true], T('CTX-TEXT', 102, 2, '9'), // a number on another layer: not read
+    ['KCA_MASS_Community', rect(120, 0, 10, 10), true], T('KCA_MASS_Community', 122, 2, '2'), T('KCA_MASS_Community', 122, 4, '3')]);
+  const r = plan(src.replace('8\nKCA_MASS_Commercial\n90', '8\nKCA_MASS_Commercial\n38\n17.1\n90')); // elevation 17.1 m: 4.2 + 4 x 3.2 = 17, read as 5
+  const by = Object.fromEntries(r.buildings.map(b => [b.name, b]));
+  assert.equal(M.storeysOf(by.North), 8);
+  const pod = r.buildings.find(b => b.tiers.length === 2); assert.equal(pod.tiers[0].use, 'retail'); assert.equal(pod.tiers[0].storeys, 1); assert.equal(pod.tiers[1].storeys, 5); assert.equal(M.storeysOf(pod), 6);
+  const com = r.buildings.find(b => b.tiers[0].use === 'commercial'); assert.equal(com.tiers[0].storeys, 5);
+  assert.match(r.fixed.map(f => f.text).join('\n'), /elevation of 17,100 mm was read as 5 storeys/);
+  assert.equal(r.buildings.length, 3); assert.equal(r.warn.length, 1); assert.match(r.warn[0].text, /two storey numbers in one outline \(2 and 3\)/);
+  const none = plan([['KCA_MASS_Residential', rect(0, 0, 20, 20), true]]);
+  assert.equal(none.buildings.length, 0); assert.match(none.warn[0].text, /no storeys/);
 });
 
 test('the sample plan', () => {
@@ -39,7 +70,7 @@ test('the sample plan', () => {
   assert.equal(a.tiers.length, 2); assert.equal(a.tiers[0].use, 'retail'); assert.equal(a.tiers[1].on, a.tiers[0].id);
   assert.equal(a.tiers[1].storeys, 7); assert.equal(M.storeysOf(a), 8); assert.equal(M.stackError(a), null);
   near(G.area(by['Block B'].tiers[0].courts[0].points), 256, 1e-6); near(M.netArea(by['Block B'].tiers[0]), 1600 - 256, 1e-6);
-  assert.equal(by['Block C'].tiers[0].outline.points.length, 6); assert.equal(by['Block E'].tiers[0].use, 'parking');
+  assert.equal(by['Block C'].tiers[0].outline.points.length, 6); assert.equal(M.storeysOf(by['Block B']), 6); assert.equal(M.storeysOf(by['Block C']), 3); assert.equal(M.storeysOf(by['Block D']), 2); assert.equal(by['Block E'].tiers[0].use, 'parking');
   near(r.site.points[0][0], E, 1e-6); near(r.site.points[0][1], N, 1e-6); // real coordinates, metres
   assert.equal(r.restricted.length, 1); assert.equal(M.readOption(JSON.stringify({ ...M.newOption(), buildings: r.buildings, project: { ...M.newOption().project, site: r.site, restricted: r.restricted } })).buildings.length, 5);
 });
@@ -65,7 +96,7 @@ test('repeated points removed, nearly square sides squared', () => {
   const p = r.buildings[0].tiers[0].outline.points;
   assert.equal(p.length, 4);
   for (let i = 0; i < 4; i++) assert.ok(G.isSquare(p, i), `corner ${i} is square`);
-  const s = squareUp([[0, 0], [30, 0], [31, 15], [0, 15]]); assert.equal(s, null); // 3.8Â°: left as drawn
+  const s = squareUp([[0, 0], [30, 0], [31, 15], [0, 15]]); assert.equal(s, null); // 3.8°: left as drawn
   assert.equal(squareUp(rect(0, 0, 5, 5)), null);
 });
 
@@ -79,7 +110,7 @@ test('faults left out and reported', () => {
     ['KCA-RET-02', rect(100, 0, 20, 20), true], ['KCA-RES-02', rect(102, 2, 6, 6), true], // not taller than what it is in
   ]);
   const t = r.warn.map(w => w.text).join('\n');
-  for (const s of ['crosses itself', 'KCA-RES8 is not one', 'smaller than 1 mÂ²', 'courtyard is not inside', 'more than one site boundary', 'has to be taller']) assert.ok(t.includes(s), s);
+  for (const s of ['crosses itself', 'KCA-RES8 is not one', 'smaller than 1 m²', 'courtyard is not inside', 'more than one site boundary', 'has to be taller']) assert.ok(t.includes(s), s);
   assert.equal(r.warn.length, 6); assert.equal(r.buildings.length, 1); near(G.area(r.site.points), 4000);
   for (const w of r.warn) assert.ok(w.box.every(Number.isFinite) && w.box[2] > w.box[0]);
 });

@@ -14,6 +14,7 @@ export class Underlay {
     this.segLayer = d.segLayer;
     this.segColour = d.segColour;
     this.segEnt = d.segEnt; this.entClosed = d.entClosed; // which line each segment belongs to (imp.js)
+    this.entElev = d.entElev ? Float64Array.from(d.entElev, z => z * k) : null; // elevation of each, in metres (imp.js)
     this.own = true; // colours of the drawing, rather than one colour for all of it
     if (k !== 1) for (let i = 0; i < this.segs.length; i++) this.segs[i] *= k;
     this.texts = d.texts.map(t => ({ ...t, x: t.x * k, y: t.y * k, h: t.h * k }));
