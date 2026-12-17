@@ -122,6 +122,16 @@ test('names: a text inside, never twice, otherwise the next free one', () => {
   assert.deepEqual(r.buildings.map(b => b.name).sort(), ['B02', 'B03', 'North']);
 });
 
+test('the legend: examples inside a KCA_LEGEND frame are not read', () => {
+  const T = (l, x, y, s) => ['TEXT', l, [E + x, N + y], s];
+  const leg = [['KCA_LEGEND', rect(500, 0, 200, 100), true], ['KCA_MASS_Residential', rect(510, 10, 20, 20), true], T('KCA_MASS_Residential', 512, 12, '8'),
+    ['KCA_SITE_BOUNDARY', rect(505, 5, 150, 80), true], T('KCA_LEGEND', 540, 12, 'KCA_MASS_Residential: a volume')];
+  const r = plan(leg);
+  assert.equal(r.found, 0); assert.equal(r.buildings.length, 0); assert.equal(r.site, null); assert.equal(r.warn.length, 0);
+  const s = plan([...leg, ['KCA_MASS_Residential', rect(0, 0, 20, 20), true], T('KCA_MASS_Residential', 2, 2, '5')]);
+  assert.equal(s.buildings.length, 1); assert.equal(M.storeysOf(s.buildings[0]), 5); assert.equal(s.site, null);
+});
+
 test('no KCA layers: nothing to build', () => {
   const r = plan([['A-WALL', rect(0, 0, 10, 10), true], ['KCA-MASSING-RETAIL', rect(0, 0, 10, 10), true]]);
   assert.equal(r.found, 0); assert.equal(r.buildings.length, 0); assert.equal(r.warn.length, 0);

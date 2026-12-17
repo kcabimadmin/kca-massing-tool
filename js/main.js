@@ -562,7 +562,7 @@ function askBuild(u, pl) {
 }
 async function buildFrom(u) {
   let pl = readPlan(u, { buildings: opt.buildings.filter(b => b.src !== u.name), project: opt.project }); // names as if what came from this file before were gone
-  if (!pl.found) return toast(`${u.name} has no KCA layers. See the layer guide under Underlays.`, 7000);
+  if (!pl.found) return toast(`${u.name} has nothing on the KCA layers outside the legend, so it came in as context only. See the layer guide under Underlays.`, 9000);
   if (!await askBuild(u, pl)) return;
   if (!$('irepc').checked) pl = readPlan(u, opt); // kept: the new ones take other names
   for (const x of [...pl.buildings, ...pl.restricted]) x.src = u.name; // the file it came from, so loading it again can replace it

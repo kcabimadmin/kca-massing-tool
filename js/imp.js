@@ -37,6 +37,7 @@ export function layerKind(name) {
   if (/^KCA_+(NO_?BUILD|RESTRICTED)$/.test(s)) return { kind: 'nobuild' };
   if (/^KCA_+(MASSING_.*|ORIGIN)$/.test(s)) return { kind: 'skip' }; // the rest of that export: no storeys to read
   if (/^KCA_+COURT(YARD)?$/.test(s)) return { kind: 'court' };
+  if (/^KCA_+LEGEND$/.test(s)) return { kind: 'legend' }; // a frame: what is inside it is an example, not read
   const k = /^KCA_+MASS_+(.+)$/.exec(s);
   if (k) return MASS.has(word(k[1])) ? { kind: 'mass', use: MASS.get(word(k[1])) } : { kind: 'bad' };
   const m = /^KCA_+([A-Z]+)_+(\d{1,3})$/.exec(s);
@@ -166,13 +167,20 @@ function tidy(p, fixed, warn, lname) {
 export function readPlan(u, opt) {
   const kinds = new Map(), fixed = [], warn = [];
   u.layers.forEach((l, i) => { const k = layerKind(l.name); if (k && k.kind !== 'skip' && l.count) kinds.set(i, k); });
-  const out = { buildings: [], site: null, restricted: [], fixed, warn, found: kinds.size };
+  // The legend: closed outlines on KCA_LEGEND. Anything wholly inside one is an example drawn on the real layers,
+  // so people can match its properties, and is not read.
+  const legend = [...kinds].filter(([, k]) => k.kind === 'legend').map(([i]) => i);
+  const frames = legend.length ? entities(u, new Set(legend)).filter(e => e.closed || (e.pts.length > 3 && dist(e.pts[0], e.pts[e.pts.length - 1]) <= TOL)).map(e => e.pts) : [];
+  const shown = p => !frames.some(f => inside(p, f)); // not in the legend
+  for (const i of legend) kinds.delete(i);
+  const out = { buildings: [], site: null, restricted: [], fixed, warn, found: 0 };
   if (!kinds.size) return out;
   for (const [i, k] of kinds) if (k.kind === 'bad') {
     const pts = [...entities(u, new Set([i])).flatMap(e => e.pts), ...u.texts.filter(t => t.l === i).map(t => [t.x, t.y])];
     if (pts.length) warn.push(item(`Layer ${u.layers[i].name} is not one the tool reads (see the guide). Left out.`, pts));
   }
-  const ents = entities(u, new Set([...kinds].filter(([, k]) => k.kind !== 'bad').map(([i]) => i)));
+  const ents = entities(u, new Set([...kinds].filter(([, k]) => k.kind !== 'bad').map(([i]) => i))).filter(e => e.pts.some(shown));
+  out.found = new Set(ents.map(e => e.l)).size + [...kinds.values()].filter(k => k.kind === 'bad').length; // KCA layers with lines outside the legend
   const rings = []; // { l, k, points }
   for (const [l, k] of kinds) {
     if (k.kind === 'bad') continue;
@@ -192,7 +200,7 @@ export function readPlan(u, opt) {
   const vols = good.filter(r => r.k.kind === 'mass');
   for (const r of vols) { r.says = []; r.names = []; }
   for (const t of u.texts) {
-    if (!t.s.trim()) continue;
+    if (!t.s.trim() || !shown([t.x, t.y])) continue;
     const r = vols.filter(v => v.l === t.l && inside([t.x, t.y], v.points)).sort((a, b) => area(a.points) - area(b.points))[0];
     if (!r) continue;
     const n = storeysIn(t.s);

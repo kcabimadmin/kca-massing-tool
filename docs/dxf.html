@@ -36,6 +36,7 @@
   <tr><td><code>KCA_NO_BUILD</code></td><td>Ground where no building may go: easements, tunnels, protected trees. They come in as restricted areas.</td></tr>
   <tr><td><code>KCA_COURTYARD</code></td><td>Courtyards, drawn inside a volume. They are cut through every storey of it.</td></tr>
   <tr><td><code>KCA_MASS_&lt;Use&gt;</code></td><td>A volume, with the use named as in the tool: <code>KCA_MASS_Residential</code>, <code>KCA_MASS_Retail</code>, <code>KCA_MASS_Commercial</code> (commercial / light industrial), <code>KCA_MASS_Community</code>, <code>KCA_MASS_Parking</code>. A new use in the tool brings its own layer.</td></tr>
+  <tr><td><code>KCA_LEGEND</code></td><td>A closed frame round a legend. Examples inside it can be drawn on the real KCA layers, so Match Properties picks the right layer; nothing inside the frame is imported.</td></tr>
 </table>
 <p><b>Draw on the layer itself</b>, not on another layer with the same colour: the tool reads the layer name. Upper or lower case, and <code>_</code>, <code>-</code> or a space between the words, all work. A layer starting with <code>KCA</code> that is not in this table is reported, so typing errors do not go unnoticed. Files drawn to the first names (<code>KCA-SITE</code>, <code>KCA-RES-08</code>…) still work.</p>
 
