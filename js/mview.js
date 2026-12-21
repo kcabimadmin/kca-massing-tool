@@ -188,11 +188,37 @@ export function makeModelView(ctx) {
   const vs = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
   const mix = new T.ShaderMaterial({ uniforms: { a: { value: null }, b: { value: null }, w: { value: 1 } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: 'uniform sampler2D a, b; uniform float w; varying vec2 vUv; void main() { gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), w); }' });
-  const show = new T.ShaderMaterial({ uniforms: { a: { value: null }, k: { value: 0.52 } }, vertexShader: vs, depthTest: false, depthWrite: false,
-    fragmentShader: `uniform sampler2D a; uniform float k; varying vec2 vUv;
+  // The edges of the buildings: drawn where the normal or the distance jumps, in a render of normals and
+  // distances (edgeMat), over the buildings and their outline; ew: their width in pixels, 0 for none
+  const show = new T.ShaderMaterial({ uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D a, e; uniform float k, ew; uniform vec2 px; varying vec2 vUv;
       vec3 tone(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-      void main() { vec3 c = tone(texture2D(a, vUv).rgb * k); vec2 d = vUv - 0.5; c *= 1.0 - 0.18 * dot(d, d) * 2.0; gl_FragColor = vec4(srgb(c), 1.0); }` });
+      float jump(vec4 p, vec4 q) {
+        float mp = step(0.0, p.a) * step(1e-6, abs(p.a)), mq = step(0.0, q.a) * step(1e-6, abs(q.a)); // our buildings and the context carry a positive distance
+        if (mp + mq < 0.5) return 0.0;
+        float zp = abs(p.a), zq = abs(q.a); if (zp < 1e-6) zp = 1e9; if (zq < 1e-6) zq = 1e9; // nothing there: far away
+        float dz = abs(zp - zq) / min(zp, zq), dn = 1.0 - dot(p.rgb * 2.0 - 1.0, q.rgb * 2.0 - 1.0);
+        return max(step(0.25, dn), step(0.015, dz));
+      }
+      float edge(vec2 uv, float r) {
+        vec4 c = texture2D(e, uv); float m = 0.0;
+        for (int i = 0; i < 8; i++) { float t = float(i) * 0.785398; m = max(m, jump(c, texture2D(e, uv + floor(vec2(cos(t), sin(t)) * r + 0.5) * px))); } // whole pixels, so the line does not break up
+        return m;
+      }
+      void main() {
+        vec3 c = tone(texture2D(a, vUv).rgb * k); vec2 d = vUv - 0.5; c *= 1.0 - 0.18 * dot(d, d) * 2.0;
+        if (ew > 0.0) { float l = 0.6 * edge(vUv, max(1.0, ew * 0.5)) + 0.4 * edge(vUv, max(1.0, ew)); c = mix(c, vec3(0.16, 0.13, 0.11), 0.65 * l * min(1.0, ew)); }
+        gl_FragColor = vec4(srgb(c), 1.0);
+      }` });
+  const edgeMat = [0, 1].map(m => new T.ShaderMaterial({ uniforms: { m: { value: m } }, side: T.DoubleSide,
+    vertexShader: 'varying vec3 vN; varying float vZ; void main() { vN = normalize(normalMatrix * normal); vec4 v = modelViewMatrix * vec4(position, 1.0); vZ = -v.z; gl_Position = projectionMatrix * v; }',
+    fragmentShader: 'uniform float m; varying vec3 vN; varying float vZ; void main() { vec3 n = normalize(gl_FrontFacing ? vN : -vN); gl_FragColor = vec4(n * 0.5 + 0.5, m > 0.5 ? vZ : -vZ); }' }));
+  let ew = +(localStorage.getItem('kca-model-edge') ?? 1);
+  if (!(ew >= 0 && ew <= 4)) ew = 1;
+  // How thick the engraved lines are, as a share of their usual width: the site boundaries and the underlay
+  const lines = (() => { try { return { site: 0.5, under: 1, ...JSON.parse(localStorage.getItem('kca-model-lines') || '{}') }; } catch { return { site: 0.5, under: 1 }; } })();
+  for (const k of ['site', 'under']) if (!(lines[k] >= 0 && lines[k] <= 3)) lines[k] = k === 'site' ? 0.5 : 1;
 
   // ---------- the model ----------
   function rings() {
@@ -204,20 +230,20 @@ export function makeModelView(ctx) {
   const b3 = view.build3d.bind(view);
   view.build3d = (...a) => { b3(...a); ver++; };
   function build() {
-    const k = JSON.stringify([ver, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step()]);
+    const k = JSON.stringify([ver, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
     if (scene && k === key) return scene;
-    if (scene) scene.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
+    if (scene) scene.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.userData.dispose) { m.material.map?.dispose(); m.material.dispose(); } } });
     key = k;
     scene = new T.Scene(); scene.background = backdrop;
     scene.add(key1, key1.target, fill, ...skyL, ...skyL.map(l => l.target));
     const o = view.o, p = ctx.opt().project, P = plinthOf(rings(), ctx.axis(), size);
     if (!P) { sphere = new T.Sphere(new T.Vector3(), 50); return scene; }
-    const add = (g, m) => { const x = new T.Mesh(g, m); x.castShadow = x.receiveShadow = true; scene.add(x); return x; };
+    const add = (g, m, edge = false) => { const x = new T.Mesh(g, m); x.castShadow = x.receiveShadow = true; x.userData.edge = edge; scene.add(x); return x; };
     const loc = q => [q[0] - o[0], q[1] - o[1]];
     // Our buildings
     for (const b of ctx.opt().buildings) {
       const lv = tierLevels(b, view.rules);
-      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber); m.position.z = l.from; }
+      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber, true); m.position.z = l.from; }
     }
     // The ground: the terrain cut to the plinth in sheets, one for each contour, as a model is built; or a flat board at 0
     const tr = ctx.terrainOn() ? p.terrain : null, g0 = p.ground ?? tr?.base ?? 0, span = 2 * Math.max(P.hu, P.hv), board = Math.max(1, span * 0.012);
@@ -232,14 +258,42 @@ export function makeModelView(ctx) {
     add(gg, mat.board);
     const zb = S.zb;
     for (const m of [mat.board, mat.card, mat.timber, mat.tree]) if (m.map) { const t = span * m.userData.tile; m.map.repeat.set(1 / t, 1 / t); } // the grain at the scale of a model of this size
+    // The underlay (the CAD drawing under the plan) engraved in the tops of the sheets, as by a laser: drawn on a
+    // picture of the plinth and laid over the ground
+    const ul = lines.under > 0 && view.underlays.filter(u => u.on && u.segs?.length);
+    if (ul?.length) {
+      const A = 2 * P.hu / (2 * P.hv), W = A >= 1 ? 4096 : Math.round(4096 * A), Hh = A >= 1 ? Math.round(4096 / A) : 4096, cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
+      const g = cv.getContext('2d'); g.strokeStyle = 'rgba(48,32,22,0.88)'; g.lineWidth = Math.max(1.5, Math.max(W, Hh) * 0.0008) * lines.under; g.lineCap = 'round'; g.beginPath();
+      const X = q => { const l = toLocal(P, q); return [(l[0] + P.hu) / (2 * P.hu) * W, (1 - (l[1] + P.hv) / (2 * P.hv)) * Hh]; };
+      let any = 0;
+      for (const u of ul) for (let i = 0; i < u.segLayer.length; i++) {
+        if (!u.layers[u.segLayer[i]]?.on) continue;
+        const a = X([u.segs[i * 4], u.segs[i * 4 + 1]]), b = X([u.segs[i * 4 + 2], u.segs[i * 4 + 3]]);
+        if ((a[0] < 0 && b[0] < 0) || (a[0] > W && b[0] > W) || (a[1] < 0 && b[1] < 0) || (a[1] > Hh && b[1] > Hh)) continue;
+        g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); any++;
+      }
+      g.stroke();
+      if (any) {
+        const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8;
+        const tp = [], tu = [];
+        for (let i = 0; i < S.tris.length; i += 3) {
+          const q = S.tris.slice(i, i + 3);
+          if (!(Math.abs(q[0][2] - q[1][2]) < 1e-9 && Math.abs(q[0][2] - q[2][2]) < 1e-9) || Math.abs(q[0][2] - zb) < 1e-9) continue; // tops only
+          for (const v of q) { const w = loc(toReal(P, v)); tp.push(w[0], w[1], v[2]); tu.push((v[0] + P.hu) / (2 * P.hu), (v[1] + P.hv) / (2 * P.hv)); }
+        }
+        const eg = new T.BufferGeometry(); eg.setAttribute('position', new T.Float32BufferAttribute(tp, 3)); eg.setAttribute('uv', new T.Float32BufferAttribute(tu, 2)); eg.computeVertexNormals();
+        const em = new T.Mesh(eg, new T.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+        em.receiveShadow = true; em.userData.dispose = true; scene.add(em);
+      }
+    }
     // The plinth under it: a little wider, with a dark edge
     const e = span * 0.012, eh = Math.max(2, span * 0.05), c = loc(P.c);
     const base = add(new T.BoxGeometry(2 * (P.hu + e), 2 * (P.hv + e), eh), mat.edge);
     base.position.set(c[0], c[1], zb - eh / 2); base.rotation.z = P.a;
     // The site boundaries, engraved in the ground as by a laser: the site reads as a piece that lifts out
     const sites = [...(Array.isArray(p.sites) ? p.sites : []), ...(p.site ? [p.site] : [])].filter(x => x?.points?.length > 2);
-    if (sites.length) {
-      const top = (u, v) => S.at(u, v), wid = Math.max(0.18, span * 0.0015), lp = [];
+    if (sites.length && lines.site > 0) {
+      const top = (u, v) => S.at(u, v), wid = Math.max(0.05, span * 0.0021 * lines.site), lp = [];
       for (const x of sites) for (const q of groove(x.points.map(r => toLocal(P, r)), top, wid)) { const w = loc(toReal(P, q)); lp.push(w[0], w[1], q[2] + 0.04); }
       const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(lp, 3)); lg.computeVertexNormals();
       const m = new T.Mesh(lg, mat.laser); m.receiveShadow = true; scene.add(m);
@@ -250,7 +304,7 @@ export function makeModelView(ctx) {
       if (!q) continue;
       let z0 = x.base || 0, h = x.h;
       if (tr) { const mid = q.reduce((r, v) => [r[0] + v[0] / q.length, r[1] + v[1] / q.length], [0, 0]), g = S.at(...toLocal(P, mid)); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the sheet under it, the roof where it was
-      const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card); m.position.z = z0;
+      const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
     }
     // Trees, as model trees: a ball on a stick
     if (ctx.treesOn()) for (const t of p.trees || []) {
@@ -288,10 +342,21 @@ export function makeModelView(ctx) {
     return out;
   }
   function makeTargets(w, h) {
-    const t = { w, h, pass: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true }), acc: [0, 1].map(() => new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: false })) };
+    const t = { w, h, pass: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true }), acc: [0, 1].map(() => new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: false })),
+      edge: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter }) };
     return t;
   }
-  function drop(t) { t.pass?.dispose(); t.acc.forEach(a => a?.dispose()); }
+  function drop(t) { t.pass?.dispose(); t.acc.forEach(a => a?.dispose()); t.edge?.dispose(); }
+  // Normals and distances, for the edges: once for each view, without shadows or the backdrop
+  function edges(t, cam) {
+    if (!(ew > 0)) return;
+    const was = [], bg = scene.background, auto = r.shadowMap.autoUpdate, cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
+    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.edge ? 1 : 0]; } });
+    scene.background = null; r.shadowMap.autoUpdate = false; r.setClearColor(0x000000, 0);
+    r.setRenderTarget(t.edge); r.clear(); r.render(scene, cam);
+    for (const [m, x] of was) m.material = x;
+    scene.background = bg; r.shadowMap.autoUpdate = auto; r.setClearColor(cc, ca);
+  }
   // One more render into the average; i: its number, from 0
   function pass(t, i, cam, total) {
     if (i === 0) sky = skySet(2 * total);
@@ -306,7 +371,10 @@ export function makeModelView(ctx) {
     quad.material = mix; r.setRenderTarget(t.acc[(i + 1) % 2]); r.render(quadScene, quadCam);
     return t.acc[(i + 1) % 2];
   }
-  function present(src, to = null) { show.uniforms.a.value = src.texture; quad.material = show; r.setRenderTarget(to); r.render(quadScene, quadCam); }
+  function present(src, to = null, t = targets, scale = devicePixelRatio) {
+    show.uniforms.a.value = src.texture; show.uniforms.e.value = t.edge.texture; show.uniforms.px.value.set(1 / t.w, 1 / t.h); show.uniforms.ew.value = ew * scale;
+    quad.material = show; r.setRenderTarget(to); r.render(quadScene, quadCam);
+  }
 
   // Called by the view instead of its own 3D drawing. While the view moves it shows one steady render; once it
   // has been still for a moment the soft shadows build up, and they are shown only when they no longer flicker.
@@ -320,6 +388,7 @@ export function makeModelView(ctx) {
     const now = JSON.stringify([key, w, h, view.sunVec, view.cam.matrixWorld.elements, view.cam.projectionMatrix.elements]);
     if (now === sig && shown) { present(shown); r.setRenderTarget(null); return; }
     sig = now; n = 0; still = performance.now();
+    edges(targets, view.cam);
     shown = pass(targets, n++, view.cam, LIVE);
     present(shown); r.setRenderTarget(null);
     if (!ticking) { ticking = true; requestAnimationFrame(tick); }
@@ -345,9 +414,10 @@ export function makeModelView(ctx) {
     try {
       build();
       view.cam.updateMatrixWorld();
+      edges(t, view.cam);
       let src = null;
       for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT); if (i % 4 === 3) await new Promise(ok => requestAnimationFrame(ok)); }
-      present(src, out);
+      present(src, out, t, w / view.w);
       const px = new Uint8Array(w * h * 4);
       await r.readRenderTargetPixelsAsync(out, 0, 0, w, h, px);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -376,7 +446,9 @@ export function makeModelView(ctx) {
   }
 
   function set(v) { on = !!v; view.draw(); }
+  function setLine(k, v) { if (!(k in lines)) return; lines[k] = Math.max(0, Math.min(3, +v || 0)); localStorage.setItem('kca-model-lines', JSON.stringify(lines)); view.draw(); }
+  function setEdge(v) { ew = Math.max(0, Math.min(4, +v || 0)); localStorage.setItem('kca-model-edge', String(ew)); sig = ''; view.draw(); }
   function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, set, setSize, setWood, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, set, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }

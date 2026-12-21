@@ -1836,6 +1836,8 @@ let sunByModel = false; // Model view is lit by the real sun: it turns Sun on, a
 const modelOn = v => { if (v && !sun.on) { $('sun').click(); sunByModel = true; } else if (!v && sunByModel) { if (sun.on) $('sun').click(); sunByModel = false; } mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
 const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
 for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
+{ const e = $('mw-edge'), v = () => { $('mw-edgev').textContent = +e.value ? `${e.value} px` : 'none'; }; e.value = mview.edge; v(); e.oninput = () => { mview.setEdge(e.value); v(); }; } // the width of the building edges
+for (const k of ['site', 'under']) { const e = $('mw-' + k), v = () => { $(`mw-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = mview.lines[k]; v(); e.oninput = v; e.onchange = () => mview.setLine(k, e.value); } // the engraved lines: made again when let go
 $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
