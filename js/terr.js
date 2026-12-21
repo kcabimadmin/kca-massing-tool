@@ -7,6 +7,7 @@
 //   trees   - [{ id, p: [E, N], aod (its foot), h (height), r (crown radius), src }]
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const MOST = 1000; // points a side
+export const STEPS = [0.2, 0.5, 1, 2, 5]; // contour intervals offered, metres
 
 // ---------- data, kept apart so it can be tested ----------
 export function readTerrain(t) {
@@ -29,21 +30,22 @@ export function terrainAt(t, e, n) {
   const u = fx - i, v = fy - j;
   return t.base + ((h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[2] * (1 - u) + h[3] * u) * v) / 10;
 }
-// Contour lines every `every` metres: { lines: [[x0, y0, x1, y1], ...] in BNG, major: same, every 5 }, by
-// marching squares over the grid
+// Contour lines every `every` metres: { lines: [[x0, y0, x1, y1], ...] in BNG, major: the same, every fifth line },
+// by marching squares over the grid
 export function contours(t, every = 1) {
   const lines = [], major = [], H = (i, j) => { const v = t.z[j * t.nx + i]; return v === null ? null : t.base + v / 10; };
   for (let j = 0; j < t.ny - 1; j++) for (let i = 0; i < t.nx - 1; i++) {
     const c = [H(i, j), H(i + 1, j), H(i + 1, j + 1), H(i, j + 1)];
     if (c.some(v => v === null)) continue;
     const lo = Math.min(...c), hi = Math.max(...c), p = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
-    for (let lv = Math.ceil(lo / every) * every; lv <= hi; lv += every) {
+    for (let n = Math.ceil(lo / every - 1e-9); n * every <= hi + 1e-9; n++) {
+      const lv = n * every;
       const pts = [];
       for (let k = 0; k < 4; k++) {
         const a = c[k], b = c[(k + 1) % 4];
         if ((a < lv) !== (b < lv)) { const f = (lv - a) / (b - a), A = p[k], B = p[(k + 1) % 4]; pts.push([t.x0 + (A[0] + (B[0] - A[0]) * f) * t.step, t.y0 + (A[1] + (B[1] - A[1]) * f) * t.step]); }
       }
-      const to = Math.abs(lv / (every * 5) - Math.round(lv / (every * 5))) < 1e-9 ? major : lines;
+      const to = n % 5 === 0 ? major : lines;
       for (let k = 0; k + 1 < pts.length; k += 2) to.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]]);
     }
   }
@@ -55,26 +57,29 @@ export function contours(t, every = 1) {
 export function makeTerrain(ctx) {
   const { view } = ctx, el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const terr = () => ctx.opt().project.terrain || null, trees = () => ctx.opt().project.trees || [], ground = () => ctx.opt().project.ground ?? terr()?.base ?? 0;
-  let shown = localStorage.getItem('kca-terrain-off') !== '1'; // a choice of each computer
+  // what shows, a choice of each computer: terrain, trees, context buildings, and the contour interval
+  const show = (() => { try { return { t: true, tr: true, b: true, step: 1, ...JSON.parse(localStorage.getItem('kca-context-show') || '{}') }; } catch { return { t: true, tr: true, b: true, step: 1 }; } })();
+  if (!STEPS.includes(show.step)) show.step = 1;
+  const keep = () => localStorage.setItem('kca-context-show', JSON.stringify(show));
   let cont = null, contKey = null, parts = null, partsOf = null, meshKey = '', panelKey = '';
 
   function under() {
-    if (!shown || view.mode !== 'plan') return;
-    const t = terr(), g = view.g, S = p => view.toScreen(p);
+    if (view.mode !== 'plan') return;
+    const t = show.t ? terr() : null, g = view.g, S = p => view.toScreen(p);
     const [a, b, c, d] = [[0, 0], [view.w, 0], [view.w, view.h], [0, view.h]].map(([x, y]) => view.toWorld(x, y));
     const x0 = Math.min(a[0], b[0], c[0], d[0]), x1 = Math.max(a[0], b[0], c[0], d[0]), y0 = Math.min(a[1], b[1], c[1], d[1]), y1 = Math.max(a[1], b[1], c[1], d[1]);
     if (t) {
-      if (contKey !== t) { cont = contours(t); contKey = t; }
+      if (contKey?.[0] !== t || contKey[1] !== show.step) { cont = contours(t, show.step); contKey = [t, show.step]; }
       const px = Math.hypot(...[0, 1].map(k => S([1, 0])[k] - S([0, 0])[k])); // pixels a metre
       const draw = (ls, w, col) => {
         g.beginPath();
         for (const s of ls) { if (Math.max(s[0], s[2]) < x0 || Math.min(s[0], s[2]) > x1 || Math.max(s[1], s[3]) < y0 || Math.min(s[1], s[3]) > y1) continue; const p = S([s[0], s[1]]), q = S([s[2], s[3]]); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
         g.lineWidth = w; g.strokeStyle = col; g.stroke();
       };
-      if (px > 0.4) draw(cont.lines, 0.6, '#e2d6c3'); // every metre, once they are a few pixels apart
-      draw(cont.major, 1, '#cdb89a'); // every 5 m
+      if (px * show.step > 0.4) draw(cont.lines, 0.6, '#e2d6c3'); // once they are a few pixels apart
+      draw(cont.major, 1, '#cdb89a'); // every fifth
     }
-    if (trees().length) {
+    if (show.tr && trees().length) {
       g.beginPath();
       for (const tr of trees()) { if (tr.p[0] < x0 - tr.r || tr.p[0] > x1 + tr.r || tr.p[1] < y0 - tr.r || tr.p[1] > y1 + tr.r) continue; const p = S(tr.p), r = Math.hypot(...[0, 1].map(k => S([tr.p[0] + tr.r, tr.p[1]])[k] - p[k])); g.moveTo(p[0] + r, p[1]); g.arc(p[0], p[1], r, 0, 2 * Math.PI); }
       g.fillStyle = 'rgba(134, 179, 120, 0.35)'; g.fill(); g.lineWidth = 0.8; g.strokeStyle = '#6f9a62'; g.stroke();
@@ -83,12 +88,13 @@ export function makeTerrain(ctx) {
 
   // In 3D: the terrain as one mesh, from the option's ground, and the trees as simple crowns on trunks
   function build3d(T) {
-    if (!shown || (!terr() && !trees().length)) return;
-    const k = JSON.stringify([view.o, ground(), terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
+    const T0 = show.t ? terr() : null, TR = show.tr ? trees() : [];
+    if (!T0 && !TR.length) return;
+    const k = JSON.stringify([view.o, ground(), show.t, show.tr, terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
     if (!parts || k !== meshKey || partsOf?.[0] !== terr() || partsOf?.[1] !== trees()) {
-      for (const m of parts || []) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
+      for (const m of parts || []) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); } // the two faces of the terrain share one geometry: disposing twice is harmless
       parts = []; partsOf = [terr(), trees()];
-      const o = view.o, g0 = ground(), t = terr();
+      const o = view.o, g0 = ground(), t = T0;
       if (t) {
         const pos = new Float32Array(t.nx * t.ny * 3), idx = [];
         for (let j = 0; j < t.ny; j++) for (let i = 0; i < t.nx; i++) { const v = t.z[j * t.nx + i], n = 3 * (j * t.nx + i); pos[n] = t.x0 + i * t.step - o[0]; pos[n + 1] = t.y0 + j * t.step - o[1]; pos[n + 2] = v === null ? 0 : t.base + v / 10 - g0 - 0.05; }
@@ -99,11 +105,13 @@ export function makeTerrain(ctx) {
         }
         const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: '#eeebe3', polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
-        m.userData = { keep: true, terrain: true }; parts.push(m);
+        // seen from below, as in Forma: almost clear, so the buildings show through
+        const u = new T.Mesh(g, new T.MeshBasicMaterial({ color: '#d8d4c8', side: T.BackSide, transparent: true, opacity: 0.25, depthWrite: false }));
+        m.userData = { keep: true, terrain: true }; u.userData = { keep: true }; parts.push(m, u);
       }
-      if (trees().length) {
+      if (TR.length) {
         const crowns = [], trunks = [];
-        for (const tr of trees()) {
+        for (const tr of TR) {
           const z0 = tr.aod - g0, cr = Math.min(tr.r, tr.h * 0.45), cz = z0 + tr.h - cr;
           const s = new T.IcosahedronGeometry(1, 1); s.scale(tr.r, tr.r, cr); s.translate(tr.p[0] - o[0], tr.p[1] - o[1], cz); crowns.push(s);
           const k2 = new T.CylinderGeometry(0.15, 0.2, cz - z0, 6); k2.rotateX(Math.PI / 2); k2.translate(tr.p[0] - o[0], tr.p[1] - o[1], (z0 + cz) / 2); trunks.push(k2);
@@ -118,19 +126,28 @@ export function makeTerrain(ctx) {
   }
 
   function refresh() {
-    const t = terr(), n = trees().length, k = JSON.stringify([!!t, n, shown, ground()]);
+    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, k = JSON.stringify([!!t, n, nb, show, ground()]);
     if (k === panelKey) return;
     panelKey = k;
-    if (!t && !n) return ctx.panel.replaceChildren();
-    const box = el('input', { type: 'checkbox', checked: shown });
-    box.onchange = () => { shown = box.checked; localStorage.setItem('kca-terrain-off', shown ? '0' : '1'); view.build3d?.(); view.draw(); };
-    const rm = el('button', { textContent: 'Remove', title: 'Remove the terrain and the trees' });
-    rm.onclick = () => { rm.blur(); ctx.change(() => { const p = ctx.opt().project; delete p.terrain; delete p.trees; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; }); ctx.toast('Terrain and trees removed; the Forma buildings stand on the flat ground. Ctrl+Z brings them back.'); };
-    const what = [t && `terrain (${(t.step * (t.nx - 1) / 1000).toFixed(1)} km square, every ${t.step} m)`, n && `${n} trees`].filter(Boolean).join(' and ');
-    ctx.panel.replaceChildren(
-      el('label', { className: 'hrow', title: 'Show the terrain (contours in plan) and the trees. A choice of this computer' }, box, el('span', { textContent: ` From Forma: ${what}` })),
-      el('p', { className: 'note', textContent: `Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site. Context buildings stand at their real levels; ours stay on 0 for now.` }),
-      el('p', { className: 'hbtns' }, rm));
+    if (!t && !n && !nb) return ctx.panel.replaceChildren();
+    const redraw = () => { keep(); panelKey = ''; refresh(); view.build3d?.(); view.draw(); };
+    const tick = (key, text, title) => { const b = el('input', { type: 'checkbox', checked: show[key] }); b.onchange = () => { show[key] = b.checked; redraw(); }; return el('label', { title }, b, ' ' + text); };
+    const f = x => x.toLocaleString('en-GB');
+    const rows = [];
+    if (nb) rows.push(el('div', { className: 'hrow' }, tick('b', `Buildings (${f(nb)})`, 'Show the context buildings in plan and 3D. A choice of this computer; they still count in Sun hours')));
+    if (t) {
+      const sel = el('select', { title: 'Contour interval', 'aria-label': 'Contour interval' }, ...STEPS.map(v => new Option(`every ${String(v).replace('.', '.')} m`, v)));
+      sel.value = String(show.step); sel.onchange = () => { show.step = +sel.value; redraw(); };
+      sel.style.width = 'auto';
+      rows.push(el('div', { className: 'hrow' }, tick('t', 'Terrain', 'Show the terrain: contours in plan, the ground in 3D. A choice of this computer'), el('span', { className: 'fill' }), sel));
+    }
+    if (n) rows.push(el('div', { className: 'hrow' }, tick('tr', `Trees (${f(n)})`, 'Show the trees in plan and 3D. A choice of this computer')));
+    if (t || n) {
+      const rm = el('button', { textContent: 'Remove terrain and trees' });
+      rm.onclick = () => { rm.blur(); ctx.change(() => { const p = ctx.opt().project; delete p.terrain; delete p.trees; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; }); ctx.toast('Terrain and trees removed; the Forma buildings stand on the flat ground. Ctrl+Z brings them back.'); };
+      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels, ours on 0 for now. Close contours (0.2 or 0.5 m) only show the grid's detail.` : 'Trees from Forma.' }), el('p', { className: 'hbtns' }, rm));
+    }
+    ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'Show:' }), ...rows);
   }
-  return { under, build3d, refresh, get shown() { return shown && !!terr(); } };
+  return { under, build3d, refresh, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
 }

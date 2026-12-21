@@ -70,7 +70,7 @@ const site = makeSite({
 let siting = false; // what the Draw tool is drawing from a line of the underlay: 'site' the site boundary, 'space' an open space
 // Context buildings: the neighbours as prisms, so they cast shade (ctx.js)
 const ctxB = makeContext({
-  view, opt: () => opt, change: f => change(f), toast, underlays: () => underlays, panel: $('clist'),
+  view, opt: () => opt, change: f => change(f), toast, underlays: () => underlays, panel: $('clist'), hidden: () => !terrB.buildings,
   prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o),
 });
 // Shadows on the ground in plan, while the Sun bar is on, and on the shadow study sheet (shade.js)

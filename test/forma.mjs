@@ -106,6 +106,7 @@ await test('terrain and trees read back from the option file; contours', async (
   near(terrainAt(t, 5, 5), 12.5, 1e-9); assert.equal(terrainAt(t, 15, 5), null); assert.equal(terrainAt(t, -1, 5), null);
   const c = contours(t); // 10 to 15 m across the first cell: 11, 12, 13, 14 and the major line at 15 on its edge
   assert.equal(c.lines.length, 4); assert.ok(c.major.length <= 1);
+  const h = contours(t, 0.5); assert.ok(h.lines.length + h.major.length >= 9); assert.ok(h.major.length >= 1); // 10.5 to 14.5 m; 12.5 m is a major line
   assert.deepEqual(readTrees([{ id: 'a', p: [1, 2], aod: 20, h: 8, r: 3 }, { id: 'b', p: [1, 2], aod: 20, h: 8 }]).map(x => x.id), ['a']);
 });
 

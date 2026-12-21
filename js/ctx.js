@@ -56,7 +56,8 @@ export function near(list, box, r) {
 }
 
 // ---------- in the page ----------
-// ctx: view, opt(), change(f), toast(text), underlays(), prism(points, from, to, origin) a three.js geometry, panel
+// ctx: view, opt(), change(f), toast(text), underlays(), prism(points, from, to, origin) a three.js geometry, panel,
+//      hidden() true when they are not to be drawn
 export function makeContext(ctx) {
   const { view } = ctx, el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const list = () => ctx.opt().project.context || [];
@@ -65,7 +66,7 @@ export function makeContext(ctx) {
 
   // In plan, under everything else: light grey, as on a site plan
   function under() {
-    if (view.mode !== 'plan' || !list().length) return;
+    if (view.mode !== 'plan' || !list().length || ctx.hidden?.()) return;
     const g = view.g, [x0, y0, x1, y1] = bounds([[0, 0], [view.w, 0], [view.w, view.h], [0, view.h]].map(([x, y]) => view.toWorld(x, y))); // the plan can be turned
     g.beginPath();
     for (const c of list()) {
@@ -77,7 +78,7 @@ export function makeContext(ctx) {
   }
   // In 3D: one light grey mesh for all of them, made again only when they or the local origin change
   function build3d(T) {
-    if (!list().length) return;
+    if (!list().length || ctx.hidden?.()) return; // hidden on this computer (terr.js)
     const k = JSON.stringify([view.o, list().map(c => [c.points, c.base, c.h])]);
     if (!mesh || k !== key) {
       if (mesh) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.children[0].geometry.dispose(); mesh.children[0].material.dispose(); }
