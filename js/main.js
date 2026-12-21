@@ -50,18 +50,19 @@ const notes = makeNotes({
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline' };
+const TABS = ['figs', 'build', 'sun', 'site']; // the tabs of the side panel (tab())
 let rKey = 0; // when R was pressed: R then P is a reference line, as in Revit
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
 const restrict = makeRestrict({
   view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
-  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('figs'), box: $('rdim'), depth: $('rdl'), locked: o => pin.lock(o),
+  levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('warns'), box: $('rdim'), depth: $('rdl'), locked: o => pin.lock(o),
 });
 // Site boundary: the red line, taken from a line of the underlay or drawn with the Draw tool (site.js)
 const site = makeSite({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, hint, underlays: () => underlays, draw: () => drawSite(),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, select: id => select(id), drop: () => { notes.drop(); restrict.drop(); },
-  locked: o => pin.lock(o) && pin.say('The site boundary'), panel: $('slist'), figs: $('figs'),
+  locked: o => pin.lock(o) && pin.say('The site boundary'), panel: $('slist'), figs: $('warns'),
 });
 let siting = false; // what the Draw tool is drawing from a line of the underlay: 'site' the site boundary, 'space' an open space
 // Context buildings: the neighbours as prisms, so they cast shade (ctx.js)
@@ -218,7 +219,7 @@ function refresh() {
   figs(); selPanel(); list(); hint(); remember(); viewList();
 }
 function figs() {
-  const f = M.figures(opt.buildings, rules()), box = $('figs');
+  const f = M.figures(opt.buildings, rules()), box = $('figs'), top = $('sum'), warns = $('warns'); // the summary and the warnings stay in view above the tabs
   const dot = c => { const d = el('span', { className: 'dot' }); d.style.background = c; return d; };
   const row = (c, name, v, cls = '') => el('tr', { className: cls }, el('td', {}, ...(c ? [dot(c)] : []), name), ...v.map(x => el('td', { textContent: x })));
   const here = new Set(M.USES.filter(u => f.byUse[u.id].gea).map(u => u.id));
@@ -249,14 +250,16 @@ function figs() {
   const p = f.byUse.parking;
   if (p.gea) t.append(pick(row(M.useOf('parking').colour, 'Parking', [num(p.gea), num(p.gia), '–']), 'parking'));
   t.append(row(null, 'Footprint', [num(f.footprint), '', '']));
-  box.replaceChildren(homes, t);
+  const tot = el('table', {}, el('tr', {}, el('th', { textContent: 'm²' }), ...['GEA', 'GIA', 'NIA'].map(x => el('th', { textContent: x }))),
+    el('tr', {}, el('td', { textContent: 'Total' }), ...[f.total.gea, f.total.gia, f.total.nia].map(x => el('td', { textContent: num(x) }))));
+  top.replaceChildren(homes, tot); box.replaceChildren(t); warns.replaceChildren();
   if (view.uses) { const all = el('button', { textContent: 'Show all uses' }); all.onclick = () => { view.uses = null; refresh(); }; box.append(el('p', { className: 'note' }, all)); }
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
   const o = M.overlaps(opt.buildings), near = M.tooClose(opt.buildings).filter(x => !o.some(y => y.a === x.a && y.b === x.b));
-  if (near.length) box.prepend(el('div', { className: 'warn', id: 'near' }, el('b', { textContent: '\u26a0\ufe0e Buildings too close' }),
+  if (near.length) warns.prepend(el('div', { className: 'warn', id: 'near' }, el('b', { textContent: '\u26a0\ufe0e Buildings too close' }),
     ...near.map(x => el('div', { className: 'row' }, `${x.a.name} and ${x.b.name}: ${fmtMm(x.d)} mm apart, ${fmtMm(x.need)} mm needed`))));
-  box.classList.toggle('bad', o.length > 0);
-  if (o.length) box.prepend(el('div', { className: 'warn' }, el('b', { textContent: '\u26a0\ufe0e Overlapping buildings' }), ...o.map(x => {
+  box.classList.toggle('bad', o.length > 0); top.classList.toggle('bad', o.length > 0);
+  if (o.length) warns.prepend(el('div', { className: 'warn' }, el('b', { textContent: '\u26a0\ufe0e Overlapping buildings' }), ...o.map(x => {
     const both = el('button', { textContent: 'Select both' });
     both.onclick = () => { sel = x.a.id; more = [x.b.id]; tier = null; view.part = null; view.hot = -1; refresh(); };
     return el('div', { className: 'row' }, el('span', { textContent: `${x.a.name} and ${x.b.name}: ${num(x.gea)} m² GEA counted twice` }), both);
@@ -292,9 +295,11 @@ function clearRow(ids) {
   r.put = put;
   return r;
 }
-let selKey = '';
+let selKey = '', selTab = null;
 function selPanel() {
   const b = find(sel);
+  if (b && b.id !== selTab) tab('build'); // a building just selected: its panel is in Buildings
+  selTab = b?.id ?? null;
   $('selbox').hidden = !b;
   if (!b) { selKey = ''; return; }
   $('selh').textContent = more.length ? `${more.length + 1} buildings selected` : 'Selected building';
@@ -613,7 +618,7 @@ async function buildFrom(u) {
 }
 function showChecks() {
   const { name, list } = checks;
-  $('ibox').hidden = !list.length;
+  $('ibox').hidden = !list.length; $('t-site').classList.toggle('flag', list.some(c => c.bad));
   if (!list.length) return $('ilist').replaceChildren();
   const bad = list.filter(c => c.bad).length, clear = el('button', { textContent: 'Clear', title: 'Clear this list' });
   clear.onclick = () => { checks = { name: '', list: [] }; look = null; showChecks(); view.draw(); };
@@ -1810,6 +1815,22 @@ $('pin').onclick = () => { $('pin').blur(); const l = pinTargets(); pin.set(l, !
 for (const n of NOTES) $(noteBtn[n]).onclick = () => setTool(n);
 $('nshow').onclick = () => { notes.toggle(); $('nshow').setAttribute('aria-pressed', notes.shown); if (!notes.shown && NOTES.includes(tool)) setTool('select'); hint(); };
 $('nshow').setAttribute('aria-pressed', notes.shown);
+// The side panel: the summary and the warnings stay in view; the rest is in four tabs, each scrolling on its own. The tab in use is kept in this browser
+function tab(t, focus = false) {
+  if (!TABS.includes(t)) t = 'figs';
+  document.querySelector('aside').dataset.tab = t;
+  for (const b of document.querySelectorAll('#tabs [role=tab]')) { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
+  for (const p of document.querySelectorAll('aside .pane')) p.hidden = p.dataset.tab !== t;
+  try { localStorage.setItem('kca-tab', t); } catch { /* blocked: the tab is not kept */ }
+}
+for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => tab(b.dataset.tab);
+$('tabs').addEventListener('keydown', e => { // arrows, Home and End move between the tabs, as in any tab list
+  const i = TABS.indexOf(document.querySelector('aside').dataset.tab), n = TABS.length;
+  const j = { ArrowRight: i + 1, ArrowLeft: i - 1 + n, Home: 0, End: n - 1 }[e.key];
+  if (j === undefined) return;
+  e.preventDefault(); e.stopPropagation(); tab(TABS[j % n], true);
+});
+tab(localStorage.getItem('kca-tab') || 'figs');
 $('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 { // a double click of the wheel fits everything, as in Revit, in plan and 3D, keeping the direction

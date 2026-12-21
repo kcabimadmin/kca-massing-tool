@@ -64,8 +64,19 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #empty button { color: var(--ink); }
 #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
 
-aside { width: 330px; overflow-y: auto; border-left: 1px solid var(--line); }
-aside.wide { width: 470px; } /* room for the sun hours columns in Buildings */
+aside { width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
+aside.wide[data-tab=build] { width: 470px; } /* room for the sun hours columns in Buildings */
+/* The side panel: a summary that stays in view, then the tabs; each tab scrolls on its own */
+#top { flex: none; border-bottom: 1px solid var(--line); }
+#sum { padding: 12px 16px 8px; } #sum .homes { margin-bottom: 6px; gap: 6px 20px; flex-wrap: wrap; } #sum .homes b { font-size: 20px; }
+#sum table td { font-weight: 600; } #sum.bad .homes b, #sum.bad td { color: #b91c1c; }
+#warns { max-height: 32vh; overflow-y: auto; padding: 0 16px; } #warns:empty { display: none; } #warns .warn { margin: 0 0 8px; }
+#tabs { display: flex; padding: 0 8px; gap: 2px; }
+#tabs button { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 7px 4px 6px; color: var(--soft); background: none; position: relative; }
+#tabs button:hover { color: var(--ink); background: var(--hover); }
+#tabs button[aria-selected=true] { color: var(--on); border-bottom-color: var(--on); font-weight: 600; }
+#tabs button.flag::after { content: ""; position: absolute; top: 6px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #dc2626; } /* something to look at in that tab */
+.pane { flex: 1; min-height: 0; overflow-y: auto; }
 #list th { padding-left: 8px; white-space: nowrap; } #list th:first-child { padding-left: 0; }
 #list .sunc { background: #fff4dc; color: #8a5300; } #list th.sunc { color: #a86a10; } #list tr.sel .sunc { background: #f1e6cf; }
 #list .sunold .sunc { color: #a9a39a; background: #f6f3ee; } /* out of date: the option changed after the calculation */
@@ -91,7 +102,7 @@ aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover
 #rtab { width: 100%; border-collapse: collapse; margin-bottom: 6px; } #rtab td { padding: 2px; text-align: left; } #rtab tr { cursor: pointer; } #rtab tr.on td { background: #dbeafe; }
 #rtab td:first-child { display: flex; align-items: center; } #rtab .rn { width: 140px; padding: 2px 4px; } #rtab td:nth-child(2) { white-space: nowrap; text-align: right; } #rtab .rd { width: 64px; text-align: right; padding: 2px 4px; } #rtab .x { padding: 0 7px; border: 0; color: var(--soft); }
 .dot.hatch { flex: none; border: 1px solid #4b5563; background: repeating-linear-gradient(135deg, #4b5563 0 1px, #e5e7eb 1px 4px); }
-.hit, #figs.bad .homes b, #figs.bad .total td { color: #b91c1c; }
+.hit, #figs.bad .total td { color: #b91c1c; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .row input, .row select { width: 190px; }
 .under { margin-bottom: 10px; } .under .row { margin: 0; justify-content: flex-start; }
