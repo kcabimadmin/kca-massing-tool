@@ -1,6 +1,6 @@
 // node test/mview.mjs   Model view: the plinth around the scheme and the context cut at its edge
 import assert from 'node:assert/strict';
-import { plinthOf, cutToPlinth, toLocal, toReal, sheets, groove } from '../js/mview.js';
+import { plinthOf, cutToPlinth, toLocal, toReal, sheets, groove, planarUv, WOODS, WOOD_DEFAULT } from '../js/mview.js';
 
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
@@ -53,5 +53,10 @@ test('site boundary engraved: a strip that follows the sheets up and down', () =
   assert.ok(f.every(q => q[2] === 0));
   const g = groove(ring, u => (u < 5 ? 0 : 2), 0.5);
   assert.ok(g.some(q => q[2] === 2) && g.length > 40 * 6); // the steps add short risers
+});
+test('model materials: texture coordinates in metres, and the defaults are woods offered', () => {
+  assert.deepEqual(planarUv([0, 0, 5, 10, 0, 5, 0, 10, 5]), [0, 0, 10, 0, 0, 10]); // a top: by plan position
+  assert.deepEqual(planarUv([0, 0, 0, 10, 0, 0, 10, 0, 3]), [0, 0, 10, 0, 10, 3]); // a side along x: by length and height
+  for (const v of Object.values(WOOD_DEFAULT)) assert.ok(WOODS.some(w => w.id === v));
 });
 console.log(`${n} tests passed`);

@@ -21,7 +21,7 @@ import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { makeTerrain } from './terr.js';
-import { makeModelView } from './mview.js';
+import { makeModelView, WOODS } from './mview.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -1828,7 +1828,10 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
 const mview = makeModelView({ view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }); // step: the contour interval picked under Context (terr.js)
 view.model = mview;
-const modelOn = v => { mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = !v; hint(); };
+const modelOn = v => { mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
+const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
+for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
+$('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 $('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };

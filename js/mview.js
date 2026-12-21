@@ -1,5 +1,5 @@
-// Model view: the 3D view as a photograph of a physical model. Our buildings in light timber, the context
-// buildings, terrain and trees in white card, on a plinth with a dark edge, under a studio light with soft
+// Model view: the 3D view as a photograph of a physical model. Our buildings, the context buildings and trees,
+// and the terrain each in a wood picked by the team (or white card), on a plinth with a dark edge, under a studio light with soft
 // shadows and ambient occlusion. Everything is drawn in the browser: each frame is the average of many
 // renders, each lit from a slightly different direction (the key light) and from two points of the sky,
 // so the shadows soften and corners darken as in a photograph. Export PNG writes the view at high resolution.
@@ -12,6 +12,30 @@ import { terrainAt } from './terr.js';
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
 const LONG = 4000; // pixels on the long side of the PNG
+// The woods for the three parts of the model: photographs of real sheets, made seamless (tex/); tile: the size of
+// one photograph on the model, as a share of the plinth, so the grain reads at model scale
+export const WOODS = [
+  { id: 'panel', name: 'Panel', file: 'tex/panel.jpg', tile: 0.4 },
+  { id: 'balsa1', name: 'Balsa, pale', file: 'tex/balsa1.jpg', tile: 0.1 },
+  { id: 'balsa2', name: 'Balsa, natural', file: 'tex/balsa2.jpg', tile: 0.1 },
+  { id: 'balsa3', name: 'Balsa, warm', file: 'tex/balsa3.jpg', tile: 0.1 },
+  { id: 'balsa4', name: 'Balsa, honey', file: 'tex/balsa4.jpg', tile: 0.1 },
+  { id: 'balsa5', name: 'Balsa, toasted', file: 'tex/balsa5.jpg', tile: 0.1 },
+  { id: 'card', name: 'White card', colour: '#f6f4ef' },
+];
+export const WOOD_DEFAULT = { base: 'panel', context: 'balsa1', proposal: 'balsa4' };
+// Texture coordinates in metres for a triangle soup: tops by plan position, sides by length and height
+export function planarUv(pos) {
+  const uv = [];
+  for (let i = 0; i < pos.length; i += 9) {
+    const a = pos.slice(i, i + 3), b = pos.slice(i + 3, i + 6), c = pos.slice(i + 6, i + 9);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n) || 1;
+    const flat = Math.abs(n[2]) / l > 0.5, alongX = Math.abs(n[1]) > Math.abs(n[0]);
+    for (const q of [a, b, c]) uv.push(flat ? q[0] : alongX ? q[0] : q[1], flat ? q[1] : q[2]);
+  }
+  return uv;
+}
 
 // ---------- geometry, kept apart so it can be tested ----------
 // The plinth: a rectangle along the main direction a (radians) around the scheme (and the site boundary)
@@ -123,23 +147,27 @@ export function makeModelView(ctx) {
   let scene = null, key = '', ver = 0, n = 0, busy = false, ticking = false, sky = [], sphere = null;
   const targets = { w: 0, h: 0, pass: null, acc: [null, null] };
 
-  // Materials: matte, as card and timber are
-  const grain = (() => { // light timber with a faint grain, repeated every 8 m
-    const c = document.createElement('canvas'); c.width = c.height = 512;
-    const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 512, 512);
-    let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 260; i++) { const y = rnd() * 512, w = 0.6 + rnd() * 2.2; g.strokeStyle = `rgba(120,80,40,${0.03 + rnd() * 0.07})`; g.lineWidth = w; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= 512; x += 32) g.lineTo(x, y + Math.sin(x / 90 + i) * 3); g.stroke(); }
-    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(1 / 8, 1 / 8); t.anisotropy = 8;
-    return t;
-  })();
+  // Materials: three, one for each part of the model, picked from the team's woods (tex/, photographs of real
+  // sheets) or white card; a choice of each computer. The grain is sized to the plinth when the model is made.
+  const pick = (() => { try { return { ...WOOD_DEFAULT, ...JSON.parse(localStorage.getItem('kca-model-woods') || '{}') }; } catch { return { ...WOOD_DEFAULT }; } })();
+  for (const k of Object.keys(WOOD_DEFAULT)) if (!WOODS.some(w => w.id === pick[k])) pick[k] = WOOD_DEFAULT[k];
+  const loader = new T.TextureLoader();
+  const matOf = (id, extra = {}) => {
+    const w = WOODS.find(x => x.id === id), m = new T.MeshStandardMaterial({ color: w.file ? '#ffffff' : w.colour, roughness: 0.88, metalness: 0, ...extra });
+    if (w.file) { const t = loader.load(w.file, () => view.draw()); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; m.map = t; m.userData.tile = w.tile; }
+    return m;
+  };
   const mat = {
-    timber: new T.MeshStandardMaterial({ color: '#dcb98c', map: grain, roughness: 0.85, metalness: 0 }),
-    card: new T.MeshStandardMaterial({ color: '#f6f4ef', roughness: 0.95, metalness: 0 }),
-    board: new T.MeshStandardMaterial({ color: '#f1eee7', roughness: 0.95, metalness: 0, side: T.DoubleSide }),
-    laser: new T.MeshStandardMaterial({ color: '#4a382b', roughness: 1, metalness: 0, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
-    tree: new T.MeshStandardMaterial({ color: '#ebe8e1', roughness: 0.95, metalness: 0, flatShading: true }),
+    laser: new T.MeshStandardMaterial({ color: '#3b2a1e', roughness: 1, metalness: 0, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
     edge: new T.MeshStandardMaterial({ color: '#3f3229', roughness: 0.7, metalness: 0 }),
   };
+  const setMat = (role, id) => {
+    const key = { base: 'board', context: 'card', proposal: 'timber' }[role], old = mat[key];
+    if (old) { old.map?.dispose(); old.dispose(); }
+    mat[key] = matOf(id, role === 'base' ? { side: T.DoubleSide } : {});
+    if (role === 'context') { mat.tree?.dispose(); mat.tree = mat.card.clone(); mat.tree.flatShading = true; } // the trees in the same wood as the context
+  };
+  for (const k of Object.keys(WOOD_DEFAULT)) setMat(k, pick[k]);
   const backdrop = (() => { // a studio backdrop, lighter at the top
     const c = document.createElement('canvas'); c.width = 4; c.height = 256;
     const g = c.getContext('2d'), l = g.createLinearGradient(0, 0, 0, 256);
@@ -199,8 +227,10 @@ export function makeModelView(ctx) {
     const pos = [];
     for (const q of S.tris) { const w = loc(toReal(P, q)); pos.push(w[0], w[1], q[2]); }
     const gg = new T.BufferGeometry(); gg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); gg.computeVertexNormals();
+    gg.setAttribute('uv', new T.Float32BufferAttribute(planarUv(pos), 2)); // for the grain of the panel
     add(gg, mat.board);
     const zb = S.zb;
+    for (const m of [mat.board, mat.card, mat.timber, mat.tree]) if (m.map) { const t = span * m.userData.tile; m.map.repeat.set(1 / t, 1 / t); } // the grain at the scale of a model of this size
     // The plinth under it: a little wider, with a dark edge
     const e = span * 0.012, eh = Math.max(2, span * 0.05), c = loc(P.c);
     const base = add(new T.BoxGeometry(2 * (P.hu + e), 2 * (P.hv + e), eh), mat.edge);
@@ -339,6 +369,7 @@ export function makeModelView(ctx) {
   }
 
   function set(v) { on = !!v; view.draw(); }
+  function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, set, setSize, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, set, setSize, setWood, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }
