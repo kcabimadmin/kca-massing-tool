@@ -12,7 +12,10 @@ import { terrainAt } from './terr.js';
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
 const STILL = [[0.35, 0.2, 0.91], [-0.3, -0.25, 0.92]]; // the two sky lights of the steady render
-const LONG = 4000; // pixels on the long side of the PNG
+export const PNG_SIZES = [4000, 8000, 12000]; // pixels on the long side of the PNG, made in tiles so any graphics card can
+const TILE = 2048; // the largest piece rendered at once
+// The same random numbers for every tile of a PNG, so the soft shadows match across the joins
+function seeded(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // The woods for the three parts of the model: photographs of real sheets, made seamless (tex/); tile: the size of
 // one photograph on the model, as a share of the plinth, so the grain reads at model scale
 export const WOODS = [
@@ -145,7 +148,8 @@ export function makeModelView(ctx) {
   const { view } = ctx, r = view.r;
   let on = false, size = localStorage.getItem('kca-plinth') || 'medium';
   if (!PLINTHS[size]) size = 'medium';
-  let scene = null, key = '', ver = 0, n = 0, busy = false, ticking = false, sky = [], sphere = null;
+  let scene = null, key = '', ver = 0, n = 0, busy = false, ticking = false, sky = [], sphere = null, rnd = Math.random, hi = false;
+  let pngSize = +localStorage.getItem('kca-model-png'); if (!PNG_SIZES.includes(pngSize)) pngSize = 8000;
   const targets = { w: 0, h: 0, pass: null, acc: [null, null] };
 
   // Materials: three, one for each part of the model, picked from the team's woods (tex/, photographs of real
@@ -230,7 +234,7 @@ export function makeModelView(ctx) {
   const b3 = view.build3d.bind(view);
   view.build3d = (...a) => { b3(...a); ver++; };
   function build() {
-    const k = JSON.stringify([ver, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
+    const k = JSON.stringify([ver, hi, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
     if (scene && k === key) return scene;
     if (scene) scene.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.userData.dispose) { m.material.map?.dispose(); m.material.dispose(); } } });
     key = k;
@@ -262,7 +266,7 @@ export function makeModelView(ctx) {
     // picture of the plinth and laid over the ground
     const ul = lines.under > 0 && view.underlays.filter(u => u.on && u.segs?.length);
     if (ul?.length) {
-      const A = 2 * P.hu / (2 * P.hv), W = A >= 1 ? 4096 : Math.round(4096 * A), Hh = A >= 1 ? Math.round(4096 / A) : 4096, cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
+      const A = 2 * P.hu / (2 * P.hv), S0 = hi ? Math.min(8192, r.capabilities.maxTextureSize) : 4096, W = A >= 1 ? S0 : Math.round(S0 * A), Hh = A >= 1 ? Math.round(S0 / A) : S0, cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
       const g = cv.getContext('2d'); g.strokeStyle = 'rgba(48,32,22,0.88)'; g.lineWidth = Math.max(1.5, Math.max(W, Hh) * 0.0008) * lines.under; g.lineCap = 'round'; g.beginPath();
       const X = q => { const l = toLocal(P, q); return [(l[0] + P.hu) / (2 * P.hu) * W, (1 - (l[1] + P.hv) / (2 * P.hv)) * Hh]; };
       let any = 0;
@@ -336,9 +340,9 @@ export function makeModelView(ctx) {
     return new T.Vector3(Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el));
   }
   function skySet(count) { // points spread over the sky, turned at random each time
-    const out = [], turn = Math.random() * 2 * Math.PI, g = Math.PI * (3 - Math.sqrt(5));
+    const out = [], turn = rnd() * 2 * Math.PI, g = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < count; i++) { const s = Math.sqrt((i + 0.5) / count), z = Math.sqrt(1 - s * s), a = i * g + turn; out.push(new T.Vector3(Math.cos(a) * s, Math.sin(a) * s, Math.max(0.08, z)).normalize()); } // more of them high up, as the sky lights more from there
-    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+    for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
     return out;
   }
   function makeTargets(w, h) {
@@ -348,23 +352,25 @@ export function makeModelView(ctx) {
   }
   function drop(t) { t.pass?.dispose(); t.acc.forEach(a => a?.dispose()); t.edge?.dispose(); }
   // Normals and distances, for the edges: once for each view, without shadows or the backdrop
-  function edges(t, cam) {
+  function edges(t, cam, off) {
     if (!(ew > 0)) return;
     const was = [], bg = scene.background, auto = r.shadowMap.autoUpdate, cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
     scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.edge ? 1 : 0]; } });
     scene.background = null; r.shadowMap.autoUpdate = false; r.setClearColor(0x000000, 0);
+    if (off) cam.setViewOffset(off.W, off.H, off.x, off.y, t.w, t.h);
     r.setRenderTarget(t.edge); r.clear(); r.render(scene, cam);
+    if (off) cam.clearViewOffset();
     for (const [m, x] of was) m.material = x;
     scene.background = bg; r.shadowMap.autoUpdate = auto; r.setClearColor(cc, ca);
   }
   // One more render into the average; i: its number, from 0
-  function pass(t, i, cam, total) {
-    if (i === 0) sky = skySet(2 * total);
-    const kd = keyDir(), j = new T.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(i ? 0.09 : 0); // the key light's size: about 3°
+  function pass(t, i, cam, total, off, keepSky) {
+    if (i === 0 && !keepSky) sky = skySet(2 * total);
+    const kd = keyDir(), j = new T.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(i ? 0.09 : 0); // the key light's size: about 3°
     fit(key1, kd.add(j).normalize(), 4096);
     skyL.forEach((l, k) => fit(l, i ? sky[(2 * i + k) % sky.length] : new T.Vector3(...STILL[k]).normalize(), 2048)); // the first render, shown while the view moves, always the same
-    const jx = i ? Math.random() - 0.5 : 0, jy = i ? Math.random() - 0.5 : 0; // a fraction of a pixel, so the edges are smooth
-    cam.setViewOffset(t.w, t.h, jx, jy, t.w, t.h);
+    const jx = i ? rnd() - 0.5 : 0, jy = i ? rnd() - 0.5 : 0; // a fraction of a pixel, so the edges are smooth
+    if (off) cam.setViewOffset(off.W, off.H, off.x + jx, off.y + jy, t.w, t.h); else cam.setViewOffset(t.w, t.h, jx, jy, t.w, t.h);
     r.setRenderTarget(t.pass); r.render(scene, cam);
     cam.clearViewOffset();
     mix.uniforms.a.value = t.acc[i % 2].texture; mix.uniforms.b.value = t.pass.texture; mix.uniforms.w.value = 1 / (i + 1);
@@ -408,28 +414,40 @@ export function makeModelView(ctx) {
     if (!ctx.opt().buildings.length) return ctx.toast('Nothing to show yet: draw a building first.');
     busy = true;
     ctx.toast('Making the model view…', 60000);
-    const gl = r.getContext(), most = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 8192);
-    const a = view.w / view.h, L = Math.min(LONG, most), w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L);
-    const t = makeTargets(w, h), out = new T.WebGLRenderTarget(w, h);
+    const most = Math.min(r.capabilities.maxTextureSize, TILE), a = view.w / view.h, L = pngSize;
+    const w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L), scale = w / view.w;
+    const M = Math.ceil(Math.max(1, ew) * scale) + 8, step = most - 2 * M; // each tile is drawn a little larger and cut, so the lines meet at the joins
+    const nx = Math.ceil(w / step), ny = Math.ceil(h / step), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'), t = makeTargets(most, most), out = new T.WebGLRenderTarget(most, most), px = new Uint8Array(most * most * 4);
+    const km = key1.shadow.mapSize.x, big = Math.min(8192, r.capabilities.maxTextureSize);
     try {
-      build();
+      hi = true; build();
+      if (big > km) { key1.shadow.mapSize.set(big, big); key1.shadow.map?.dispose(); key1.shadow.map = null; } // sharper sun shadows for print
       view.cam.updateMatrixWorld();
-      edges(t, view.cam);
-      let src = null;
-      for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT); if (i % 4 === 3) await new Promise(ok => requestAnimationFrame(ok)); }
-      present(src, out, t, w / view.w);
-      const px = new Uint8Array(w * h * 4);
-      await r.readRenderTargetPixelsAsync(out, 0, 0, w, h, px);
-      const c = document.createElement('canvas'); c.width = w; c.height = h;
-      const g = c.getContext('2d'), img = g.createImageData(w, h);
-      for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); // WebGL reads from the bottom up
-      g.putImageData(img, 0, 0);
+      sky = skySet(2 * PRINT);
+      for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+        const x = tx * step, y = ty * step, tw = Math.min(step, w - x), th = Math.min(step, h - y), off = { W: w, H: h, x: x - M, y: y - M };
+        rnd = seeded(20261221);
+        edges(t, view.cam, off);
+        let src = null;
+        for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT, off, true); if (i % 4 === 3) await new Promise(ok => requestAnimationFrame(ok)); }
+        present(src, out, t, scale);
+        await r.readRenderTargetPixelsAsync(out, M, most - M - th, tw, th, px); // WebGL counts rows from the bottom
+        const img = g.createImageData(tw, th);
+        for (let k = 0; k < th; k++) img.data.set(px.subarray((th - 1 - k) * tw * 4, (th - k) * tw * 4), k * tw * 4);
+        g.putImageData(img, x, y);
+        ctx.toast(`Making the model view… ${Math.round(100 * (ty * nx + tx + 1) / (nx * ny))} %`, 60000);
+      }
       const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const name = `${(ctx.opt().name || 'Option').replace(/[\\/:*?"<>|]/g, '-').trim()} - Model view - ${day}.png`;
       await save(blob, name, `${w} × ${h} px`);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
-    finally { drop(t); out.dispose(); r.setRenderTarget(null); busy = false; view.draw(); }
+    finally {
+      drop(t); out.dispose(); rnd = Math.random; hi = false;
+      if (key1.shadow.mapSize.x !== km) { key1.shadow.mapSize.set(km, km); key1.shadow.map?.dispose(); key1.shadow.map = null; }
+      r.setRenderTarget(null); busy = false; view.draw();
+    }
   }
   async function save(blob, name, what) {
     try {
@@ -446,9 +464,10 @@ export function makeModelView(ctx) {
   }
 
   function set(v) { on = !!v; view.draw(); }
+  function setPng(v) { if (!PNG_SIZES.includes(+v)) return; pngSize = +v; localStorage.setItem('kca-model-png', String(pngSize)); }
   function setLine(k, v) { if (!(k in lines)) return; lines[k] = Math.max(0, Math.min(3, +v || 0)); localStorage.setItem('kca-model-lines', JSON.stringify(lines)); view.draw(); }
   function setEdge(v) { ew = Math.max(0, Math.min(4, +v || 0)); localStorage.setItem('kca-model-edge', String(ew)); sig = ''; view.draw(); }
   function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, set, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }

@@ -22,7 +22,7 @@ import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT } from './parcels.js';
 import { makeTerrain } from './terr.js';
-import { makeModelView, WOODS } from './mview.js';
+import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -1837,6 +1837,7 @@ const modelOn = v => { if (v && !sun.on) { $('sun').click(); sunByModel = true; 
 const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
 for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
 { const e = $('mw-edge'), v = () => { $('mw-edgev').textContent = +e.value ? `${e.value} px` : 'none'; }; e.value = mview.edge; v(); e.oninput = () => { mview.setEdge(e.value); v(); }; } // the width of the building edges
+{ const s = $('mw-png'); s.append(...PNG_SIZES.map(n => new Option(`${n.toLocaleString('en-GB')} px`, n))); s.value = mview.pngSize; s.onchange = () => { mview.setPng(s.value); s.blur(); }; } // the size of Export PNG
 for (const k of ['site', 'under']) { const e = $('mw-' + k), v = () => { $(`mw-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = mview.lines[k]; v(); e.oninput = v; e.onchange = () => mview.setLine(k, e.value); } // the engraved lines: made again when let go
 $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
