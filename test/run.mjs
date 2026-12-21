@@ -20,6 +20,7 @@ import * as OR from '../js/orig.js';
 import * as XP from '../js/exp.js';
 import * as CX from '../js/ctx.js';
 import * as OS from '../js/space.js';
+import * as VS from '../js/vsc.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -502,6 +503,27 @@ test('open spaces and context buildings: the BRE test with and without the propo
   const back = M.readOption(JSON.stringify(o)).project;
   assert.equal(back.context.length, 1); assert.equal(back.context[0].src, 'osm'); assert.equal(back.spaces.length, 1); assert.equal(back.spaces[0].name, 'Sports ground');
   assert.equal(OS.nextName(back.spaces), 'Open space 1');
+});
+test('neighbour daylight: VSC on the facades of the context buildings', () => {
+  const box = (x0, y0, x1, y1, z0, z1) => {
+    const v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+    const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    return Float32Array.from(f.flatMap(t => t.flatMap(i => v[i])));
+  };
+  const sky = VS.skyPatches(5), one = (bvh, z = 1.5) => VS.vscAll(bvh, Float32Array.from([0, 0, z, 0, 1, 0]), sky)[0];
+  near(one(SP.buildBVH(new Float32Array(0))), 39.6, 0.05); // an unobstructed vertical face: about 40 %
+  const d = 20, h = d * Math.tan(25 * Math.PI / 180) + 1.5, wall = box(-400, d, 400, d + 10, 0, h);
+  near(one(SP.buildBVH(wall)), 27, 1.5); // BRE: a long obstruction at 25° above the window leaves about 27 %
+  assert.equal(VS.band(28, 39), 0); assert.equal(VS.band(32, 39.6), 0); assert.equal(VS.band(20, 26), 1); assert.equal(VS.band(16, 25), 2); assert.equal(VS.band(10, 30), 3);
+  // points: only the sides of a neighbour that look at the scheme, every 3 m, the middle of each storey
+  const ctx = [{ points: [[0, 0], [12, 0], [12, 6], [0, 6]], base: 0, h: 9 }, { points: [[0, 500], [10, 500], [10, 510], [0, 510]], base: 0, h: 9 }];
+  const pts = VS.facadePoints(ctx, [[[0, 20], [12, 20], [12, 30], [0, 30]]], 40);
+  assert.ok(pts.length && pts.every(p => p.ci === 0)); // the far one is out of reach
+  assert.ok(pts.filter(p => p.n[1] > 0.9).length === 4 * 3); // the north side: 12 m in 4 columns, 3 storeys (1.5, 4.5, 7.5 m)
+  assert.ok(!pts.some(p => p.n[1] < -0.9)); // the south side looks away
+  assert.deepEqual([...new Set(pts.map(p => p.c[2]))].sort((a, b) => a - b), [1.5, 4.5, 7.5]);
+  const inner = VS.covered(SP.buildBVH(box(5, 5, 15, 15, 0, 10)), Float32Array.from([10, 10, 2, 1, 0, 0, 30, 10, 2, 1, 0, 0]));
+  assert.deepEqual([...inner], [1, 0]); // a point inside another building is left out
 });
 test('export: origin, volumes and files', () => {
   const R = (x, y, w, h) => rect(E + x, N + y, w, h), o = M.newOption(); o.name = 'OP01 Test';

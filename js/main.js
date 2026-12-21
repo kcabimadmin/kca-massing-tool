@@ -8,6 +8,7 @@ import { makeSite, GAP } from './site.js';
 import { makeContext, readContext } from './ctx.js';
 import { makeSpaces } from './space.js';
 import { makeShade } from './shade.js';
+import { makeVsc } from './vsc.js';
 import { makePin } from './pin.js';
 import { makeTypes } from './types.js';
 import { makeCube, fly } from './cube.js';
@@ -44,6 +45,7 @@ let pts = [], cur = null, bases = [0], drag = null, mouse = [0, 0], over = false
 
 const view = new View($('gl'), $('ov'));
 let sun = { refresh() { }, north: () => 0 }, hours = { refresh() { }, under() { } }; // made further down, with the view cube
+let vsc = { refresh() { }, under() { } }; // neighbour daylight (vsc.js), made after the sun hours
 // Dimensions, angles and text in plan. They always catch corners, midpoints and lines, as Move does.
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
@@ -99,7 +101,7 @@ function ask(title, text, value = '') {
 // Terrain and trees from Forma, as context (terr.js); with terrain shown, it takes the shadows instead of a flat ground
 const terrB = makeTerrain({ view, opt: () => opt, change: f => change(f), toast, panel: $('tlist') });
 view.noFlat = () => terrB.shown;
-view.under = () => { terrB.under(); shade.under(); ctxB.under(); hours.under(); spaces.under(); site.under(); restrict.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
+view.under = () => { terrB.under(); shade.under(); ctxB.under(); hours.under(); spaces.under(); site.under(); restrict.under(); vsc.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
@@ -270,7 +272,7 @@ function figs() {
   }), el('small', { textContent: 'Move one of them, or select both and press Join if they are one building.' })));
   restrict.refresh(); // buildings in restricted areas, and their list
   site.refresh(); // buildings outside the site boundary, and its panel
-  ctxB.refresh(); terrB.refresh(); spaces.refresh(); // context buildings; open spaces with their sun test
+  ctxB.refresh(); terrB.refresh(); spaces.refresh(); vsc.refresh(); // context buildings; open spaces with their sun test; is the VSC still this option's?
   const sa = site.area();
   if (sa) box.append(el('table', { id: 'sfig' }, line2('Site area', `${num(sa)} m²`), line2('Site coverage', `${Math.round(f.footprint / sa * 100)}%`), line2('Plot ratio (GEA ÷ site)', (f.total.gea / sa).toFixed(2))));
 }
@@ -1811,6 +1813,8 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
 hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, changed: () => { list(); spaces.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
+vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast,
+  fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1], 20) * 0.8; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); } }); // neighbour daylight, VSC (vsc.js)
 makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');

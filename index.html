@@ -93,7 +93,7 @@
       <div id="sum"></div>
       <div id="warns"></div>
       <div id="tabs" role="tablist" aria-label="Side panel">
-        <button role="tab" id="t-figs" data-tab="figs" aria-controls="p-figs" title="Areas by use, and the site figures">Figures</button><button role="tab" id="t-build" data-tab="build" aria-controls="p-build" title="The selected building and the list of buildings">Buildings</button><button role="tab" id="t-sun" data-tab="sun" aria-controls="p-sun" title="Sun hours and open spaces">Sun</button><button role="tab" id="t-site" data-tab="site" aria-controls="p-site" title="Site boundary, restricted areas, context buildings and underlays">Site</button>
+        <button role="tab" id="t-figs" data-tab="figs" aria-controls="p-figs" title="Areas by use, and the site figures">Figures</button><button role="tab" id="t-build" data-tab="build" aria-controls="p-build" title="The selected building and the list of buildings">Buildings</button><button role="tab" id="t-sun" data-tab="sun" aria-controls="p-sun" title="Sun hours, open spaces and neighbour daylight">Sun</button><button role="tab" id="t-site" data-tab="site" aria-controls="p-site" title="Site boundary, restricted areas, context buildings and underlays">Site</button>
       </div>
     </div>
     <div id="p-figs" class="pane" role="tabpanel" aria-labelledby="t-figs" data-tab="figs">
@@ -106,6 +106,7 @@
     <div id="p-sun" class="pane" role="tabpanel" aria-labelledby="t-sun" data-tab="sun" hidden>
       <section id="hbox"><h2>Sun hours</h2><div id="hours"></div></section>
       <section id="obox"><h2>Open spaces</h2><div id="olist"></div></section>
+      <section id="vbox"><h2>Neighbour daylight (VSC)</h2><div id="vsc"></div></section>
     </div>
     <div id="p-site" class="pane" role="tabpanel" aria-labelledby="t-site" data-tab="site" hidden>
       <section id="sbox"><h2>Site boundary</h2><div id="slist"></div></section>
@@ -235,7 +236,8 @@
     <li>Open spaces: add each garden, park or playing field under Open spaces, then run Sun hours on 21 March, 0 to 24 h, target 2 h. BRE: at least half of each one should get 2 hours of sun; an existing one that falls short should keep at least 0.8 of the area it had before.</li>
     <li>Context buildings cast shade. From the OpenStreetMap plan (layer CTX-BUILDINGS) they all get one height, as OpenStreetMap has none; from Forma they bring the Overture heights. Check the heights of the nearest neighbours.</li>
     <li>Shadow study: open Sheet, place it, then Shadow study. Nine plans: 21 March, 21 June and 21 December at 09:00, 12:00 and 15:00, local clock.</li>
-    <li>Not covered yet: VSC and APSH on neighbouring windows, and daylight inside the homes. For planning these need a BRE daylight and sunlight report by a specialist.</li>
+    <li>Neighbour daylight (VSC): an indicative massing-stage screening on the facades of the context buildings that face the scheme, with and without it. No windows are known and the context heights are estimates, so use it to compare options. BRE: a window is likely to be noticeably affected below 27 % VSC and below 0.8 of before.</li>
+    <li>Not covered: APSH on neighbouring windows and daylight inside the homes. For planning, a BRE daylight and sunlight report by a specialist is needed.</li>
   </ul>
   <menu><button class="main">Close</button></menu>
 </form></dialog>
