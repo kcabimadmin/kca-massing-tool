@@ -8,7 +8,7 @@ import { dimLine } from './notes.js';
 const INK = '#374151';
 export const pinned = o => !!o?.pinned;
 const say = s => `${s} is pinned. Unpin it first: UP, or click the pin.`;
-const noteName = n => (n.type === 'dim' ? 'This dimension' : n.type === 'angle' ? 'This angle' : n.type === 'line' ? 'This reference line' : 'This note');
+const noteName = n => (n.type === 'dim' ? 'This dimension' : n.type === 'angle' ? 'This angle' : n.type === 'line' ? 'This reference line' : n.type === 'spot' ? 'This spot height' : 'This note');
 const text = (o, free = []) => { const c = { ...o }; for (const k of ['pinned', ...free]) delete c[k]; return JSON.stringify(c); };
 // What a pin holds of a building: its outlines and storeys. Its name, uses, clearance and zones stay free.
 const shape = b => JSON.stringify(b.tiers.map(t => ({ ...t, use: 0, groundZones: 0 })));
@@ -39,7 +39,7 @@ export function broken(was, now) {
   const still = JSON.stringify(was.buildings) === JSON.stringify(now.buildings), notes = now.notes || [];
   for (const o of was.notes || []) {
     const n = notes.find(x => x.id === o.id);
-    if (o.pinned && (!n || (n.pinned && (o.type === 'text' || still) && text(n) !== text(o)))) return say(noteName(o));
+    if (o.pinned && (!n || (n.pinned && (o.type === 'text' || o.type === 'spot' || still) && text(n) !== text(o)))) return say(noteName(o));
   }
   return null;
 }
@@ -65,7 +65,7 @@ export function makePin(ctx) {
     for (const r of o.project.restricted || []) if (r.pinned) out.push({ ...xy(corner(shapeOf(r)), 12, -12), o: r, name: r.name });
     for (const s of o.project.sites || []) if (s.pinned) out.push({ ...xy(corner(s.points), 12, -12), o: s, name: s.name });
     if (ctx.notesShown()) for (const n of o.notes || []) if (n.pinned) {
-      const p = n.type === 'text' ? n.p : n.type === 'angle' ? n.c : n.type === 'line' ? [(n.a[0] + n.b[0]) / 2, (n.a[1] + n.b[1]) / 2] : (({ A, B }) => [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2])(dimLine(n));
+      const p = n.type === 'text' || n.type === 'spot' ? n.p : n.type === 'angle' ? n.c : n.type === 'line' ? [(n.a[0] + n.b[0]) / 2, (n.a[1] + n.b[1]) / 2] : (({ A, B }) => [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2])(dimLine(n));
       out.push({ ...xy(view.toScreen(p), 0, n.type === 'text' ? -20 : -14), o: n, name: noteName(n) });
     }
     return out;

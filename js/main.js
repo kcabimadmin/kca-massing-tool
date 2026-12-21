@@ -52,8 +52,9 @@ const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
   catchAt: (w, skip) => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r, skip && new Set([skip]))); }, segs: (w, r) => nearSegs(w, r), shift: () => shift, ortho: () => ortho(),
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
+  heightAt: p => terrB.heightAt(p), ground: () => terrB.ground(), // spot heights read the terrain (terr.js)
 });
-const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline' };
+const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline', spot: 'nspot' };
 const TABS = ['figs', 'build', 'sun', 'site']; // the tabs of the side panel (tab())
 let rKey = 0; // when R was pressed: R then P is a reference line, as in Revit
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
@@ -1437,7 +1438,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); };
+view.after = () => { terrB.after(); site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
@@ -1559,7 +1560,7 @@ function endDrag(keep) {
   commit(d.before); view.draw();
   if (d.k === 'body' && !d.live && view.tagAt(...d.down)) startTag();
 }
-const coords = p => { $('xy').textContent = `E ${nf.format(Math.round(p[0] * 1000))}  N ${nf.format(Math.round(p[1] * 1000))} mm`; };
+const coords = p => { const z = terrB.heightAt(p); $('xy').textContent = `E ${nf.format(Math.round(p[0] * 1000))}  N ${nf.format(Math.round(p[1] * 1000))} mm` + (z == null ? '' : `  ·  terrain ${z.toFixed(2)} m AOD`); };
 
 const ov = $('ov');
 const at = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };

@@ -6,12 +6,15 @@
 //           s: when two lines were picked, a point on each, where its side starts (the vertex may be far off)
 //   text  - p: its middle; s: the words
 //   line  - a, b: its ends. A reference line, as Revit's reference planes: buildings catch it
+//   spot  - p: the point; z: the height of the terrain there, m AOD (terr.js), read again when it is moved. Shown in
+//           plan and, on the terrain, in 3D
 import { dist, unit, segDist } from './geom.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
 
-export const TOOLS = ['dim', 'angle', 'text', 'line'];
+export const TOOLS = ['dim', 'angle', 'text', 'line', 'spot'];
+export const fmtZ = z => (z >= 0 ? '+' : '−') + Math.abs(z).toFixed(2); // a spot height, m AOD, as on a survey
 const INK = '#374151', ON = '#1d4ed8', REF = '#0e7490', TAU = 2 * Math.PI, FONT = '400 13px "Segoe UI", system-ui, sans-serif';
 let seq = 0;
 const nid = () => 'n' + Date.now().toString(36) + (seq++).toString(36);
@@ -157,6 +160,7 @@ export function readNotes(list) {
     x.type === 'dim' ? p(x.a) && p(x.b) && p(x.u) && Math.abs(Math.hypot(...x.u) - 1) < 1e-6 && p(x.at)
     : x.type === 'line' ? p(x.a) && p(x.b) && dist(x.a, x.b) > 1e-4
     : x.type === 'angle' ? p(x.c) && n(x.a0, -10, 10) && n(x.sweep, 1e-6, Math.PI) && n(x.r, 1e-4, 1e7) && (x.s === undefined || (Array.isArray(x.s) && x.s.length === 2 && x.s.every(p)))
+    : x.type === 'spot' ? p(x.p) && n(x.z, -500, 10000)
     : x.type === 'text' && p(x.p) && typeof x.s === 'string' && !!x.s.trim() && x.s.length <= 500));
 }
 
@@ -230,7 +234,21 @@ export function makeNotes(ctx) {
     g.strokeStyle = col; line(a, b, on ? 1.5 : 1.2, [12, 4, 2, 4]);
     if (on) for (const p of [a, b]) { g.beginPath(); g.arc(...p, 4, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.5; g.stroke(); }
   }
+  // A spot height: a cross on the point and its height beside it, as on a survey; at screen point c
+  function spotBox(n, c = S(n.p)) {
+    const g = view.g; g.font = FONT;
+    return { x: c[0] + 7, y: c[1] - 9, w: g.measureText(fmtZ(n.z)).width + 4, h: 16, c };
+  }
+  function drawSpot(n, col, on, c) {
+    const g = view.g, b = spotBox(n, c), [x, y] = b.c;
+    g.strokeStyle = col; g.lineWidth = 1.3;
+    g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x - 4, y + 4); g.lineTo(x + 4, y - 4); g.stroke();
+    if (on) { g.setLineDash([3, 3]); g.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4); g.setLineDash([]); }
+    g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(b.x, b.y, b.w, b.h);
+    view.text(fmtZ(n.z), b.x + b.w / 2, b.y + b.h / 2, { size: 12, colour: col });
+  }
   function drawNote(n, col, on = false) {
+    if (n.type === 'spot') return drawSpot(n, col, on);
     if (n.type === 'line') drawLine(n, col === INK ? REF : col, on);
     else if (n.type === 'dim') drawDim(n, col); else if (n.type === 'angle') drawAngle(n, col); else drawText(n, col, on);
   }
@@ -257,7 +275,12 @@ export function makeNotes(ctx) {
     }
   }
   function draw() {
-    if (!plan()) return;
+    if (!plan()) { // in 3D, the spot heights only, on the terrain
+      if (!shown) return;
+      const g0 = ctx.ground?.() ?? 0;
+      for (const n of list()) if (n.type === 'spot') { const c = view.toScreen(n.p, n.z - g0); if (c.every(Number.isFinite) && c[0] > -50 && c[1] > -50 && c[0] < view.w + 50 && c[1] < view.h + 50 && view.ahead?.(n.p, n.z - g0) !== false) drawSpot(n, INK, false, c); }
+      return;
+    }
     if (shown) for (const n of list()) if (n.id !== editing?.id) drawNote(n, n.id === sel || n.id === hot || n.id === drag?.id ? ON : INK, n.id === sel);
     if (tool) preview();
     if (snap?.kind) view.marker(snap);
@@ -277,6 +300,9 @@ export function makeNotes(ctx) {
         const { c, at } = angleText(n), w = view.toWorld(...m), r = n.r * view.px();
         if (wrap(Math.atan2(w[1] - n.c[1], w[0] - n.c[0]) - n.a0) <= n.sweep) take(n.id, Math.abs(dist(m, c) - r));
         take(n.id, dist(m, at) * 0.5);
+      } else if (n.type === 'spot') {
+        const b = spotBox(n);
+        if (dist(m, b.c) < 7 || (m[0] > b.x - 2 && m[0] < b.x + b.w + 2 && m[1] > b.y - 2 && m[1] < b.y + b.h + 2)) take(n.id, 0);
       } else {
         const { x, y, w, h } = textBox(n);
         if (Math.abs(m[0] - x) < w + 3 && Math.abs(m[1] - y) < h + 3) take(n.id, 0);
@@ -288,7 +314,7 @@ export function makeNotes(ctx) {
   // ---------- placing ----------
   function track(m, sh) {
     square = sh;
-    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || (tool === 'angle' && !rays && !par);
+    const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || tool === 'spot' || (tool === 'angle' && !rays && !par);
     snap = point ? ctx.catchAt(w) : null;
     if (tool === 'line' && pts.length && (ctx.ortho ? ctx.ortho() : sh)) { // Ortho, as in Draw (Shift turns it round): along the main direction or across it, up to what was caught
       cur = squareTo(pts[0], snap ? snap.p : w, ctx.axis());
@@ -312,6 +338,12 @@ export function makeNotes(ctx) {
   function click() {
     if (!cur) return;
     if (tool === 'text') return startEdit(null, cur);
+    if (tool === 'spot') {
+      const z = ctx.heightAt?.(cur);
+      if (z == null) return ctx.toast('There is no terrain here. Spot heights read the terrain from Forma: import it under Site › Context buildings.');
+      make({ type: 'spot', p: cur, z: Math.round(z * 100) / 100 });
+      return;
+    }
     if (tool === 'line') {
       if (!pts.length) { pts = [cur]; return redraw(); }
       if (dist(pts[0], cur) < 0.1) return ctx.toast('A reference line has to be at least 100 mm long.');
@@ -408,6 +440,7 @@ export function makeNotes(ctx) {
     } else if (n.type === 'line') { n.a = add(was.a, d); n.b = add(was.b, d); }
     else if (n.type === 'dim') n.at = add(was.at, d);
     else if (n.type === 'angle') n.r = Math.max(1e-3, was.r + dist(was.c, w) - dist(was.c, drag.from));
+    else if (n.type === 'spot') { const q = add(was.p, d), z = ctx.heightAt?.(q); if (z != null) { n.p = q; n.z = Math.round(z * 100) / 100; } }
     else n.p = add(was.p, d);
     redraw();
     return true;
@@ -472,10 +505,11 @@ export function makeNotes(ctx) {
         : ctx.ortho?.() ? 'Click where it ends. Ortho keeps it along the main direction or square to it; hold Shift, or F8, for any angle.'
         : 'Click where it ends. Hold Shift to keep it along the main direction or square to it. Buildings catch these lines.';
       if (tool === 'text') return 'Click where the note goes and type it. Enter finishes; the tool stays on for the next one.';
+      if (tool === 'spot') return 'Click a point to mark the height of the terrain there, in m AOD. It shows in plan and 3D; the tool stays on for the next one.';
       const n = sel && find(sel);
       if (n && plan() && n.type === 'line') return 'Drag the line to move it, or an end to move that end alone (it keeps to Ortho; Shift turns it round). Delete removes it.';
       if (n && plan()) return n.type === 'text' ? 'Drag the note to move it. Double-click it to change the words. Delete removes it.'
-        : n.type === 'dim' ? 'Drag the dimension to move its line. Delete removes it.' : 'Drag the angle to move its arc in or out. Delete removes it.';
+        : n.type === 'dim' ? 'Drag the dimension to move its line. Delete removes it.' : n.type === 'spot' ? 'Drag the spot height to move it; it reads the terrain where you leave it. Delete removes it.' : 'Drag the angle to move its arc in or out. Delete removes it.';
       return null;
     },
   };

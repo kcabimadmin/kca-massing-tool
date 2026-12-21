@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { unzip, readMe, utmToBng, placer, outline, readObj, heightAt, readForma } from '../js/forma.js';
 import { zip } from '../js/zip.js';
 import { readTerrain, readTrees, terrainAt, contours } from '../js/terr.js';
+import { readNotes, fmtZ } from '../js/notes.js';
 
 let n = 0;
 const test = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
@@ -108,6 +109,11 @@ await test('terrain and trees read back from the option file; contours', async (
   assert.equal(c.lines.length, 4); assert.ok(c.major.length <= 1);
   const h = contours(t, 0.5); assert.ok(h.lines.length + h.major.length >= 9); assert.ok(h.major.length >= 1); // 10.5 to 14.5 m; 12.5 m is a major line
   assert.deepEqual(readTrees([{ id: 'a', p: [1, 2], aod: 20, h: 8, r: 3 }, { id: 'b', p: [1, 2], aod: 20, h: 8 }]).map(x => x.id), ['a']);
+});
+
+await test('spot heights: read back from the option file, written as on a survey', async () => {
+  assert.deepEqual(readNotes([{ id: 'a', type: 'spot', p: [1, 2], z: 23.45 }, { id: 'b', type: 'spot', p: [1, 2] }, { id: 'c', type: 'spot', p: [1, 2], z: 1e6 }]).map(x => x.id), ['a']);
+  assert.equal(fmtZ(23.456), '+23.46'); assert.equal(fmtZ(-1.2), '−1.20'); assert.equal(fmtZ(0), '+0.00');
 });
 
 console.log(`\n${n} tests passed`);

@@ -63,7 +63,33 @@ export function makeTerrain(ctx) {
   const keep = () => localStorage.setItem('kca-context-show', JSON.stringify(show));
   let cont = null, contKey = null, parts = null, partsOf = null, meshKey = '', panelKey = '';
 
-  const lines = t => { if (contKey?.[0] !== t || contKey[1] !== show.step) { cont = contours(t, show.step); contKey = [t, show.step]; } return cont; };
+  const lines = t => { if (contKey?.[0] !== t || contKey[1] !== show.step) { cont = contours(t, show.step); cont.tags = tagsOf(cont.major); contKey = [t, show.step]; } return cont; };
+  // Heights written on the major contours: at most one every 120 m along each, kept as [x, y, angle, level]
+  function tagsOf(major) {
+    const out = [], R = 120;
+    for (const q of major) {
+      const len = Math.hypot(q[2] - q[0], q[3] - q[1]); if (len < 2) continue;
+      const m = [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2];
+      if (out.some(o => o[3] === q[4] && Math.hypot(o[0] - m[0], o[1] - m[1]) < R)) continue;
+      out.push([m[0], m[1], Math.atan2(q[3] - q[1], q[2] - q[0]), q[4]]);
+    }
+    return out;
+  }
+  // in plan or 3D: drawn over the terrain, upright, with the level in m AOD
+  function labels() {
+    const t = show.t ? terr() : null; if (!t) return;
+    const c = lines(t), g = view.g, g0 = ground(), plan = view.mode === 'plan', dec = show.step < 1 ? 1 : 0;
+    for (const [x, y, a, lv] of c.tags) {
+      const p = view.toScreen([x, y], plan ? undefined : lv - g0);
+      if (!p.every(Number.isFinite) || p[0] < -40 || p[1] < -40 || p[0] > view.w + 40 || p[1] > view.h + 40) continue;
+      const q = view.toScreen([x + Math.cos(a), y + Math.sin(a)], plan ? undefined : lv - g0);
+      let ang = Math.atan2(q[1] - p[1], q[0] - p[0]);
+      if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI;
+      g.save(); g.translate(p[0], p[1]); g.rotate(ang);
+      view.text(lv.toFixed(dec), 0, 0, { size: 10, colour: '#8a6f4a' });
+      g.restore();
+    }
+  }
 
   function under() {
     if (view.mode !== 'plan') return;
@@ -80,6 +106,7 @@ export function makeTerrain(ctx) {
       };
       if (px * show.step > 0.4) draw(cont.lines, 0.6, '#e2d6c3'); // once they are a few pixels apart
       draw(cont.major, 1, '#cdb89a'); // every fifth
+      labels();
     }
     if (show.tr && trees().length) {
       g.beginPath();
@@ -163,5 +190,7 @@ export function makeTerrain(ctx) {
   // for the underlay lines in 3D (view.syncDrape)
   const drapeAt = (e, n) => { const t = terr(), h = t && terrainAt(t, e, n); return h == null ? null : h - ground(); };
   const drapeKey = () => { const t = show.t && show.d && terr(); return t ? [t.x0, t.y0, t.nx, t.base, t.z.length, ground(), t.z[t.z.length >> 1]] : null; };
-  return { under, build3d, refresh, drapeAt, drapeKey, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
+  // the height of the terrain at a BNG point, m AOD, or null (spot heights, the cursor)
+  const heightAt = p => { const t = terr(); return t ? terrainAt(t, p[0], p[1]) : null; };
+  return { under, build3d, refresh, drapeAt, drapeKey, heightAt, ground, after: () => { if (view.mode === '3d') labels(); }, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
 }
