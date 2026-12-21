@@ -20,6 +20,7 @@ import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
+import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT } from './parcels.js';
 import { makeTerrain } from './terr.js';
 import { makeModelView, WOODS } from './mview.js';
 import { makePics, isPicture } from './pic.js';
@@ -528,10 +529,13 @@ function underPanel() {
       el('div', { className: 'row cols' }, own, col),
       el('details', {}, el('summary', { textContent: `${rows.length} layer${rows.length === 1 ? "" : "s"}` }), el('div', { className: 'row' }, a, n), ...boxes.map(b => b.e)),
       ...(left ? [el('p', { className: 'note', textContent: `Not shown: ${left}.` })] : []),
+      ...(u.parcels ? [el('p', { className: 'note', textContent: `${num(u.parcels.length)} parcels: indicative extent of each registered title, not the legal boundary. ${CREDIT}` })] : []),
       ...(kcaLayers(u) ? [el('p', {}, Object.assign(el('button', { textContent: 'Import masses', title: 'Import the buildings, site boundary and no-build areas drawn on its KCA layers' }), { onclick: () => buildFrom(u) }))] : [])));
   }
   if (!underlays.length && !miss.length) box.append(el('p', { className: 'note', textContent: 'None yet. You can also drop a DXF on the drawing.' }));
-  if (miss.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${miss.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
+  const again = miss.find(u => u.parcels), files = miss.filter(u => !u.parcels);
+  if (files.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${files.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
+  if (again) box.append(el('p', { className: 'note' }, 'The HMLR parcels are not kept in the option. ', Object.assign(el('button', { textContent: 'Fetch them again' }), { onclick: () => addParcels(again.parcels) })));
 }
 
 // ---------- underlays ----------
@@ -1886,6 +1890,41 @@ $('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; 
 // Context from a Forma export (the zip as it comes): buildings, terrain and trees, in place of the context before.
 // The tool's ground, 0, is set to Forma's terrain at the site (opt.project.ground, m AOD).
 $('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
+// Land Registry parcels (parcels.js) for what the plan shows, from planning.data.gov.uk: an underlay of their own,
+// not kept in the option (it keeps the area, to fetch them again)
+let fetching = false;
+function parcelBox() {
+  if (view.mode === 'plan') {
+    const c = [[0, 0], [view.w, 0], [0, view.h], [view.w, view.h]].map(([x, y]) => view.toWorld(x, y, 0));
+    return bounds(c);
+  }
+  const b = box(false); return b && [b[0] - 150, b[1] - 150, b[2] + 150, b[3] + 150];
+}
+async function addParcels(b = parcelBox()) {
+  if (fetching) return;
+  if (!b || (!underlays.length && !opt.buildings.length && !(opt.project.sites || []).length && !pics.bounds().length)) return toast('Load the site plan (a DXF in real coordinates) or draw the site boundary first, so the tool knows where to look.', 8000);
+  const km2 = (b[2] - b[0]) * (b[3] - b[1]) / 1e6;
+  if (!isBng(b[0], b[1]) || !isBng(b[2], b[3])) return toast('The plan is not in British National Grid here, so there are no Land Registry parcels to fetch. Load the site in real coordinates first.', 9000);
+  if (km2 > MOST_KM2) return toast(`The plan shows ${km2.toFixed(1)} km²; parcels are fetched for up to ${MOST_KM2} km² at a time. Zoom in on the site and press Add parcels again.`, 9000);
+  fetching = true; $('parcels').disabled = true;
+  toast('Fetching the Land Registry parcels…', 60000);
+  try {
+    const { parcels } = await fetchParcels(b, { progress: n => toast(`Fetching the Land Registry parcels… ${num(n)}`, 60000) });
+    if (!parcels.length) return toast('planning.data.gov.uk has no Land Registry parcels here. They cover England only.', 9000);
+    const old = underlays.find(v => v.name === PARCELS), u = new Underlay(PARCELS, parcelLines(parcels), 1);
+    u.parcels = parcels; u.own = false;
+    u.colour = old?.colour || ['#b4532a', '#7a5aa6', '#3f7d58', '#7c8794'].find(v => !underlays.some(x => x.colour === v)) || '#b4532a';
+    const first = !underlays.length && !opt.buildings.length && !(opt.project.sites || []).length;
+    underlays = [...underlays.filter(v => v.name !== PARCELS), u];
+    change(() => { opt.project.underlays = [...opt.project.underlays.filter(v => v.name !== PARCELS), { name: PARCELS, metresPerUnit: 1, parcels: b.map(v => Math.round(v)) }]; });
+    view.near([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+    view.setUnderlays(underlays);
+    if (first) view.fit(b);
+    underPanel(); refresh();
+    toast(`${num(parcels.length)} Land Registry parcels${old ? ', in place of those before' : ''}. They show the indicative extent of each title, not the legal boundary. To take one as a site boundary, press Add site boundary and click inside it, near a side.`, 12000);
+  } catch (x) { toast(x.message, 9000); } finally { fetching = false; $('parcels').disabled = false; }
+}
+$('parcels').onclick = () => { $('parcels').blur(); addParcels(); };
 $('fforma').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   toast('Reading the Forma export…', 20000);

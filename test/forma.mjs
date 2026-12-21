@@ -53,14 +53,14 @@ await test('the README: zone and reference point', async () => {
   assert.equal(readMe('nothing here'), null);
 });
 
-await test('UTM 30N to British National Grid, as pyproj (EPSG:32630 to 27700)', async () => {
+await test('UTM 30N to British National Grid, as pyproj with the OSTN15 grid (EPSG:32630 to 27700)', async () => {
   const [e, n] = utmToBng(685564.9998609619, 5712936.170556044, 30);
-  near(e, 516319.994, 0.01); near(n, 183339.590, 0.01);
+  near(e, 516318.419, 0.03); near(n, 183339.434, 0.03);
   const [e2, n2] = utmToBng(686564.9998609619, 5712936.170556044, 30);
-  near(e2, 517319.672, 0.01); near(n2, 183325.916, 0.01);
-  // the quick placement agrees with the full one 1 km away to a few millimetres
+  near(e2, 517318.088, 0.03); near(n2, 183325.746, 0.03);
+  // the quick placement agrees with the full one 1.4 km away to a centimetre (the OSTN15 shifts bend a little)
   const p = placer(readMe(README)), q = p(1000, -1000), r = utmToBng(686564.9998609619, 5713936.170556044, 30);
-  near(q[0], r[0], 5e-3); near(q[1], r[1], 5e-3);
+  near(q[0], r[0], 0.01); near(q[1], r[1], 0.01);
 });
 
 await test('outline of flat triangles: sides used once, anticlockwise, no points in line', async () => {
@@ -92,7 +92,7 @@ await test('all of it: BNG points, buildings at their real level from our ground
   assert.equal(r.trees.length, 1); assert.equal(r.trees[0].h, 5); assert.equal(r.trees[0].aod, 30); assert.equal(readTrees(r.trees).length, 1);
   const xs = b.points.map(p => p[0]), ys = b.points.map(p => p[1]);
   near(Math.max(...xs) - Math.min(...xs), 10.3, 0.4); near(Math.max(...ys) - Math.min(...ys), 20.1, 0.4); // turned about 0.8° from UTM
-  near(Math.min(...xs), 516319.99, 0.5); near(Math.min(...ys), 183339.45, 0.5);
+  near(Math.min(...xs), 516318.42, 0.5); near(Math.min(...ys), 183339.29, 0.5);
   // the ground level at a point given in BNG
   const r2 = await readForma(await z.arrayBuffer(), utmToBng(685564.9998609619 + 50, 5712936.170556044 + 50, 30));
   near(r2.ground, 25, 0.02); // the terrain is the plane 20 + x / 20 - z / 20

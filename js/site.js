@@ -4,9 +4,11 @@
 //   sites - [{ id, name ('Site A'...), points, pinned? }]; an older file's one project.site becomes Site A
 // Each building belongs to the site its footprint falls in (most of it), and the figures are given per site.
 // It is drawn with the Draw tool (main.js, in site mode) or taken from a line of the underlay: a click on the
-// line follows it through the lines that touch it, on the same layer, until it comes back to the start.
+// line follows it through the lines that touch it, on the same layer, until it comes back to the start. On the
+// HMLR parcels (parcels.js) a click near a side takes the parcel the mouse is in.
 // Any volume of a building that goes outside it is reported, with how far and how much. Nothing is stopped.
 import { dist, area, pieces, segDist, outlineOk, bounds, moveSide, unit, TOL } from './geom.js';
+import { parcelAt } from './parcels.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -161,7 +163,12 @@ export function makeSite(ctx) {
   function follow(w) {
     const h = lineAt(w, 9 / view.px());
     if (!h) { look = null; return null; }
-    if (look?.u === h.u && look.i === h.i) return look;
+    const pc = h.u.parcels && parcelAt(h.u.parcels, w); // HMLR parcels share their sides: take the one the mouse is in
+    if (pc) {
+      if (look?.u === h.u && look.pid === pc.id) return look;
+      return (look = { u: h.u, i: h.i, pid: pc.id, layer: `${h.u.layers[0].name} (INSPIRE ID ${pc.id})`, points: pc.points, closed: true, gap: 0, jumps: 0, stop: null });
+    }
+    if (look?.u === h.u && look.i === h.i && !look.pid) return look;
     const c = chainOf(h.u, h.u.segLayer[h.i]);
     look = { u: h.u, i: h.i, layer: h.u.layers[h.u.segLayer[h.i]].name, ...c.from(c.at.get(h.i)) };
     return look;

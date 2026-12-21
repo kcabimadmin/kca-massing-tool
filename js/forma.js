@@ -4,6 +4,7 @@
 // east = X0 + x, north = Y0 - z, y = height above sea level (m AOD). Points are turned into British National
 // Grid, as the rest of the tool. Kept apart from the page so it can be tested.
 const D2R = Math.PI / 180;
+import { tmInverse, utm, toBng } from './bng.js';
 
 // ---------- the zip ----------
 // [{ name, data: Uint8Array }] from the bytes of a zip (stored or deflated entries)
@@ -35,49 +36,14 @@ export function readMe(text) {
   if (!z || !x || !y) return null;
   return { zone: +z[2], north: z[1] === '6', x0: +x[1], y0: +y[1] };
 }
-// Transverse Mercator: easting and northing to latitude and longitude (radians), and back (Snyder / OS guide)
-function tmInverse(e, n, { a, f0, e2, lat0, lon0, e0, n0 }) {
-  const b = a * Math.sqrt(1 - e2), nn = (a - b) / (a + b);
-  const arc = lat => { const d = lat - lat0, s = lat + lat0;
-    return b * f0 * ((1 + nn + 1.25 * nn * nn + 1.25 * nn ** 3) * d - (3 * nn + 3 * nn * nn + 2.625 * nn ** 3) * Math.sin(d) * Math.cos(s)
-      + (1.875 * nn * nn + 1.875 * nn ** 3) * Math.sin(2 * d) * Math.cos(2 * s) - 35 / 24 * nn ** 3 * Math.sin(3 * d) * Math.cos(3 * s)); };
-  let lat = lat0, m = 0;
-  do { lat = (n - n0 - m) / (a * f0) + lat; m = arc(lat); } while (Math.abs(n - n0 - m) > 1e-5);
-  const s = Math.sin(lat), t = Math.tan(lat), sec = 1 / Math.cos(lat);
-  const nu = a * f0 / Math.sqrt(1 - e2 * s * s), rho = a * f0 * (1 - e2) / (1 - e2 * s * s) ** 1.5, eta2 = nu / rho - 1, d = e - e0;
-  return [lat - t / (2 * rho * nu) * d * d + t / (24 * rho * nu ** 3) * (5 + 3 * t * t + eta2 - 9 * t * t * eta2) * d ** 4 - t / (720 * rho * nu ** 5) * (61 + 90 * t * t + 45 * t ** 4) * d ** 6,
-    lon0 + sec / nu * d - sec / (6 * nu ** 3) * (nu / rho + 2 * t * t) * d ** 3 + sec / (120 * nu ** 5) * (5 + 28 * t * t + 24 * t ** 4) * d ** 5 - sec / (5040 * nu ** 7) * (61 + 662 * t * t + 1320 * t ** 4 + 720 * t ** 6) * d ** 7];
-}
-function tmForward(lat, lon, { a, f0, e2, lat0, lon0, e0, n0 }) {
-  const b = a * Math.sqrt(1 - e2), nn = (a - b) / (a + b), s = Math.sin(lat), c = Math.cos(lat), t = Math.tan(lat);
-  const nu = a * f0 / Math.sqrt(1 - e2 * s * s), rho = a * f0 * (1 - e2) / (1 - e2 * s * s) ** 1.5, eta2 = nu / rho - 1;
-  const d = lat - lat0, sm = lat + lat0;
-  const m = b * f0 * ((1 + nn + 1.25 * nn * nn + 1.25 * nn ** 3) * d - (3 * nn + 3 * nn * nn + 2.625 * nn ** 3) * Math.sin(d) * Math.cos(sm)
-    + (1.875 * nn * nn + 1.875 * nn ** 3) * Math.sin(2 * d) * Math.cos(2 * sm) - 35 / 24 * nn ** 3 * Math.sin(3 * d) * Math.cos(3 * sm));
-  const I = m + n0, II = nu / 2 * s * c, III = nu / 24 * s * c ** 3 * (5 - t * t + 9 * eta2), IIIA = nu / 720 * s * c ** 5 * (61 - 58 * t * t + t ** 4);
-  const IV = nu * c, V = nu / 6 * c ** 3 * (nu / rho - t * t), VI = nu / 120 * c ** 5 * (5 - 18 * t * t + t ** 4 + 14 * eta2 - 58 * t * t * eta2), L = lon - lon0;
-  return [e0 + IV * L + V * L ** 3 + VI * L ** 5, I + II * L * L + III * L ** 4 + IIIA * L ** 6];
-}
-const WGS = { a: 6378137, e2: 0.00669437999014 }, AIRY = { a: 6377563.396, e2: 1 - (6356256.909 / 6377563.396) ** 2 };
-const BNG = { ...AIRY, f0: 0.9996012717, lat0: 49 * D2R, lon0: -2 * D2R, e0: 400000, n0: -100000 };
-const utm = (zone, north) => ({ ...WGS, f0: 0.9996, lat0: 0, lon0: (zone * 6 - 183) * D2R, e0: 500000, n0: north ? 0 : 10000000 });
-const toXyz = (lat, lon, { a, e2 }) => { const s = Math.sin(lat), nu = a / Math.sqrt(1 - e2 * s * s); return [nu * Math.cos(lat) * Math.cos(lon), nu * Math.cos(lat) * Math.sin(lon), nu * (1 - e2) * s]; };
-function fromXyz([x, y, z], { a, e2 }) {
-  const p = Math.hypot(x, y); let lat = Math.atan2(z, p * (1 - e2)), last;
-  do { last = lat; const s = Math.sin(lat); lat = Math.atan2(z + e2 * a / Math.sqrt(1 - e2 * s * s) * s, p); } while (Math.abs(lat - last) > 1e-12);
-  return [lat, Math.atan2(y, x)];
-}
-// WGS84 to OSGB36: the OS seven-parameter Helmert, good to a few metres (as most GIS without the OSTN15 grid)
-const H = { tx: -446.448, ty: 125.157, tz: -542.060, s: 20.4894e-6, rx: -0.1502 / 3600 * D2R, ry: -0.2470 / 3600 * D2R, rz: -0.8421 / 3600 * D2R };
-const helmert = ([x, y, z]) => [H.tx + (1 + H.s) * x - H.rz * y + H.ry * z, H.ty + H.rz * x + (1 + H.s) * y - H.rx * z, H.tz - H.ry * x + H.rx * y + (1 + H.s) * z];
-// UTM easting and northing (WGS84) to British National Grid (metres)
+// UTM easting and northing (WGS84) to British National Grid (metres): OSTN15 in and around London, else the
+// OS Helmert (bng.js)
 export function utmToBng(e, n, zone, north = true) {
   const [lat, lon] = tmInverse(e, n, utm(zone, north));
-  const [la, lo] = fromXyz(helmert(toXyz(lat, lon, WGS)), AIRY);
-  return tmForward(la, lo, BNG);
+  return toBng(lat / D2R, lon / D2R);
 }
-// A function from the OBJ's x, z to BNG. Over a few kilometres the change is a turn, a scale and a shift to a few
-// millimetres, so it is worked out once at the reference point, which keeps 100,000 points quick.
+// A function from the OBJ's x, z to BNG. Over a few kilometres the change is a turn, a scale and a shift to a
+// centimetre or so, so it is worked out once at the reference point, which keeps 100,000 points quick.
 export function placer(me) {
   const f = (x, z) => utmToBng(me.x0 + x, me.y0 - z, me.zone, me.north);
   const o = f(0, 0), ex = f(1000, 0), ez = f(0, -1000); // 1 km east and 1 km north in the OBJ
