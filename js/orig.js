@@ -9,8 +9,8 @@ import { bounds } from './geom.js';
 const STEP = 100, MARGIN = 10; // round down to 100 m, at least 10 m clear of the nearest corner
 export const FAR = 30000; // metres: Revit warns about geometry more than about 32 km (20 miles) from its origin
 
-// Everything proposed: the site boundary and every volume
-const points = opt => [...(opt.project.site?.points || []), ...opt.buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points))];
+// Everything proposed: the site boundaries and every volume
+const points = opt => [...(opt.project.sites || []).flatMap(s => s.points), ...opt.buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points))];
 
 // The origin offered: a round point south-west of everything, or null when nothing is drawn yet
 export function suggest(opt) {
@@ -26,7 +26,7 @@ export const isSet = opt => !!opt.project.origin;
 export function check(opt, o = originOf(opt)) {
   const out = { west: [], far: [] };
   if (!o) return out;
-  const named = [...(opt.project.site ? [{ name: 'The site boundary', p: opt.project.site.points }] : []),
+  const named = [...(opt.project.sites || []).map(s => ({ name: s.name, p: s.points })),
     ...opt.buildings.map(b => ({ name: b.name, p: b.tiers.flatMap(t => t.outline.points) }))];
   for (const { name, p } of named) {
     if (p.some(([x, y]) => x < o.e - 1e-6 || y < o.n - 1e-6)) out.west.push(name);

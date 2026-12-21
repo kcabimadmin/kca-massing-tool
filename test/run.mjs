@@ -403,15 +403,35 @@ test('site boundary: following a CAD line, gaps, junctions, outside', () => {
   assert.equal(c.closed, false); assert.ok(c.stop);
   // outside: a building 5 m past the east side
   const s = { points: rect(E, N, 50, 40) }, b = { id: 'b', name: 'A', tiers: [M.newTier(rect(E + 45, N + 10, 10, 10), 3, 'residential')] };
-  const o = ST.outside([b], s);
+  const o = ST.outside([b], [s]);
   assert.equal(o.length, 1); near(o[0].area, 50, 1e-6); near(o[0].past, 5, 1e-6);
-  assert.equal(ST.outside([{ ...b, tiers: [M.newTier(rect(E + 5, N + 5, 10, 10), 3, 'residential')] }], s).length, 0);
-  assert.equal(ST.readSite({ points: [[0, 0], [1, 1]] }), null);
-  // kept in the file, and held by a pin
+  assert.equal(ST.outside([{ ...b, tiers: [M.newTier(rect(E + 5, N + 5, 10, 10), 3, 'residential')] }], [s]).length, 0);
+  assert.deepEqual(ST.readSites([{ points: [[0, 0], [1, 1]] }]), []);
+  // an older file's one site boundary is read as Site A, kept in the file, and held by a pin
   const opt = M.newOption(); opt.project.site = { ...s, pinned: true };
-  assert.deepEqual(M.readOption(JSON.stringify(opt)).project.site.points, s.points);
-  const moved = structuredClone(opt); moved.project.site.points[0][0] += 1;
-  assert.match(PN.broken(opt, moved), /site boundary is pinned/);
+  const back = M.readOption(JSON.stringify(opt));
+  assert.equal(back.project.site, undefined); assert.equal(back.project.sites.length, 1); assert.equal(back.project.sites[0].name, 'Site A');
+  assert.deepEqual(back.project.sites[0].points, s.points); assert.equal(back.project.sites[0].pinned, true);
+  assert.deepEqual(M.readOption(JSON.stringify(back)).project.sites, back.project.sites);
+  const moved = structuredClone(back); moved.project.sites[0].points[0][0] += 1;
+  assert.match(PN.broken(back, moved), /Site A is pinned/);
+  const renamed = structuredClone(back); renamed.project.sites[0].name = 'North plot'; assert.equal(PN.broken(back, renamed), null); // the name stays free
+});
+test('several site boundaries: names, which site a building is in, outside all of them', () => {
+  const A = { id: 'a', name: 'Site A', points: rect(E, N, 50, 40) }, B = { id: 'b', name: 'Site B', points: rect(E + 100, N, 60, 40) }, sites = [A, B];
+  assert.equal(ST.nextName(sites), 'Site C'); assert.equal(ST.nextName([B]), 'Site A');
+  const mk = (id, p) => ({ id, name: id, base: 0, tiers: [M.newTier(p, 4, 'residential')] });
+  const b1 = mk('B1', rect(E + 10, N + 10, 20, 20)), b2 = mk('B2', rect(E + 110, N + 5, 30, 20)), b3 = mk('B3', rect(E + 40, N + 10, 20, 10)), b4 = mk('B4', rect(E + 70, N, 10, 10));
+  assert.equal(ST.siteOf(b1, sites), A); assert.equal(ST.siteOf(b2, sites), B); assert.equal(ST.siteOf(b3, sites), A); assert.equal(ST.siteOf(b4, sites), null);
+  const g = ST.bySite([b1, b2, b3, b4], sites);
+  assert.deepEqual(g.per.map(x => x.buildings.map(q => q.id)), [['B1', 'B3'], ['B2']]); assert.deepEqual(g.none.map(q => q.id), ['B4']);
+  const out = ST.outside([b1, b2, b3, b4], sites); // inside either site is fine
+  assert.deepEqual(out.map(x => x.b.id), ['B3', 'B4']); near(out[0].area, 100, 1e-6); near(out[0].past, 10, 1e-6); near(out[1].area, 100, 1e-6); near(out[1].past, 20, 1e-6);
+  const r = ST.readSites([A, { ...B, id: 'a', name: ' ' }, { points: rect(0, 0, 1, 1) }, { points: [[0, 0]] }]);
+  assert.equal(r.length, 3); assert.notEqual(r[1].id, 'a'); assert.equal(r[1].name, 'Site B'); assert.equal(r[2].name, 'Site C');
+  const o = M.newOption(); o.project.sites = sites; assert.deepEqual(M.readOption(JSON.stringify(o)).project.sites.map(x => x.name), ['Site A', 'Site B']);
+  const n = M.newOption(); n.project.sites = []; assert.equal(M.readOption(JSON.stringify(n)).project.sites, undefined);
+  const m = XP.csv({ ...o, buildings: [b1, b2, b3, b4] }); assert.match(m, /Site A,2000\.0,/); assert.match(m, /In no site,/); assert.match(m, /All sites,4400\.0,/);
 });
 for (const f of process.argv.slice(2)) {
   let t = performance.now();
@@ -495,8 +515,13 @@ test('open spaces and context buildings: the BRE test with and without the propo
   const u = { segs: [], segLayer: [], segEnt: [], entClosed: [] };
   const put = (e, p, closed) => { for (let i = 0; i < p.length - (closed ? 0 : 1); i++) { const a = p[i], b = p[(i + 1) % p.length]; u.segs.push(a[0], a[1], b[0], b[1]); u.segLayer.push(0); u.segEnt.push(e); } u.entClosed[e] = closed; };
   put(0, rect(E, N, 10, 10), true); put(1, rect(E + 50, N, 1, 1), true); put(2, rect(E + 100, N, 10, 10), true); put(3, [[E, N + 50], [E + 10, N + 50], [E + 10, N + 60]], false);
-  const r = CX.fromLayer(u, 0, 9, rect(E + 95, N - 5, 20, 20));
+  const r = CX.fromLayer(u, 0, 9, [rect(E + 95, N - 5, 20, 20)]);
   assert.equal(r.list.length, 1); assert.equal(r.small, 1); assert.equal(r.demolished, 1); assert.equal(r.open, 1); near(r.list[0].h, 9);
+  assert.equal(CX.fromLayer(u, 0, 9, [rect(E + 95, N - 5, 20, 20), rect(E - 5, N - 5, 20, 20)]).demolished, 2); // on any of the sites
+  { // the open space test per site: each piece of open ground counts in the site it is in
+    const f2 = HO.summarise(cells.map(c => (c.kind === 3 ? { ...c, site: c.c[1] > -1 ? 0 : 1 } : c)), hours, 2, 1);
+    near(f2.sites[0].a, 200, 1e-6); near(f2.sites[1].a, 50 * 25, 1e-6); near(f2.ground.a, 200 + 50 * 25, 1e-6); near(f2.sites[0].pct, g.pct, 1e-6);
+  }
   assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 150).length, 0); assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 250).length, 1);
   // they are kept in the option file; what cannot be read is left out
   const o = M.newOption(); o.project.context = [...r.list, { id: 'bad', points: [[0, 0]], h: 5 }]; o.project.spaces = [{ id: 's1', name: ' Sports ground ', points: rect(E, N, 50, 40) }, { id: 's2', name: '', points: rect(E, N, 5, 5) }];
@@ -533,7 +558,7 @@ test('export: origin, volumes and files', () => {
   b.tiers[0].courts = [{ id: 'c1', points: R(20, 5, 8, 8) }];
   b.tiers.push(M.newTier(R(25, 0, 15, 20), 4, 'residential', b.tiers[0].id));
   o.buildings.push(M.newBuilding(o, R(60, 0, 20, 20), 3, 'parking'));
-  o.project.site = { points: R(-5, -5, 100, 40) };
+  o.project.sites = [{ id: 's1', name: 'Site A', points: R(-5, -5, 100, 40) }];
   const s = OR.suggest(o); assert.deepEqual(s, { e: E - 100, n: N - 100 }); assert.equal(OR.warning(o, s), ''); // everything in the first quadrant
   assert.ok(OR.check(o, { e: E + 10, n: N - 100 }).west.length === 2 && /west or south/.test(OR.warning(o, { e: E + 10, n: N })));
   assert.equal(OR.check(o, { e: E - 40000, n: N }).far.length, 3);

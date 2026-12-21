@@ -35,9 +35,9 @@ export function readContext(list) {
   return (Array.isArray(list) ? list : []).filter(c => typeof c?.id === 'string' && Array.isArray(c.points) && c.points.every(pt) && outlineOk(c.points) && num(c.h, 0.1, 1000))
     .map(c => ({ id: c.id.slice(0, 40), points: c.points.map(q => [q[0], q[1]]), base: num(c.base, -500, 1000) ? c.base : 0, h: c.h, src: c.src === 'forma' ? 'forma' : 'osm', ...(num(c.aod, -500, 10000) ? { aod: c.aod } : {}) }));
 }
-// Closed outlines on layer l of underlay u, as context buildings of height h. site: points or null.
+// Closed outlines on layer l of underlay u, as context buildings of height h. sites: a list of outlines (points).
 // Returns { list, demolished (inside the site), small, open (lines that do not close) }
-export function fromLayer(u, l, h, site) {
+export function fromLayer(u, l, h, sites = []) {
   const out = { list: [], demolished: 0, small: 0, open: 0 };
   for (const e of lines(u, l)) {
     const shut = e.pts.length > 3 && dist(e.pts[0], e.pts[e.pts.length - 1]) <= TOL;
@@ -45,7 +45,7 @@ export function fromLayer(u, l, h, site) {
     const p = clean(shut ? e.pts.slice(0, -1) : e.pts);
     if (p.length < 3 || !outlineOk(p)) { out.open++; continue; }
     if (area(p) < MIN_AREA) { out.small++; continue; }
-    if (site && inside(innerPoint(p), site)) { out.demolished++; continue; }
+    if (sites.length) { const q = innerPoint(p); if (sites.some(s => inside(q, s))) { out.demolished++; continue; } }
     out.list.push({ id: cid(), points: p, base: 0, h, src: 'osm' });
   }
   return out;
@@ -102,7 +102,7 @@ export function makeContext(ctx) {
     return out.sort((a, b) => score(a.name) - score(b.name) || a.name.localeCompare(b.name));
   }
   function add(pick, h) {
-    const site = ctx.opt().project.site?.points || null, r = fromLayer(pick.u, pick.l, h, site);
+    const r = fromLayer(pick.u, pick.l, h, (ctx.opt().project.sites || []).map(s => s.points));
     if (!r.list.length) return ctx.toast(`No closed outlines on layer ${pick.name}${r.demolished ? ' outside the site boundary' : ''}.`, 7000);
     const was = list().filter(c => c.src === 'osm').length;
     ctx.change(() => { const p = ctx.opt().project; p.context = [...(p.context || []).filter(c => c.src !== 'osm'), ...r.list]; });

@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>Drawing a plan for the KCA Massing Tool</h1>
-<p class="lead">A DXF drawn to these layers builds the masses, the site boundary and the no-build areas in one go. Every other layer comes in as context, to draw over. The DXF is imported once, not linked: change it in CAD and import it again.</p>
+<p class="lead">A DXF drawn to these layers builds the masses, the site boundaries and the no-build areas in one go. Every other layer comes in as context, to draw over. The DXF is imported once, not linked: change it in CAD and import it again.</p>
 <a class="dl" href="template.dxf" download>Download the sample plan (DXF)</a>
 
 <h2>1. The file</h2>
@@ -32,7 +32,7 @@
 <h2>2. The layers</h2>
 <table>
   <tr><th>Layer</th><th>What to draw</th></tr>
-  <tr><td><code>KCA_SITE_BOUNDARY</code></td><td>The site boundary: one closed outline.</td></tr>
+  <tr><td><code>KCA_SITE_BOUNDARY</code></td><td>The site boundary: one closed outline for each site. A text inside one, on this layer, names it (otherwise Site A, Site B… from west to east).</td></tr>
   <tr><td><code>KCA_NO_BUILD</code></td><td>Ground where no building may go: easements, tunnels, protected trees. They come in as restricted areas.</td></tr>
   <tr><td><code>KCA_COURTYARD</code></td><td>Courtyards, drawn inside a volume. They are cut through every storey of it.</td></tr>
   <tr><td><code>KCA_MASS_&lt;Use&gt;</code></td><td>A volume, with the use named as in the tool: <code>KCA_MASS_Residential</code>, <code>KCA_MASS_Retail</code>, <code>KCA_MASS_Commercial</code> (commercial / light industrial), <code>KCA_MASS_Community</code>, <code>KCA_MASS_Parking</code>. A new use in the tool brings its own layer.</td></tr>
@@ -77,7 +77,7 @@
   <li>An outline open by more than 100 mm.</li>
   <li>An outline that crosses itself, or is smaller than 1 m².</li>
   <li>A volume with no storeys, or with two different numbers in it.</li>
-  <li>A second site boundary, a courtyard outside any volume, or a volume not taller than the one it stands in.</li>
+  <li>A site boundary that overlaps a larger one, a courtyard outside any volume, or a volume not taller than the one it stands in.</li>
   <li>A <code>KCA</code> layer the tool does not know.</li>
 </ul>
 </div>

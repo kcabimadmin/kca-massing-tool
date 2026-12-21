@@ -4,7 +4,7 @@ import { area, bounds, joinBounds, clean, dist, inside, innerPoint, within, over
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
-import { makeSite, GAP } from './site.js';
+import { makeSite, GAP, bySite } from './site.js';
 import { makeContext, readContext } from './ctx.js';
 import { makeSpaces } from './space.js';
 import { makeShade } from './shade.js';
@@ -66,7 +66,7 @@ const restrict = makeRestrict({
 const site = makeSite({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, hint, underlays: () => underlays, draw: () => drawSite(),
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, select: id => select(id), drop: () => { notes.drop(); restrict.drop(); },
-  locked: o => pin.lock(o) && pin.say('The site boundary'), panel: $('slist'), figs: $('warns'),
+  locked: o => pin.lock(o) && pin.say(o.name || 'The site boundary'), panel: $('slist'), figs: $('warns'),
 });
 let siting = false; // what the Draw tool is drawing from a line of the underlay: 'site' the site boundary, 'space' an open space
 // Context buildings: the neighbours as prisms, so they cast shade (ctx.js)
@@ -276,8 +276,20 @@ function figs() {
   restrict.refresh(); // buildings in restricted areas, and their list
   site.refresh(); // buildings outside the site boundary, and its panel
   ctxB.refresh(); terrB.refresh(); spaces.refresh(); vsc.refresh(); // context buildings; open spaces with their sun test; is the VSC still this option's?
-  const sa = site.area();
-  if (sa) box.append(el('table', { id: 'sfig' }, line2('Site area', `${num(sa)} m²`), line2('Site coverage', `${Math.round(f.footprint / sa * 100)}%`), line2('Plot ratio (GEA ÷ site)', (f.total.gea / sa).toFixed(2))));
+  const sa = site.area(), sl = opt.project.sites || [];
+  if (sa) box.append(el('table', { id: 'sfig' }, line2(sl.length > 1 ? 'Site area, all sites' : 'Site area', `${num(sa)} m²`), line2('Site coverage', `${Math.round(f.footprint / sa * 100)}%`), line2('Plot ratio (GEA ÷ site)', (f.total.gea / sa).toFixed(2))));
+  if (sl.length > 1) box.append(siteFigs(sl, f, sa)); // and per site (site.js: each building counts in the site under most of its footprint)
+}
+// The figures of each site, and of all of them: site area, GEA, NIA, coverage and plot ratio
+function siteFigs(sl, f, sa) {
+  const { per, none } = bySite(opt.buildings, sl), pc = (a, b) => (b ? `${Math.round(a / b * 100)}%` : '–'), pr = (a, b) => (b ? (a / b).toFixed(2) : '–');
+  const head = [['Site'], ['Site m²'], ['GEA m²'], ['NIA m²'], ['Cover', 'Site coverage: footprint ÷ site area'], ['Ratio', 'Plot ratio: GEA ÷ site area']];
+  const t = el('table', { id: 'sfig2', className: 'stbl', title: 'Each building counts in the site under most of its footprint' }, el('tr', {}, ...head.map(([x, tip]) => el('th', { textContent: x, title: tip || '' }))));
+  const row = (name, a, g, cls = '') => el('tr', { className: cls }, ...[name, a ? num(a) : '', num(g.total.gea), num(g.total.nia), a ? pc(g.footprint, a) : '', a ? pr(g.total.gea, a) : ''].map(x => el('td', { textContent: x })));
+  for (const { site: s, buildings } of per) t.append(row(s.name, area(s.points), M.figures(buildings, rules())));
+  if (none.length) t.append(row('In no site', 0, M.figures(none, rules())));
+  t.append(row('All sites', sa, f, 'total'));
+  return t;
 }
 // The clearance of one or several buildings: on or off, and its distance
 function clearRow(ids) {
@@ -462,7 +474,7 @@ function list() {
   if (!opt.buildings.length) return $('list').replaceChildren(el('p', { className: 'note', textContent: 'None yet.' }));
   const hit = new Map([...M.tooClose(opt.buildings).map(x => [x, 'Closer to another building than the clearance']), ...M.overlaps(opt.buildings).map(x => [x, 'Overlaps another building'])].flatMap(([x, s]) => [[x.a.id, s], [x.b.id, s]]));
   for (const c of restrict.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, `Inside ${c.r.name}`);
-  for (const c of site.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, 'Outside the site boundary');
+  for (const c of site.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, (opt.project.sites || []).length > 1 ? 'Outside the site boundaries' : 'Outside the site boundary');
   const sunH = hours.perBuilding?.() ?? null, h0 = rules().homeSizes[0], ht = x => `${num(x.thr)} h`; // sun hours per building, from the last calculation (hours.js)
   const head = [['Name'], ['Storeys'], ['GEA m²'], ['Homes', `Homes at ${h0} m² NIA, as in Figures`]];
   const sunHead = sunH ? [['☀ Facade m²', 'Sun hours: area of facade (vertical faces) not against another volume'], [`≥ ${ht(sunH)}`, `Sun hours: share of that facade with at least ${ht(sunH)} of direct sun, ${sunH.label}`], ['Mean h', `Sun hours: mean hours of direct sun on that facade, ${sunH.label}`]] : [];
@@ -585,7 +597,7 @@ function askBuild(u, pl) {
   $('iname').textContent = `${u.name} is drawn to the KCA layers. Importing it adds:`;
   $('iwhat').replaceChildren(...[
     pl.buildings.length && plural(pl.buildings.length, 'building') + (vols > pl.buildings.length ? ` (${vols} volumes)` : '') + (courts ? `, with ${plural(courts, 'courtyard')}` : ''),
-    pl.site && `the site boundary${opt.project.site ? ', in place of the current one' : ''}`,
+    pl.sites.length && (pl.sites.length > 1 ? `${pl.sites.length} site boundaries` : 'the site boundary') + (opt.project.sites?.length ? `, in place of the current ${opt.project.sites.length > 1 ? 'ones' : 'one'}` : ''),
     pl.restricted.length && plural(pl.restricted.length, 'no-build area'),
   ].filter(Boolean).map(s => el('li', { textContent: s[0].toUpperCase() + s.slice(1) })));
   if (!$('iwhat').children.length) $('iwhat').append(el('li', { textContent: 'Nothing: every outline on the KCA layers has a problem.' }));
@@ -602,7 +614,7 @@ async function buildFrom(u) {
   if (!await askBuild(u, pl)) return;
   if (!$('irepc').checked) pl = readPlan(u, opt); // kept: the new ones take other names
   for (const x of [...pl.buildings, ...pl.restricted]) x.src = u.name; // the file it came from, so loading it again can replace it
-  if (pl.buildings.length || pl.site || pl.restricted.length) {
+  if (pl.buildings.length || pl.sites.length || pl.restricted.length) {
     const swap = !$('irep').hidden && $('irepc').checked;
     change(() => {
       if (swap) {
@@ -611,12 +623,12 @@ async function buildFrom(u) {
         if (sel && !find(sel)) sel = null;
       }
       opt.buildings.push(...pl.buildings);
-      if (pl.site) opt.project.site = pl.site;
+      if (pl.sites.length) opt.project.sites = pl.sites;
       if (pl.restricted.length) opt.project.restricted = [...(opt.project.restricted || []), ...pl.restricted];
     });
     let b = null;
     for (const q of pl.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
-    if (pl.site) b = joinBounds(b, bounds(pl.site.points));
+    for (const q of pl.sites) b = joinBounds(b, bounds(q.points));
     if (b) { if (view.mode !== 'plan') mode('plan'); view.fit(b); }
     // The KCA layers are now masses: hidden in the underlay, which stays as context. The file is not linked.
     for (const l of u.layers) if (['site', 'nobuild', 'court', 'mass'].includes(layerKind(l.name)?.kind)) l.on = false;
@@ -697,7 +709,7 @@ function box(all) {
   let b = null;
   for (const q of opt.buildings) for (const t of q.tiers) b = joinBounds(b, bounds(t.outline.points));
   if (all || !b) for (const u of underlays) if (u.on) b = joinBounds(b, u.box);
-  if ((all || !b) && opt.project.site) b = joinBounds(b, bounds(opt.project.site.points));
+  if (all || !b) for (const q of opt.project.sites || []) b = joinBounds(b, bounds(q.points));
   if ((all || !b) && pics.bounds().length) b = joinBounds(b, bounds(pics.bounds())); // images under the plan
   return b;
 }
@@ -760,7 +772,7 @@ function pinTargets() {
   if (n) return [{ o: n, name: n.type === 'dim' ? 'The dimension' : n.type === 'angle' ? 'The angle' : n.type === 'line' ? 'The reference line' : 'The note' }];
   const r = restrict.sel && (opt.project.restricted || []).find(x => x.id === restrict.sel);
   if (r) return [{ o: r, name: r.name }];
-  if (site.sel && opt.project.site) return [{ o: opt.project.site, name: 'The site boundary' }];
+  if (site.selected()) return [{ o: site.selected(), name: site.selected().name }];
   const z = zoneOf();
   if (z) return [{ o: z.z, name: 'The zone' }];
   return (sel ? [sel, ...more] : []).map(find).filter(Boolean).map(b => ({ o: b, name: b.name }));
@@ -1873,10 +1885,10 @@ $('fforma').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   toast('Reading the Forma export…', 20000);
   try {
-    const sp = opt.project.site?.points, bs = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)).flat();
+    const ss = (opt.project.sites || []).map(q => q.points), sp = ss.length ? ss.reduce((a, q) => (area(q) > area(a) ? q : a)) : null, bs = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)).flat(); // ground level taken in the largest site
     const at = sp ? innerPoint(sp) : bs.length ? (b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])(bounds(bs)) : null;
     const r = await readForma(await f.arrayBuffer(), at);
-    const keep = sp ? r.buildings.filter(c => !inside(innerPoint(c.points), sp)) : r.buildings, gone = r.buildings.length - keep.length;
+    const keep = ss.length ? r.buildings.filter(c => { const q = innerPoint(c.points); return !ss.some(p => inside(q, p)); }) : r.buildings, gone = r.buildings.length - keep.length; // inside any site: demolished
     if (!keep.length) return toast('There are no buildings in this Forma export.', 8000);
     // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
     const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));

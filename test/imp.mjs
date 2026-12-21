@@ -71,8 +71,8 @@ test('the sample plan', () => {
   assert.equal(a.tiers[1].storeys, 7); assert.equal(M.storeysOf(a), 8); assert.equal(M.stackError(a), null);
   near(G.area(by['Block B'].tiers[0].courts[0].points), 256, 1e-6); near(M.netArea(by['Block B'].tiers[0]), 1600 - 256, 1e-6);
   assert.equal(by['Block C'].tiers[0].outline.points.length, 6); assert.equal(M.storeysOf(by['Block B']), 6); assert.equal(M.storeysOf(by['Block C']), 3); assert.equal(M.storeysOf(by['Block D']), 2); assert.equal(by['Block E'].tiers[0].use, 'parking');
-  near(r.site.points[0][0], E, 1e-6); near(r.site.points[0][1], N, 1e-6); // real coordinates, metres
-  assert.equal(r.restricted.length, 1); assert.equal(M.readOption(JSON.stringify({ ...M.newOption(), buildings: r.buildings, project: { ...M.newOption().project, site: r.site, restricted: r.restricted } })).buildings.length, 5);
+  assert.equal(r.sites.length, 1); assert.equal(r.sites[0].name, 'Site A'); near(r.sites[0].points[0][0], E, 1e-6); near(r.sites[0].points[0][1], N, 1e-6); // real coordinates, metres
+  assert.equal(r.restricted.length, 1); assert.equal(M.readOption(JSON.stringify({ ...M.newOption(), buildings: r.buildings, project: { ...M.newOption().project, sites: r.sites, restricted: r.restricted } })).buildings.length, 5);
 });
 
 test('gaps: joined up to 100 mm, reported past it', () => {
@@ -106,13 +106,20 @@ test('faults left out and reported', () => {
     ['KCA-RES8', rect(20, 0, 10, 10), true], // a KCA layer the tool does not know
     ['KCA-RES-03', rect(40, 0, 0.5, 0.5), true], // too small
     ['KCA-COURT', rect(60, 0, 5, 5), true], // in no volume
-    ['KCA-SITE', rect(-10, -10, 100, 40), true], ['KCA-SITE', rect(-5, -5, 10, 10), true],
+    ['KCA-SITE', rect(-10, -10, 100, 40), true], ['KCA-SITE', rect(-5, -5, 10, 10), true], // the small one overlaps the large one
     ['KCA-RET-02', rect(100, 0, 20, 20), true], ['KCA-RES-02', rect(102, 2, 6, 6), true], // not taller than what it is in
   ]);
   const t = r.warn.map(w => w.text).join('\n');
-  for (const s of ['crosses itself', 'KCA-RES8 is not one', 'smaller than 1 m²', 'courtyard is not inside', 'more than one site boundary', 'has to be taller']) assert.ok(t.includes(s), s);
-  assert.equal(r.warn.length, 6); assert.equal(r.buildings.length, 1); near(G.area(r.site.points), 4000);
+  for (const s of ['crosses itself', 'KCA-RES8 is not one', 'smaller than 1 m²', 'courtyard is not inside', 'overlaps a larger one', 'has to be taller']) assert.ok(t.includes(s), s);
+  assert.equal(r.warn.length, 6); assert.equal(r.buildings.length, 1); assert.equal(r.sites.length, 1); near(G.area(r.sites[0].points), 4000);
   for (const w of r.warn) assert.ok(w.box.every(Number.isFinite) && w.box[2] > w.box[0]);
+});
+
+test('several site boundaries: one per outline, west to east, a text inside names it', () => {
+  const r = plan(dxf([['KCA_SITE_BOUNDARY', rect(200, 0, 50, 50), true], ['KCA_SITE_BOUNDARY', rect(0, 0, 80, 40), true], ['KCA_SITE_BOUNDARY', rect(100, 0, 60, 60), true],
+    ['TEXT', 'KCA_SITE_BOUNDARY', [E + 110, N + 10], 'Depot'], ['KCA_MASS_Residential', rect(10, 10, 20, 20), true], ['TEXT', 'KCA_MASS_Residential', [E + 12, N + 12], '6']]));
+  assert.equal(r.warn.length, 0); assert.deepEqual(r.sites.map(s => s.name), ['Site A', 'Depot', 'Site B']); assert.deepEqual(r.sites.map(s => G.area(s.points)), [3200, 3600, 2500]);
+  assert.equal(new Set(r.sites.map(s => s.id)).size, 3);
 });
 
 test('names: a text inside, never twice, otherwise the next free one', () => {
@@ -127,9 +134,9 @@ test('the legend: examples inside a KCA_LEGEND frame are not read', () => {
   const leg = [['KCA_LEGEND', rect(500, 0, 200, 100), true], ['KCA_MASS_Residential', rect(510, 10, 20, 20), true], T('KCA_MASS_Residential', 512, 12, '8'),
     ['KCA_SITE_BOUNDARY', rect(505, 5, 150, 80), true], T('KCA_LEGEND', 540, 12, 'KCA_MASS_Residential: a volume')];
   const r = plan(leg);
-  assert.equal(r.found, 0); assert.equal(r.buildings.length, 0); assert.equal(r.site, null); assert.equal(r.warn.length, 0);
+  assert.equal(r.found, 0); assert.equal(r.buildings.length, 0); assert.equal(r.sites.length, 0); assert.equal(r.warn.length, 0);
   const s = plan([...leg, ['KCA_MASS_Residential', rect(0, 0, 20, 20), true], T('KCA_MASS_Residential', 2, 2, '5')]);
-  assert.equal(s.buildings.length, 1); assert.equal(M.storeysOf(s.buildings[0]), 5); assert.equal(s.site, null);
+  assert.equal(s.buildings.length, 1); assert.equal(M.storeysOf(s.buildings[0]), 5); assert.equal(s.sites.length, 0);
 });
 
 test('no KCA layers: nothing to build', () => {

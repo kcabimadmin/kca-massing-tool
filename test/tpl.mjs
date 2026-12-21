@@ -39,7 +39,7 @@ export function template() {
   const g = (y, s) => text('GUIDE', 0, 115 - y * 3.2, s, 1.6);
   [
     'KCA MASSING TOOL - SAMPLE PLAN. Millimetres, real coordinates. One closed polyline per outline, drawn ON the layer (not just its colour).',
-    'KCA_SITE_BOUNDARY  site boundary (one)          KCA_NO_BUILD  no-build areas (easements, tunnels, trees)          KCA_COURTYARD  courtyards, inside a volume',
+    'KCA_SITE_BOUNDARY  site boundaries (each)        KCA_NO_BUILD  no-build areas (easements, tunnels, trees)          KCA_COURTYARD  courtyards, inside a volume',
     'KCA_MASS_RESIDENTIAL, _RETAIL, _COMMERCIAL, _COMMUNITY, _PARKING   a volume, by use, as named in the tool',
     'Storeys from the ground: a text with the number inside the outline, on the SAME layer (8, 8 storeys, G+7), or the polyline elevation as the roof height in mm.',
     'An outline inside another stands on it (Block A). Any other text inside a volume, on its layer, names the building.',

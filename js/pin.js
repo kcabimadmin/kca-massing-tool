@@ -31,8 +31,11 @@ export function broken(was, now) {
     const n = areas.find(x => x.id === r.id);
     if (r.pinned && (!n || (n.pinned && text(n, ['name']) !== text(r, ['name'])))) return say(r.name);
   }
-  const ws = was.project.site, ns = now.project.site; // the site boundary
-  if (ws?.pinned && (!ns || (ns.pinned && JSON.stringify(ns.points) !== JSON.stringify(ws.points)))) return say('The site boundary');
+  const sites = now.project.sites || []; // the site boundaries: the name stays free
+  for (const s of was.project.sites || []) {
+    const n = sites.find(x => x.id === s.id);
+    if (s.pinned && (!n || (n.pinned && JSON.stringify(n.points) !== JSON.stringify(s.points)))) return say(s.name);
+  }
   const still = JSON.stringify(was.buildings) === JSON.stringify(now.buildings), notes = now.notes || [];
   for (const o of was.notes || []) {
     const n = notes.find(x => x.id === o.id);
@@ -60,7 +63,7 @@ export function makePin(ctx) {
     }
     if (!plan) return out;
     for (const r of o.project.restricted || []) if (r.pinned) out.push({ ...xy(corner(shapeOf(r)), 12, -12), o: r, name: r.name });
-    if (o.project.site?.pinned) out.push({ ...xy(corner(o.project.site.points), 12, -12), o: o.project.site, name: 'The site boundary' });
+    for (const s of o.project.sites || []) if (s.pinned) out.push({ ...xy(corner(s.points), 12, -12), o: s, name: s.name });
     if (ctx.notesShown()) for (const n of o.notes || []) if (n.pinned) {
       const p = n.type === 'text' ? n.p : n.type === 'angle' ? n.c : n.type === 'line' ? [(n.a[0] + n.b[0]) / 2, (n.a[1] + n.b[1]) / 2] : (({ A, B }) => [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2])(dimLine(n));
       out.push({ ...xy(view.toScreen(p), 0, n.type === 'text' ? -20 : -14), o: n, name: noteName(n) });

@@ -12,6 +12,7 @@ import { ShapeUtils, Vector2 } from '../lib/three.core.js';
 import { USES, useOf, tierLevels, zoneShape, zoneBands, levelName, courtsOf, figures } from './model.js';
 import { signedArea, area, innerPoint } from './geom.js';
 import { shapeOf } from './restrict.js';
+import { bySite } from './site.js';
 
 export const FORMAT = 'kca-massing-revit';
 export const VERSION = 1;
@@ -145,10 +146,10 @@ export function plan(opt, date = today()) {
 // ---------- truncated coordinates ----------
 const mm = v => Math.round(v * 1000); // metres to whole millimetres
 const local = (o, [x, y]) => [mm(x - o.e), mm(y - o.n)];
-// What else goes into the models: site boundary, restricted areas
+// What else goes into the models: site boundaries, restricted areas
 export function extras(opt) {
   return {
-    site: opt.project.site?.points || null,
+    sites: (opt.project.sites || []).map(s => ({ name: s.name, points: s.points })),
     restricted: (opt.project.restricted || []).map(r => ({ name: r.name, points: shapeOf(r) })),
   };
 }
@@ -183,7 +184,10 @@ export function csv(opt, vols = volumes(opt)) {
   const t = figures(opt.buildings, r);
   const total = ['Total (parking left out)', '', '', '', '', '', '', f(t.footprint), f(t.total.gea), f(t.total.gia), f(t.total.nia), ...t.homes.map(h => f(h.n))];
   const note = [`Option: ${opt.name}. Exported ${new Date().toLocaleString('en-GB')} from the KCA Massing Tool. Early-stage estimates: GIA and NIA are shares of GEA set in Settings.`];
-  return '﻿' + [note, [], head, ...rows, [], total].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
+  const ss = opt.project.sites || [], bs = bySite(opt.buildings, ss), sf = (name, a, g) => [name, f(a), f(g.footprint), f(g.total.gea), f(g.total.gia), f(g.total.nia), a ? `${Math.round(g.footprint / a * 100)}%` : '', a ? f(g.total.gea / a, 2) : ''];
+  const sites = ss.length ? [[], ['Site', 'Site area (m2)', 'Footprint (m2)', 'GEA (m2)', 'GIA (m2)', 'NIA (m2)', 'Site coverage', 'Plot ratio (GEA / site)'], // each building in the site under most of its footprint
+    ...bs.per.map(x => sf(x.site.name, area(x.site.points), figures(x.buildings, r))), ...(bs.none.length ? [sf('In no site', 0, figures(bs.none, r))] : []), ...(ss.length > 1 ? [sf('All sites', ss.reduce((x, y) => x + area(y.points), 0), t)] : [])] : [];
+  return '﻿' + [note, [], head, ...rows, [], total, ...sites].map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------- 2D: DXF (R12, millimetres, truncated) ----------
@@ -207,7 +211,7 @@ export function dxf(opt, o, vols = volumes(opt)) {
     if (v.level !== 'gf' && v.z1 === v.top) text(`${v.id} (${v.of})`, innerPoint(v.polys[0][0]), 1500, 'KCA-MASSING-TEXT');
   }
   const ex = extras(opt);
-  if (ex.site) poly(ex.site, 'KCA-SITE-BOUNDARY');
+  for (const s of ex.sites) { poly(s.points, 'KCA-SITE-BOUNDARY'); if (ex.sites.length > 1) text(s.name, innerPoint(s.points), 3000, 'KCA-SITE-BOUNDARY'); }
   for (const r of ex.restricted) poly(r.points, 'KCA-RESTRICTED');
   const L = 5000; // the cross at 0,0: 5 m each way
   put(0, 'LINE', 8, 'KCA-ORIGIN', 10, -L, 20, 0, 30, 0, 11, L * 2, 21, 0, 31, 0);
@@ -258,7 +262,7 @@ export function dae(opt, o, vols = volumes(opt), when = new Date()) {
     return `<instance_geometry url="#${id}"><bind_material><technique_common><instance_material symbol="m" target="#${mat}"/></technique_common></bind_material></instance_geometry>`;
   };
   const ex = extras(opt), more = [];
-  if (ex.site) more.push(`<node id="n-site" name="Site boundary">${lineGeo('g-site', [ex.site.map(p => [...L(p), 0])], 'mat-site')}</node>`);
+  ex.sites.forEach((s, i) => more.push(`<node id="n-site${i ? i + 1 : ''}" name="${xml(s.name)}">${lineGeo(`g-site${i ? i + 1 : ''}`, [s.points.map(p => [...L(p), 0])], 'mat-site')}</node>`));
   if (ex.restricted.length) more.push(`<node id="n-restricted" name="Restricted areas">${lineGeo('g-restricted', ex.restricted.map(r => r.points.map(p => [...L(p), 0])), 'mat-restricted')}</node>`);
   const C = 5000, a = [[-C, 0, 0], [2 * C, 0, 0]], b = [[0, -C, 0], [0, 2 * C, 0]];
   a.closed = false; b.closed = false;
@@ -369,7 +373,7 @@ export function rhinoData(opt, o, vols = volumes(opt)) {
         'Footprint (m2)': f(v.area), 'GEA (m2)': f(v.gea), 'GIA (m2)': f(v.gia), 'NIA (m2)': f(v.nia),
         ...Object.fromEntries(opt.project.rules.homeSizes.map((m2, i) => [`Homes at ${m2} m2`, f(v.homes[i])])) },
     })),
-    site: ex.site && L(ex.site), restricted: ex.restricted.map(r => ({ name: r.name, ring: L(r.points) })),
+    sites: ex.sites.map(s => ({ name: s.name, ring: L(s.points) })), restricted: ex.restricted.map(r => ({ name: r.name, ring: L(r.points) })),
   };
 }
 

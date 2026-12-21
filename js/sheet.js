@@ -192,7 +192,7 @@ export function makeSheet(ctx) {
   const mainTurn = () => { let a = activeDir(opt().project).a % 180; if (a > 90) a -= 180; if (a <= -90) a += 180; return a; };
   const here = () => [...view.c];
   function refit(s) {
-    const pts = opt().buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)), site = opt().project.site?.points || [];
+    const pts = opt().buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)), site = (opt().project.sites || []).flatMap(q => q.points);
     const r = fitSheet(s, layout(s, s.table ? tableLines(areaRows(opt())) : 0), pts.length ? pts : site.length ? site : ctx.underlayPoints());
     if (r) { s.scale = r.scale; s.c = r.c; } else s.c = here();
   }

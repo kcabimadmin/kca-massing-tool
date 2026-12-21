@@ -1,7 +1,7 @@
 // Import from a DXF (Max, 16 and 17/12/2026). A DXF drawn to the KCA layers (docs/dxf.html) gives buildings,
 // the site boundary, no-build areas and courtyards; every other layer comes in as context (an underlay).
 // The file is read once, not linked.
-//   KCA_SITE_BOUNDARY     the site boundary, one closed outline
+//   KCA_SITE_BOUNDARY     the site boundaries, a closed outline each; a text inside one, on the layer, names it
 //   KCA_NO_BUILD          no-build (restricted) areas
 //   KCA_COURTYARD         courtyards, cut from the volume they are in
 //   KCA_MASS_<Use>        a volume, with the use named in full as in the tool: KCA_MASS_Residential, ...
@@ -14,6 +14,7 @@
 // in real metres, to zoom to. Nothing here needs the page, so it can be tested.
 import { dist, area, bounds, clean, outlineOk, pathOk, within, inside, overlap, TOL } from './geom.js';
 import { newBuilding, newTier, zoneId, USES, defaultRules } from './model.js';
+import { newSite } from './site.js';
 
 export const JOIN = 0.1; // ends up to 100 mm apart are joined without asking
 export const SQUARE = 1; // sides within 1° of square to the longest side are squared...
@@ -173,7 +174,7 @@ export function readPlan(u, opt) {
   const frames = legend.length ? entities(u, new Set(legend)).filter(e => e.closed || (e.pts.length > 3 && dist(e.pts[0], e.pts[e.pts.length - 1]) <= TOL)).map(e => e.pts) : [];
   const shown = p => !frames.some(f => inside(p, f)); // not in the legend
   for (const i of legend) kinds.delete(i);
-  const out = { buildings: [], site: null, restricted: [], fixed, warn, found: 0 };
+  const out = { buildings: [], sites: [], restricted: [], fixed, warn, found: 0 };
   if (!kinds.size) return out;
   for (const [i, k] of kinds) if (k.kind === 'bad') {
     const pts = [...entities(u, new Set([i])).flatMap(e => e.pts), ...u.texts.filter(t => t.l === i).map(t => [t.x, t.y])];
@@ -224,10 +225,16 @@ export function readPlan(u, opt) {
   for (const r of vols) if (r.points) r.k = { ...r.k, storeys: r.k.storeys || r.storeys };
   const ok = good.filter(r => r.points);
 
-  // Site boundary: the largest outline
-  const sites = ok.filter(r => r.k.kind === 'site').sort((a, b) => area(b.points) - area(a.points));
-  if (sites.length) out.site = { points: sites[0].points };
-  for (const r of sites.slice(1)) warn.push(item(`${r.name}: there is more than one site boundary. The largest was used; this one was left out.`, r.points));
+  // Site boundaries: each closed outline is a site, from west to east (Site A, B...) unless a text inside names it.
+  // One that overlaps a larger one is left out.
+  const sites = ok.filter(r => r.k.kind === 'site').sort((a, b) => area(b.points) - area(a.points)), kept = [];
+  for (const r of sites) {
+    if (kept.some(q => overlap(q.points, r.points))) { warn.push(item(`${r.name}: a site boundary that overlaps a larger one. Left out.`, r.points)); continue; }
+    r.label = u.texts.find(t => t.l === r.l && t.s.trim() && shown([t.x, t.y]) && inside([t.x, t.y], r.points))?.s.trim().slice(0, 80);
+    kept.push(r);
+  }
+  kept.sort((a, b) => bounds(a.points)[0] - bounds(b.points)[0]);
+  for (const r of kept) { const s = newSite(r.points, out.sites); if (r.label && !out.sites.some(q => q.name === r.label)) s.name = r.label; out.sites.push(s); }
 
   // No-build areas
   let seq = 0;

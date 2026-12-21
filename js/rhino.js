@@ -35,7 +35,7 @@ export function make3dm(rh, d) {
     objects.addExtrusion(ex, att(byUse[v.use], v.id, v.text));
     for (const z of v.floors) for (const r of v.rings) objects.addCurve(curve(r, z), att(fl, `${v.id} floor`));
   }
-  if (d.site) objects.addCurve(curve(d.site, 0), att(layer('Site boundary', [217, 45, 32]), 'Site boundary'));
+  if (d.sites.length) { const li = layer('Site boundary', [217, 45, 32]); for (const s of d.sites) objects.addCurve(curve(s.ring, 0), att(li, s.name)); }
   if (d.restricted.length) { const li = layer('Restricted areas', [107, 114, 128]); for (const r of d.restricted) objects.addCurve(curve(r.ring, 0), att(li, r.name)); }
   const oi = layer('Origin', [217, 45, 32]), C = 5000;
   objects.addCurve(new rh.LineCurve(P([-C, 0], 0), P([2 * C, 0], 0)), att(oi, 'Origin X'));

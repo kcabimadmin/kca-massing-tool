@@ -1,6 +1,8 @@
-// Site boundary: the red line of the site (phase 0; Max, 15/12/2026). One closed outline, kept per option in
-// opt.project.site until the project file exists (phase 1), so New takes it with it. Real coordinates in metres.
-//   site - { points, pinned? }
+// Site boundaries: the red lines of the sites (phase 0; Max, 15/12/2026). Several since 21/12/2026 (Max: a bid
+// with three sites), each a closed outline with a name, kept per option in opt.project.sites until the project
+// file exists (phase 1), so New takes them with it. Real coordinates in metres.
+//   sites - [{ id, name ('Site A'...), points, pinned? }]; an older file's one project.site becomes Site A
+// Each building belongs to the site its footprint falls in (most of it), and the figures are given per site.
 // It is drawn with the Draw tool (main.js, in site mode) or taken from a line of the underlay: a click on the
 // line follows it through the lines that touch it, on the same layer, until it comes back to the start.
 // Any volume of a building that goes outside it is reported, with how far and how much. Nothing is stopped.
@@ -13,6 +15,14 @@ export const GAP = 0.05; // a gap of up to 50 mm in the CAD line is closed witho
 const LINE = '#dc2626', ON = '#1d4ed8', OUT = '#ea580c';
 const edges = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 const add = (a, o, k = 1) => [a[0] + o[0] * k, a[1] + o[1] * k];
+let seq = 0;
+const sid = () => 's' + Date.now().toString(36) + (seq++).toString(36);
+export const sitesOf = opt => opt?.project?.sites || [];
+// The next free name: Site A, Site B... then Site 27
+export function nextName(sites) {
+  const used = new Set(sites.map(s => s.name));
+  for (let i = 0; ; i++) { const n = 'Site ' + (i < 26 ? String.fromCharCode(65 + i) : i + 1); if (!used.has(n)) return n; }
+}
 
 // ---------- geometry, kept apart so it can be tested ----------
 // Follows line work from one segment through the segments that touch it. list: [[a, b], ...]. Returns from(j):
@@ -59,28 +69,53 @@ export function chainer(list, gap = GAP) {
     return { points: path, closed, gap: closed ? shut : dist(path[0], path[path.length - 1]), jumps, stop: closed ? null : stop };
   };
 }
-// The volumes of each building that go outside the site: the ground they cover there (m², seen from above,
-// so an overhang counts) and how far past the boundary they reach (metres)
-export function outside(buildings, site) {
-  const s = site?.points, out = [];
-  if (!s) return out;
-  const box = bounds(s), sides = edges(s);
+// The volumes of each building that go outside every site: the ground they cover there (m², seen from above,
+// so an overhang counts) and how far past the nearest boundary they reach (metres). sites: [{ points }]
+export function outside(buildings, sites) {
+  const ss = (sites || []).map(s => s.points), out = [], n = ss.length;
+  if (!n) return out;
+  const boxes = ss.map(bounds), sides = ss.flatMap(edges);
+  const inOne = q => boxes.some(box => q[0] >= box[0] && q[1] >= box[1] && q[2] <= box[2] && q[3] <= box[3]);
   for (const b of buildings) {
-    const ts = b.tiers.filter(t => { const q = bounds(t.outline.points); return q[0] < box[0] || q[1] < box[1] || q[2] > box[2] || q[3] > box[3] || pieces([s, t.outline.points], f => !f[0] && f[1]).some(p => area(p) > 0.001); });
+    const ts = b.tiers.filter(t => !inOne(bounds(t.outline.points)) || pieces([...ss, t.outline.points], f => !f.slice(0, n).some(Boolean) && f[n]).some(p => area(p) > 0.001));
     if (!ts.length) continue;
-    const parts = pieces([s, ...ts.map(t => t.outline.points)], f => !f[0] && f.slice(1).some(Boolean)), a = parts.reduce((x, q) => x + area(q), 0);
+    const parts = pieces([...ss, ...ts.map(t => t.outline.points)], f => !f.slice(0, n).some(Boolean) && f.slice(n).some(Boolean)), a = parts.reduce((x, q) => x + area(q), 0);
     if (a < 0.01) continue;
     const past = Math.max(...parts.flat().map(v => Math.min(...sides.map(([p, q]) => segDist(v, p, q)))));
     out.push({ b, area: a, past, parts });
   }
   return out;
 }
-// Reads the site boundary of a saved file: null if it cannot be read
-export function readSite(x) {
-  const n = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e9;
-  if (!x || !Array.isArray(x.points) || !x.points.every(p => Array.isArray(p) && p.length === 2 && p.every(n)) || !outlineOk(x.points)) return null;
-  return { points: x.points.map(p => [p[0], p[1]]), ...(x.pinned === true ? { pinned: true } : {}) };
+// The site a building belongs to: the one under most of its footprint (its ground volumes); null if none
+export function siteOf(b, sites) {
+  const ground = b.tiers.filter(t => !t.on).map(t => t.outline.points);
+  let best = null, most = 0.01;
+  for (const s of sites || []) {
+    const a = pieces([s.points, ...ground], f => f[0] && f.slice(1).some(Boolean)).reduce((x, q) => x + area(q), 0);
+    if (a > most) { most = a; best = s; }
+  }
+  return best;
 }
+// The buildings of each site, in the order of the sites, and those in none: { per: [{ site, buildings }], none }
+export function bySite(buildings, sites) {
+  const per = (sites || []).map(site => ({ site, buildings: [] })), none = [];
+  for (const b of buildings) { const s = siteOf(b, sites); (s ? per.find(x => x.site === s).buildings : none).push(b); }
+  return { per, none };
+}
+// Reads the site boundaries of a saved file, dropping any that cannot be read. old: the one site boundary
+// of a file saved before there could be several, which becomes Site A.
+export function readSites(list, old) {
+  const n = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e9, out = [];
+  const src = Array.isArray(list) ? list : old ? [{ ...old, name: 'Site A' }] : [];
+  for (const x of src) {
+    if (!x || !Array.isArray(x.points) || !x.points.every(p => Array.isArray(p) && p.length === 2 && p.every(n)) || !outlineOk(x.points)) continue;
+    const id = typeof x.id === 'string' && x.id && !out.some(s => s.id === x.id) ? x.id.slice(0, 40) : sid();
+    const name = typeof x.name === 'string' && x.name.trim() ? x.name.trim().slice(0, 80) : nextName(out);
+    out.push({ id, name, points: x.points.map(p => [p[0], p[1]]), ...(x.pinned === true ? { pinned: true } : {}) });
+  }
+  return out;
+}
+export const newSite = (points, sites) => ({ id: sid(), name: nextName(sites), points: points.map(q => [q[0], q[1]]) });
 export const perimeter = p => edges(p).reduce((s, [a, b]) => s + dist(a, b), 0);
 
 // ---------- on the drawing and in the panel ----------
@@ -88,14 +123,16 @@ export const perimeter = p => edges(p).reduce((s, [a, b]) => s + dist(a, b), 0);
 // in site mode), select(id), drop() (the other selections), locked(o), panel, figs }
 export function makeSite(ctx) {
   const { view } = ctx;
-  let sel = false, part = null, hot = null, drag = null, snap = null, look = null, key = '', T = null, cache = { k: null, v: [] };
-  const site = () => ctx.opt().project.site || null;
+  let sel = null, part = null, hot = null, drag = null, snap = null, look = null, key = '', T = null, focus = null, cache = { k: null, v: [] };
+  const list = () => sitesOf(ctx.opt());
+  const find = id => list().find(s => s.id === id) || null;
+  const site = () => (sel && find(sel)) || null; // the selected one
   const S = (p, z) => view.toScreen(p, z);
   const plan = () => view.mode === 'plan';
   const redraw = () => view.draw();
   function hits() {
-    const k = JSON.stringify([site()?.points, view.buildings.map(b => b.tiers.map(t => t.outline.points))]);
-    if (k !== cache.k) cache = { k, v: outside(view.buildings, site()) };
+    const k = JSON.stringify([list().map(s => s.points), view.buildings.map(b => b.tiers.map(t => t.outline.points))]);
+    if (k !== cache.k) cache = { k, v: outside(view.buildings, list()) };
     return cache.v;
   }
 
@@ -143,12 +180,21 @@ export function makeSite(ctx) {
     for (let x = Math.floor((x0 - d) / step) * step; x < x1; x += step) { g.moveTo(x, y0); g.lineTo(x + d, y1); }
     g.strokeStyle = colour; g.lineWidth = 1; g.stroke(); g.restore();
   }
-  // Under the buildings, in plan: the red line, dash and dot as on a site plan
+  // Under the buildings, in plan: the red lines, dash and dot as on a site plan, each named when there are several
   function under() {
-    const s = site();
-    if (!plan() || !s) return;
+    const all = list();
+    if (!plan() || !all.length) return;
     const g = view.g;
-    path(s.points, true); g.strokeStyle = sel ? ON : LINE; g.lineWidth = sel ? 3 : 2.5; g.setLineDash([16, 4, 3, 4]); g.stroke(); g.setLineDash([]);
+    for (const s of all) {
+      const on = s.id === sel;
+      path(s.points, true); g.strokeStyle = on ? ON : LINE; g.lineWidth = on ? 3 : 2.5; g.setLineDash([16, 4, 3, 4]); g.stroke(); g.setLineDash([]);
+    }
+    if (all.length > 1) for (const s of all) {
+      const b = bounds(s.points).map(v => v * view.px());
+      if (b[2] - b[0] < 40 || b[3] - b[1] < 16) continue;
+      const [x, y] = s.points.map(q => S(q)).reduce((m, q) => (q[1] < m[1] ? q : m)); // just under its top corner on screen, clear of the buildings in it
+      view.text(s.name, x, y + 14, { size: 12, colour: s.id === sel ? ON : LINE, bold: true });
+    }
   }
   function draw() {
     if (!plan()) return;
@@ -166,46 +212,55 @@ export function makeSite(ctx) {
     }
     handles();
   }
-  // On the ground in 3D: the red line
+  // On the ground in 3D: the red lines
   function build3d(three) {
     T = three;
-    const s = site();
-    if (!s) return;
-    const z = 0.05, at = q => [q[0] - view.o[0], q[1] - view.o[1]], e = [];
-    s.points.forEach((q, i) => e.push(...at(q), z, ...at(s.points[(i + 1) % s.points.length]), z));
-    const l = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(e, 3)), new T.LineBasicMaterial({ color: sel ? ON : LINE }));
-    l.renderOrder = -1;
-    view.masses.add(l);
+    const z = 0.05, at = q => [q[0] - view.o[0], q[1] - view.o[1]];
+    for (const s of list()) {
+      const e = [];
+      s.points.forEach((q, i) => e.push(...at(q), z, ...at(s.points[(i + 1) % s.points.length]), z));
+      const l = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(e, 3)), new T.LineBasicMaterial({ color: s.id === sel ? ON : LINE }));
+      l.renderOrder = -1;
+      view.masses.add(l);
+    }
   }
 
   // ---------- editing, in plan ----------
-  // A click on the red line selects it; then drag a corner or a side, double-click a side to add a corner,
-  // click a corner and press Delete to remove it. Delete alone removes the boundary.
+  // A click on a red line selects that site; then drag a corner or a side, double-click a side to add a corner,
+  // click a corner and press Delete to remove it. Delete alone removes that site.
   function partAt(m) {
+    if (!plan()) return null;
     const s = site();
-    if (!s || !plan()) return null;
-    const p = s.points;
-    if (sel) { const i = p.findIndex(q => dist(S(q), m) < 9); if (i >= 0) return { k: 'corner', i }; }
-    const j = p.findIndex((q, k) => segDist(m, S(q), S(p[(k + 1) % p.length])) < 7);
-    return j >= 0 ? { k: 'side', i: j } : null;
+    if (s) {
+      const p = s.points, i = p.findIndex(q => dist(S(q), m) < 9);
+      if (i >= 0) return { id: s.id, k: 'corner', i };
+      const j = p.findIndex((q, k) => segDist(m, S(q), S(p[(k + 1) % p.length])) < 7);
+      if (j >= 0) return { id: s.id, k: 'side', i: j };
+    }
+    for (const o of list()) {
+      if (o === s) continue;
+      const p = o.points, j = p.findIndex((q, k) => segDist(m, S(q), S(p[(k + 1) % p.length])) < 7);
+      if (j >= 0) return { id: o.id, k: 'side', i: j };
+    }
+    return null;
   }
-  function choose(on) {
-    if (on === sel) return;
-    sel = on; part = null; key = '';
-    if (on) { ctx.select(null); ctx.drop(); }
+  function choose(id) {
+    if (id === sel) return;
+    sel = id; part = null; key = '';
+    if (id) { ctx.select(null); ctx.drop(); }
     refresh(); redraw(); if (view.mode === '3d') view.build3d(); ctx.hint();
   }
   // Mouse down in plan with Select; building says whether a building is under it. True if this took the click.
   function down(m, building) {
     if (!plan()) return false;
     const h = partAt(m);
-    if (h && sel) {
+    if (h && h.id === sel) {
       part = h.k === 'corner' ? h : null;
       drag = { k: h.k, i: h.i, at: view.toWorld(...m), down: m, was: site().points.map(q => [...q]), before: ctx.snap(), live: false };
       redraw(); return true;
     }
-    if (h && !building) { choose(true); return true; }
-    if (sel) choose(false);
+    if (h && !building) { choose(h.id); return true; }
+    if (sel) choose(null);
     return false;
   }
   function move(m) {
@@ -231,23 +286,23 @@ export function makeSite(ctx) {
   }
   function dbl(m) {
     const s = site();
-    if (!s || !sel || !plan()) return false;
+    if (!s || !plan()) return false;
     const h = partAt(m);
-    if (h?.k !== 'side') return false;
+    if (h?.k !== 'side' || h.id !== s.id) return false;
     const no = ctx.locked(s);
     if (no) { ctx.toast(no); return true; }
     const p = s.points, a = p[h.i], b = p[(h.i + 1) % p.length], u = unit(a, b), l = dist(a, b), w = view.toWorld(...m);
     const t = Math.max(0, Math.min(l, (w[0] - a[0]) * u[0] + (w[1] - a[1]) * u[1])), k = Math.abs(t - l / 2) < 11 / view.px() ? l / 2 : Math.round(t * 10) / 10;
     if (k < 0.1 || l - k < 0.1) { ctx.toast('This side is too short for another corner.'); return true; }
-    const q = [...p.slice(0, h.i + 1), add(a, u, k), ...p.slice(h.i + 1)];
-    ctx.change(() => { site().points = q; });
-    part = { k: 'corner', i: h.i + 1 };
+    const q = [...p.slice(0, h.i + 1), add(a, u, k), ...p.slice(h.i + 1)], id = s.id;
+    ctx.change(() => { find(id).points = q; });
+    part = { id, k: 'corner', i: h.i + 1 };
     return true;
   }
   function handles() {
     const s = site(), g = view.g;
-    if (!s || !sel || !plan()) return;
-    const h = drag ? { k: drag.k, i: drag.i } : hot, p = s.points;
+    if (!s || !plan()) return;
+    const h = drag ? { k: drag.k, i: drag.i } : hot?.id === s.id ? hot : null, p = s.points;
     if (h?.k === 'side') { path([p[h.i], p[(h.i + 1) % p.length]]); g.strokeStyle = ON; g.lineWidth = 5; g.stroke(); }
     if (p.length <= 400) for (const [i, q] of p.entries()) {
       const [x, y] = S(q);
@@ -256,77 +311,98 @@ export function makeSite(ctx) {
     }
     if (drag && snap?.kind) view.marker(snap);
   }
+  function removeId(id) {
+    const s = find(id);
+    if (!s) return;
+    const no = ctx.locked(s);
+    if (no) return ctx.toast(no);
+    if (sel === id) { sel = null; part = null; }
+    ctx.change(() => { const p = ctx.opt().project; p.sites = sitesOf(ctx.opt()).filter(x => x.id !== id); if (!p.sites.length) delete p.sites; });
+    ctx.toast(`${s.name} removed. Ctrl+Z brings it back.`);
+  }
   function remove() {
     const s = site();
-    if (!s || !sel) return false;
+    if (!s) return false;
     const no = ctx.locked(s);
     if (no) { ctx.toast(no); return true; }
     if (part) {
-      const q = s.points.filter((_, k) => k !== part.i);
+      const q = s.points.filter((_, k) => k !== part.i), id = s.id;
       if (!outlineOk(q)) { ctx.toast('The boundary needs at least three corners, and cannot cross or touch itself.'); return true; }
-      part = null; ctx.change(() => { site().points = q; }); return true;
+      part = null; ctx.change(() => { find(id).points = q; }); return true;
     }
-    sel = false; part = null;
-    ctx.change(() => { delete ctx.opt().project.site; });
-    ctx.toast('Site boundary removed. Ctrl+Z brings it back.');
+    removeId(s.id);
     return true;
   }
-  // A new boundary from the Draw tool, or from a line of the underlay; told: what was closed
+  // A new site from the Draw tool, or from a line of the underlay, added to the others; told: what was closed
   function set(points, told) {
-    const was = site();
-    if (was?.pinned) return ctx.toast(ctx.locked(was));
-    ctx.change(() => { ctx.opt().project.site = { points: points.map(q => [q[0], q[1]]) }; });
-    sel = false; part = null; key = '';
-    ctx.toast(`Site boundary${was ? ' replaced' : ''}: ${num(area(points))} m².${told ? ' ' + told : ''}`, 7000);
+    const s = newSite(points, list());
+    ctx.change(() => { const p = ctx.opt().project; p.sites = [...sitesOf(ctx.opt()), s]; });
+    sel = null; part = null; key = ''; focus = s.id;
+    ctx.toast(`${s.name}: ${num(area(points))} m². Rename it in the Site tab.${told ? ' ' + told : ''}`, 7000);
   }
 
   // ---------- panel ----------
   function refresh() {
-    const h = hits();
+    const h = hits(), all = list();
     let w = ctx.figs.querySelector('#swarn');
     if (h.length && !w) ctx.figs.prepend(w = Object.assign(document.createElement('div'), { className: 'warn', id: 'swarn' }));
     if (!h.length && w) { w.remove(); w = null; }
     const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-    if (w) w.replaceChildren(el('b', { textContent: '⚠︎ Outside the site boundary' }), ...h.map(c => {
+    const what = all.length > 1 ? 'the nearest site boundary' : 'the site boundary';
+    if (w) w.replaceChildren(el('b', { textContent: all.length > 1 ? '⚠︎ Outside the site boundaries' : '⚠︎ Outside the site boundary' }), ...h.map(c => {
       const go = el('button', { textContent: 'Select' });
       go.onclick = () => ctx.select(c.b.id);
-      return el('div', { className: 'row' }, el('span', { textContent: `${c.b.name}: ${fmtMm(c.past)} mm past it, ${num(c.area)} m² outside` }), go);
+      return el('div', { className: 'row' }, el('span', { textContent: `${c.b.name}: ${fmtMm(c.past)} mm past ${what}, ${num(c.area)} m² outside` }), go);
     }), el('small', { textContent: 'Move or reshape the building. Nothing is stopped; this only warns.' }));
-    const s = site(), k = JSON.stringify([s, sel]);
-    if (k === key) return;
+    const k = JSON.stringify([all, sel]);
+    if (k === key || (document.activeElement?.tagName === 'INPUT' && ctx.panel.contains(document.activeElement))) return; // not while a name is typed
     key = k;
     const btn = (t, title, f) => { const b = el('button', { textContent: t, title }); b.onclick = () => { b.blur(); f(); }; return b; };
-    if (!s) return ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'None yet. The red line of the site: take it from a line of the underlay, or draw it.' }),
-      el('p', {}, btn('Add site boundary', 'Click a line of the underlay to follow it round, or click the corners', ctx.draw)));
-    const dot = el('span', { className: 'dot' });
-    dot.style.background = LINE;
-    const row = el('tr', { className: 'pick' + (sel ? ' sel' : ''), title: 'Click to select it on the drawing' },
-      el('td', {}, dot, 'Site boundary', ...(s.pinned ? [el('span', { className: 'note', textContent: ' · pinned' })] : [])), el('td', { textContent: `${num(area(s.points))} m²` }));
-    row.onclick = () => choose(!sel);
-    ctx.panel.replaceChildren(el('table', { id: 'stab' }, row),
-      el('p', { className: 'note', textContent: `Perimeter ${fmtMm(perimeter(s.points))} mm, ${s.points.length} corners. To keep buildings back from it, use Setback from a line and click a side of the boundary.` }),
-      el('p', {}, btn('Redraw', 'Take it again from the underlay, or draw it again', ctx.draw), ' ', btn('Remove', 'Remove the site boundary', () => { sel = true; part = null; remove(); })));
+    const addB = btn(all.length ? 'Add another site' : 'Add site boundary', 'Click a line of the underlay to follow it round, or click the corners', ctx.draw);
+    if (!all.length) return ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'None yet. The red line of the site: take it from a line of the underlay, or draw it. A bid with several sites has one each.' }), el('p', {}, addB));
+    const rows = all.map(s => {
+      const dot = el('span', { className: 'dot' });
+      dot.style.background = LINE;
+      const name = el('input', { value: s.name, maxLength: 80, className: 'rn', title: 'Name' });
+      name.onclick = e => e.stopPropagation();
+      name.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Escape') name.value = s.name; name.blur(); } };
+      name.onchange = () => { const v = name.value.trim(); if (v && v !== s.name && !all.some(o => o.name === v)) ctx.change(() => { find(s.id).name = v; }); else { if (v !== s.name && v) ctx.toast('Another site has that name.'); name.value = s.name; } };
+      const x = el('button', { textContent: '×', className: 'x', title: 'Remove this site boundary' });
+      x.onclick = e => { e.stopPropagation(); x.blur(); removeId(s.id); };
+      const row = el('tr', { className: 'pick' + (s.id === sel ? ' sel' : ''), title: 'Click to select it on the drawing' },
+        el('td', {}, dot, name, ...(s.pinned ? [el('span', { className: 'note', textContent: ' · pinned' })] : [])), el('td', { textContent: `${num(area(s.points))} m²` }), el('td', {}, x));
+      row.onclick = () => choose(s.id === sel ? null : s.id);
+      return row;
+    });
+    const s = site();
+    ctx.panel.replaceChildren(el('table', { id: 'stab' }, ...rows),
+      el('p', { className: 'note', textContent: s ? `${s.name}: perimeter ${fmtMm(perimeter(s.points))} mm, ${s.points.length} corners.` : all.length > 1 ? `${all.length} sites, ${num(all.reduce((x, o) => x + area(o.points), 0))} m² in all. Each building counts in the site under most of its footprint.` : '' }),
+      el('p', {}, addB),
+      el('p', { className: 'note', textContent: 'To keep buildings back from a boundary, use Setback from a line and click a side of it.' }));
+    if (focus) { const i = [...ctx.panel.querySelectorAll('tr')][all.findIndex(o => o.id === focus)]?.querySelector('.rn'); focus = null; if (i) { i.focus(); i.select(); } }
   }
 
   return {
     under, draw, build3d, down, move, up, dbl, remove, set, follow, refresh, hits,
     get sel() { return sel; },
     get look() { return look; },
+    selected: site,
     clearLook() { if (look) { look = null; redraw(); } },
-    hover(m) { const h = drag ? hot : partAt(m); if (JSON.stringify(h) !== JSON.stringify(hot)) { hot = h; redraw(); } return h ? (h.k === 'corner' && sel ? 'grab' : 'side') : null; },
-    segs: () => (drag || !site() ? [] : edges(site().points)), // it catches while drawing
-    area: () => (site() ? area(site().points) : 0),
-    drop() { if (sel) { sel = false; part = null; key = ''; refresh(); redraw(); } },
+    hover(m) { const h = drag ? hot : partAt(m); if (JSON.stringify(h) !== JSON.stringify(hot)) { hot = h; redraw(); } return h ? (h.k === 'corner' ? 'grab' : 'side') : null; },
+    segs: () => list().filter(s => !(drag && s.id === sel)).flatMap(s => edges(s.points)), // they catch while drawing
+    area: () => list().reduce((x, s) => x + area(s.points), 0),
+    drop() { if (sel) { sel = null; part = null; key = ''; refresh(); redraw(); } },
     esc() {
       if (drag) { site().points = drag.was; drag = null; snap = null; refresh(); redraw(); return true; }
       if (part) { part = null; redraw(); return true; }
-      if (sel) { choose(false); return true; }
+      if (sel) { choose(null); return true; }
       return false;
     },
     hint() {
-      if (!sel) return null;
+      const s = site();
+      if (!s) return null;
       if (part) return 'Drag the corner. Delete removes it; Esc lets it go.';
-      return 'Site boundary: drag a corner or a side. Double-click a side to add a corner. Click a corner and press Delete to remove it; Delete alone removes the boundary.';
+      return `${s.name}: drag a corner or a side. Double-click a side to add a corner. Click a corner and press Delete to remove it; Delete alone removes this site boundary.`;
     },
   };
 }

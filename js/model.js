@@ -9,7 +9,7 @@
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 import { readNotes } from './notes.js';
 import { readRestricted } from './restrict.js';
-import { readSite } from './site.js';
+import { readSites } from './site.js';
 import { readContext } from './ctx.js';
 import { readTerrain, readTrees } from './terr.js';
 import { readSpaces } from './space.js';
@@ -370,8 +370,7 @@ export function readOption(text) {
     else delete o.project.location;
   }
   o.project.restricted = readRestricted(o.project.restricted);
-  const site = readSite(o.project.site);
-  if (site) o.project.site = site; else delete o.project.site;
+  { const s = readSites(o.project.sites, o.project.site); delete o.project.site; if (s.length) o.project.sites = s; else delete o.project.sites; } // site boundaries; an older file's one becomes Site A (site.js)
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
   if (o.project.terrain !== undefined) { const t = readTerrain(o.project.terrain); if (t) o.project.terrain = t; else delete o.project.terrain; } // terrain and trees from Forma (terr.js)

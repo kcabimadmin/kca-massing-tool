@@ -102,6 +102,8 @@ aside tr.pick { cursor: pointer; } aside tr.pick:hover { background: var(--hover
 #clear { display: flex; align-items: center; justify-content: space-between; } #clear label { display: flex; align-items: center; gap: 6px; } #clear input[type=checkbox] { width: auto; margin: 0; } #bclear { width: 84px; text-align: right; }
 #rtab { width: 100%; border-collapse: collapse; margin-bottom: 6px; } #rtab td { padding: 2px; text-align: left; } #rtab tr { cursor: pointer; } #rtab tr.on td { background: #dbeafe; }
 #rtab td:first-child { display: flex; align-items: center; } #rtab .rn { width: 140px; padding: 2px 4px; } #rtab td:nth-child(2) { white-space: nowrap; text-align: right; } #rtab .rd { width: 64px; text-align: right; padding: 2px 4px; } #rtab .x { padding: 0 7px; border: 0; color: var(--soft); }
+#stab { width: 100%; border-collapse: collapse; margin-bottom: 6px; } #stab td { padding: 2px; } #stab td:first-child { display: flex; align-items: center; } #stab .rn { width: 140px; padding: 2px 4px; } #stab td:nth-child(2) { white-space: nowrap; text-align: right; } #stab .x { padding: 0 7px; border: 0; color: var(--soft); }
+.stbl { width: 100%; border-collapse: collapse; margin-top: 8px; } .stbl th { font-weight: 500; color: var(--soft); text-align: right; padding: 2px; } .stbl th:first-child { text-align: left; } .stbl td { padding: 2px; text-align: right; white-space: nowrap; } .stbl td:first-child { text-align: left; }
 .dot.hatch { flex: none; border: 1px solid #4b5563; background: repeating-linear-gradient(135deg, #4b5563 0 1px, #e5e7eb 1px 4px); }
 .hit, #figs.bad .total td { color: #b91c1c; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }

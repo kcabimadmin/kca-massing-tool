@@ -839,7 +839,7 @@ GUIDE
 40
 1600
 1
-KCA_SITE_BOUNDARY  site boundary (one)          KCA_NO_BUILD  no-build areas (easements, tunnels, trees)          KCA_COURTYARD  courtyards, inside a volume
+KCA_SITE_BOUNDARY  site boundaries (each)        KCA_NO_BUILD  no-build areas (easements, tunnels, trees)          KCA_COURTYARD  courtyards, inside a volume
 0
 TEXT
 8

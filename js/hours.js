@@ -72,14 +72,14 @@ export function groundGrid(poly, size) {
 }
 // Figures: open ground and facades (vertical faces) with at least thr hours, by area; and per building
 export function summarise(cells, hours, thr, nb) {
-  const g = { a: 0, ok: 0 }, f = { a: 0, ok: 0, sum: 0 }, per = Array.from({ length: nb }, () => ({ a: 0, ok: 0, sum: 0 }));
+  const g = { a: 0, ok: 0 }, f = { a: 0, ok: 0, sum: 0 }, per = Array.from({ length: nb }, () => ({ a: 0, ok: 0, sum: 0 })), sites = [];
   cells.forEach((c, i) => {
     const h = hours[i], ok = h >= thr - 1e-9;
-    if (c.kind === 3 && c.site !== false) { g.a += c.area; if (ok) g.ok += c.area; } // site: false, ground of an open space outside the site
+    if (c.kind === 3 && c.site !== false) { g.a += c.area; if (ok) g.ok += c.area; if (c.site !== undefined) { const s = sites[c.site] ||= { a: 0, ok: 0 }; s.a += c.area; if (ok) s.ok += c.area; } } // site: false, ground of an open space outside every site; else the site it is in
     else if (c.kind === 0) for (const s of [f, per[c.obj]]) { s.a += c.area; s.sum += c.area * h; if (ok) s.ok += c.area; }
   });
   const pct = s => s.a ? s.ok / s.a * 100 : 0, mean = s => s.a ? s.sum / s.a : 0;
-  return { ground: { ...g, pct: pct(g) }, facades: { ...f, pct: pct(f), mean: mean(f) }, per: per.map(s => ({ ...s, pct: pct(s), mean: mean(s) })) };
+  return { ground: { ...g, pct: pct(g) }, facades: { ...f, pct: pct(f), mean: mean(f) }, per: per.map(s => ({ ...s, pct: pct(s), mean: mean(s) })), sites: Array.from(sites, s => (s ? { ...s, pct: pct(s) } : { a: 0, ok: 0, pct: 0 })) };
 }
 
 // ---------- in the page ----------
@@ -135,7 +135,7 @@ export function makeHours(view, opts) {
   }
 
   // --- the key of what was calculated: geometry, rules, site and location ---
-  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, o.project.site?.points, opts.location(),
+  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, (o.project.sites || []).map(q => q.points), opts.location(),
     (o.project.context || []).map(c => [c.points, c.base, c.h]), (o.project.spaces || []).map(s => [s.id, s.points])]); };
 
   // --- the calculation ---
@@ -183,16 +183,16 @@ export function makeHours(view, opts) {
           solids.push({ b: bi, tri: p });
         }
       });
-      const site = o.project.site?.points, spaces = (o.project.spaces || []).map(q => ({ id: q.id, name: q.name, poly: q.points.map(loc2) }));
-      const area = site ? site.map(loc2) : [[bb[0] - MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[3] + MARGIN], [bb[0] - MARGIN, bb[3] + MARGIN]].map(loc2);
-      const ground = groundCells([area, ...spaces.map(q => q.poly)], s.grid);
+      const sites = (o.project.sites || []).map(q => ({ name: q.name, poly: q.points.map(loc2) })), site = sites.length > 0, spaces = (o.project.spaces || []).map(q => ({ id: q.id, name: q.name, poly: q.points.map(loc2) }));
+      const areas = site ? sites.map(q => q.poly) : [[[bb[0] - MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[3] + MARGIN], [bb[0] - MARGIN, bb[3] + MARGIN]].map(loc2)];
+      const ground = groundCells([...areas, ...spaces.map(q => q.poly)], s.grid);
       if (ground.length > MAXPTS) throw new Error('The ground grid is too fine for this site: make the grid larger.');
       // context buildings near enough to shade what is tested: the buildings, the site and the open spaces
-      let reach = bb; for (const p of [area, ...spaces.map(q => q.poly)]) { const q = bounds(p); reach = [Math.min(reach[0], q[0] + org[0]), Math.min(reach[1], q[1] + org[1]), Math.max(reach[2], q[2] + org[0]), Math.max(reach[3], q[3] + org[1])]; }
+      let reach = bb; for (const p of [...areas, ...spaces.map(q => q.poly)]) { const q = bounds(p); reach = [Math.min(reach[0], q[0] + org[0]), Math.min(reach[1], q[1] + org[1]), Math.max(reach[2], q[2] + org[0]), Math.max(reach[3], q[3] + org[1])]; }
       const others = near(o.project.context || [], reach, REACH).map(c => { const g = opts.prism(c.points, c.base, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += c.base; return p; });
       const { cells, bvh, pts } = makeCells(solids, ground, z0, s.grid, s.grid, others);
       if (cells.length > MAXPTS) throw new Error(`${nf(cells.length)} points are too many: make the grid larger.`);
-      if (spaces.length) for (const c of cells) if (c.kind === 3 && !inside(c.c, area)) c.site = false;
+      if (site) for (const c of cells) if (c.kind === 3) { const i = areas.findIndex(p => inside(c.c, p)); c.site = i >= 0 ? i : false; } // the site each piece of open ground is in
       say(`Casting ${nf(cells.length * suns.length)} rays…`);
       const counts = await cast(bvh, pts, suns.map(x => x.vec), f => say(`Casting rays… ${Math.round(f * 100)} %`));
       const hours = Float32Array.from(counts, c => c / STEP);
@@ -206,7 +206,7 @@ export function makeHours(view, opts) {
         before = new Float32Array(cells.length).fill(suns.length / STEP); idx.forEach((i, k) => { before[i] = c0[k] / STEP; });
       }
       const zn = zoneName(loc.zone, s.month, s.day, 12);
-      res = { cells, hours, before, spaces, nctx: others.length, org, site: !!site, key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
+      res = { cells, hours, before, spaces, nctx: others.length, org, site, sites: sites.map(q => q.name), key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
         max: Math.max(1, Math.ceil(suns.length / STEP)), secs: (performance.now() - t0) / 1000,
         label: `${s.day} ${MONTHS[s.month - 1]}, ${String(s.h0).padStart(2, '0')}:00–${String(s.h1).padStart(2, '0')}:00 ${zn}` };
       mesh?.geometry.dispose(); mesh?.material.dispose(); mesh = null; stale = key() !== k0; failed = null; if (!quiet) shown = true; // Auto keeps the drawing as it was: colours only when asked // the option may have changed while it ran
@@ -228,14 +228,16 @@ export function makeHours(view, opts) {
     const t = res.p.thr, f = summarise(res.cells, res.hours, t, res.names.length), h = `${nf(t, t % 1 ? 2 : 0)} h`;
     const head = el('p', { className: 'note' }, stale ? el('b', { className: 'warnt', textContent: 'Out of date: the option changed after this calculation. ' }) : '', `${res.label} · ${nf(res.cells.length)} points · ${nf(res.secs, 1)} s`);
     const big = el('div', { className: 'homes' });
-    if (res.site) big.append(el('div', { title: 'Open ground inside the site boundary, outside the buildings' }, el('b', { textContent: `${nf(f.ground.pct)} %` }), `open space ≥ ${h}`, el('small', { className: f.ground.pct >= 50 ? 'okt' : 'warnt', textContent: f.ground.pct >= 50 ? ' at least half' : ' less than half' })));
+    if (res.site) big.append(el('div', { title: res.sites?.length > 1 ? 'Open ground inside the site boundaries, outside the buildings: all sites together' : 'Open ground inside the site boundary, outside the buildings' }, el('b', { textContent: `${nf(f.ground.pct)} %` }), `open space ≥ ${h}`, el('small', { className: f.ground.pct >= 50 ? 'okt' : 'warnt', textContent: f.ground.pct >= 50 ? ' at least half' : ' less than half' })));
+    const perSite = res.sites?.length > 1 ? [el('table', { id: 'hsites', className: 'stbl', title: 'BRE 209: at least half of each open space should get 2 hours of sun on 21 March' }, el('tr', {}, ...['Site', `Open space ≥ ${h}`, ''].map(x => el('th', { textContent: x }))),
+      ...res.sites.map((n, i) => { const x = f.sites[i] || { a: 0, pct: 0 }; return el('tr', {}, el('td', { textContent: n }), el('td', { textContent: x.a ? `${nf(x.pct)} %` : '–' }), el('td', { className: x.pct >= 50 ? 'okt' : 'warnt', textContent: x.a ? (x.pct >= 50 ? 'at least half' : 'less than half') : 'no open ground' })); }))] : [];
     big.append(el('div', {}, el('b', { textContent: `${nf(f.facades.pct)} %` }), `facades ≥ ${h}`), el('div', {}, el('b', { textContent: nf(f.facades.mean, 1) }), 'mean hours, facades'));
     const sp = res.spaces.length ? spaceFigures(res.cells, res.hours, res.before, res.spaces.map(q => q.poly), t) : [], bad = sp.filter(x => !verdict(x.pct, x.before).ok).length;
     const tog = el('button', { textContent: shown ? 'Hide colours' : 'Show colours', disabled: stale }), clr = el('button', { textContent: 'Clear' });
     tog.onclick = () => { shown = !shown; results(); show(); };
     clr.onclick = () => { res = null; mesh = null; s.auto = false; put(); keep(); results(); show(); opts.changed?.(); };
     const bre = res.p.month === 3 && res.p.day === 21 && res.p.h0 === 0 && res.p.h1 === 24 && res.p.thr === 2;
-    out.replaceChildren(head, big,
+    out.replaceChildren(head, big, ...perSite,
       ...(sp.length ? [el('p', { className: 'note' }, el('b', { className: bad ? 'warnt' : 'okt', textContent: bad ? `${bad} of ${sp.length} open spaces below the BRE test. ` : `All ${sp.length} open spaces pass. ` }), bre ? 'See Open spaces.' : 'See Open spaces; the BRE test is on 21 March, 0 to 24 h, target 2 h.')] : []),
       el('p', { className: 'note', textContent: 'Per building: the ☀ columns in Buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
       el('p', { className: 'note', textContent: (res.site ? '' : 'Draw the site boundary to get the open space figure; the colours on the ground reach 30 m round the buildings. ') + 'Facades are the vertical faces; faces against another volume are grey and not counted. '
