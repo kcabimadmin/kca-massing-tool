@@ -372,6 +372,7 @@ export function readOption(text) {
   const site = readSite(o.project.site);
   if (site) o.project.site = site; else delete o.project.site;
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
+  if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
   if (o.project.spaces !== undefined) o.project.spaces = readSpaces(o.project.spaces); // open spaces for the sun test (space.js)
   const origin = readOrigin(o.project.origin); // export origin { e, n }, real metres (orig.js)
   if (origin) o.project.origin = origin; else delete o.project.origin;

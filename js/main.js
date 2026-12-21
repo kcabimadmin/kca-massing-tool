@@ -1,11 +1,11 @@
 import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
-import { area, bounds, joinBounds, clean, dist, inside, within, overlap, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit, TOL } from './geom.js';
+import { area, bounds, joinBounds, clean, dist, inside, innerPoint, within, overlap, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit, TOL } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
 import { makeSite, GAP } from './site.js';
-import { makeContext } from './ctx.js';
+import { makeContext, readContext } from './ctx.js';
 import { makeSpaces } from './space.js';
 import { makeShade } from './shade.js';
 import { makePin } from './pin.js';
@@ -18,6 +18,7 @@ import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
+import { readForma } from './forma.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -1825,6 +1826,27 @@ $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
 $('impdxf').onclick = () => $('fimp').click();
 $('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) loadDxf(f, true); };
+// Context buildings from a Forma export (the zip as it comes), in place of those from Forma before. The ground
+// level is read from Forma's terrain at the site (opt.project.ground, m AOD), for when there is terrain.
+$('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
+$('fforma').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  toast('Reading the Forma export…', 20000);
+  try {
+    const sp = opt.project.site?.points, bs = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)).flat();
+    const at = sp ? innerPoint(sp) : bs.length ? (b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])(bounds(bs)) : null;
+    const r = await readForma(await f.arrayBuffer(), at);
+    const keep = sp ? r.buildings.filter(c => !inside(innerPoint(c.points), sp)) : r.buildings, gone = r.buildings.length - keep.length;
+    if (!keep.length) return toast('There are no buildings in this Forma export.', 8000);
+    // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
+    const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));
+    change(() => { opt.project.context = list; opt.project.ground = r.ground; });
+    const got = list.length, n = x => x.toLocaleString('en-GB');
+    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
+      + (gone ? ` ${n(gone)} inside the site boundary left out, as demolished.` : sp ? '' : ' Draw the site boundary first to leave out the buildings on the site.')
+      + (got < keep.length ? ` ${n(keep.length - got)} with a faulty outline left out.` : ''), 12000);
+  } catch (x) { toast(x.message, 9000); }
+};
 $('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadFiles(f); };
 // DXF files are underlays; images and PDFs go under the plan to trace over
 async function loadFiles(f) {

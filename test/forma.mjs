@@ -1,0 +1,96 @@
+// node test/forma.mjs   Context from a Forma export (js/forma.js): the zip, the coordinates and the buildings.
+import assert from 'node:assert/strict';
+import { unzip, readMe, utmToBng, placer, outline, readObj, heightAt, readForma } from '../js/forma.js';
+import { zip } from '../js/zip.js';
+
+let n = 0;
+const test = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
+const near = (a, b, t) => assert.ok(Math.abs(a - b) <= t, `${a} is not ${b}`);
+const enc = new TextEncoder();
+// As Forma's README for Perivale (21/12/2026)
+const README = 'Export\n\nThe coordinates are in the coordinate reference system UTM zone 30N (EPSG:32630).\nThe coordinates are in reference to the point X: 685564.9998609619, Y: 5712936.170556044.\n';
+// A small OBJ as Forma writes it: a terrain of two triangles, a 10 x 20 m building 6 m high and a tree
+const OBJ = `g terrain:pro_x:t-geometry_0-0
+v -100 20 -100
+v 100 30 -100
+v -100 10 100
+v 100 20 100
+f 1 3 2
+f 2 3 4
+g basic:pro_x:aaa+0123abcd-1111-2222-3333-444455556666:1-0123abcd-1111-2222-3333-444455556666-0
+v 0 22 0
+v 10 22 0
+v 10 22 -20
+v 0 22 -20
+v 0 16 0
+v 10 16 0
+v 10 16 -20
+v 0 16 -20
+f 5 6 7
+f 5 7 8
+f 9 11 10
+f 9 12 11
+f 5 9 10
+f 5 10 6
+g integrate:pro_x:t:1-Tree3DMesh-0
+v 50 30 50
+v 51 30 50
+v 50 35 50
+f 13 14 15
+`;
+
+await test('the zip, stored', async () => {
+  const z = zip([{ path: 'README.txt', data: enc.encode(README) }, { path: 'Proposal 1.obj', data: enc.encode(OBJ) }]);
+  const f = await unzip(await z.arrayBuffer());
+  assert.deepEqual(f.map(x => x.name), ['README.txt', 'Proposal 1.obj']);
+  assert.equal(new TextDecoder().decode(f[1].data), OBJ);
+});
+
+await test('the README: zone and reference point', async () => {
+  assert.deepEqual(readMe(README), { zone: 30, north: true, x0: 685564.9998609619, y0: 5712936.170556044 });
+  assert.equal(readMe('nothing here'), null);
+});
+
+await test('UTM 30N to British National Grid, as pyproj (EPSG:32630 to 27700)', async () => {
+  const [e, n] = utmToBng(685564.9998609619, 5712936.170556044, 30);
+  near(e, 516319.994, 0.01); near(n, 183339.590, 0.01);
+  const [e2, n2] = utmToBng(686564.9998609619, 5712936.170556044, 30);
+  near(e2, 517319.672, 0.01); near(n2, 183325.916, 0.01);
+  // the quick placement agrees with the full one 1 km away to a few millimetres
+  const p = placer(readMe(README)), q = p(1000, -1000), r = utmToBng(686564.9998609619, 5713936.170556044, 30);
+  near(q[0], r[0], 5e-3); near(q[1], r[1], 5e-3);
+});
+
+await test('outline of flat triangles: sides used once, anticlockwise, no points in line', async () => {
+  const o = outline([[[0, 0], [10, 0], [10, 10]], [[0, 0], [10, 10], [0, 10]], [[10, 0], [20, 0], [20, 10]], [[10, 0], [20, 10], [10, 10]]]);
+  assert.equal(o.length, 4);
+  const s = o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
+  assert.ok(s > 0); near(s / 2, 200, 1e-9);
+});
+
+await test('the OBJ: buildings as prisms, the terrain kept for the ground level, trees left out', async () => {
+  const { buildings, ground } = readObj(OBJ);
+  assert.equal(buildings.length, 1);
+  const b = buildings[0];
+  assert.equal(b.fid, '0123abcd-1111-2222-3333-444455556666');
+  assert.equal(b.base, 16); assert.equal(b.top, 22); assert.equal(b.points.length, 4);
+  near(heightAt(ground, 0, 0), 20, 1e-9); near(heightAt(ground, 100, -100), 30, 1e-9); assert.equal(heightAt(ground, 500, 0), null);
+});
+
+await test('all of it: BNG points, standing on the ground with their own height', async () => {
+  const z = zip([{ path: 'README.txt', data: enc.encode(README) }, { path: 'Proposal 1.obj', data: enc.encode(OBJ) }]);
+  const r = await readForma(await z.arrayBuffer());
+  assert.equal(r.ground, 20); assert.equal(r.buildings.length, 1);
+  const b = r.buildings[0];
+  assert.equal(b.base, 0); assert.equal(b.h, 6); assert.equal(b.aod, 16); assert.equal(b.src, 'forma');
+  const xs = b.points.map(p => p[0]), ys = b.points.map(p => p[1]);
+  near(Math.max(...xs) - Math.min(...xs), 10.3, 0.4); near(Math.max(...ys) - Math.min(...ys), 20.1, 0.4); // turned about 0.8° from UTM
+  near(Math.min(...xs), 516319.99, 0.5); near(Math.min(...ys), 183339.45, 0.5);
+  // the ground level at a point given in BNG
+  const r2 = await readForma(await z.arrayBuffer(), utmToBng(685564.9998609619 + 50, 5712936.170556044 + 50, 30));
+  near(r2.ground, 25, 0.02); // the terrain is the plane 20 + x / 20 - z / 20
+  await assert.rejects(readForma(await zip([{ path: 'x.obj', data: enc.encode(OBJ) }]).arrayBuffer()), /README/);
+  await assert.rejects(readForma(await zip([{ path: 'README.txt', data: enc.encode(README) }]).arrayBuffer()), /no OBJ/);
+});
+
+console.log(`\n${n} tests passed`);
