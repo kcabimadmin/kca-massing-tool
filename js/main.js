@@ -1828,7 +1828,8 @@ $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
 const mview = makeModelView({ view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }); // step: the contour interval picked under Context (terr.js)
 view.model = mview;
-const modelOn = v => { mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
+let sunByModel = false; // Model view is lit by the real sun: it turns Sun on, and off again if it did
+const modelOn = v => { if (v && !sun.on) { $('sun').click(); sunByModel = true; } else if (!v && sunByModel) { if (sun.on) $('sun').click(); sunByModel = false; } mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
 const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
 for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
 $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };

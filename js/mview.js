@@ -11,6 +11,7 @@ import { terrainAt } from './terr.js';
 
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
+const STILL = [[0.35, 0.2, 0.91], [-0.3, -0.25, 0.92]]; // the two sky lights of the steady render
 const LONG = 4000; // pixels on the long side of the PNG
 // The woods for the three parts of the model: photographs of real sheets, made seamless (tex/); tile: the size of
 // one photograph on the model, as a share of the plinth, so the grain reads at model scale
@@ -272,7 +273,7 @@ export function makeModelView(ctx) {
     l.shadow.normalBias = 2 * R / mapSize * 1.5;
     l.target.updateMatrixWorld(); l.updateMatrixWorld();
   }
-  function keyDir() { // towards the key light: the sun when it is on, else from the far left, as in a model photograph
+  function keyDir() { // towards the key light: the real sun (Model view turns Sun on); with no location or the sun down, from the far left
     if (view.sunVec) return new T.Vector3(...view.sunVec).normalize();
     const f = view.cam.getWorldDirection(new T.Vector3()); f.z = 0;
     if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
@@ -296,7 +297,7 @@ export function makeModelView(ctx) {
     if (i === 0) sky = skySet(2 * total);
     const kd = keyDir(), j = new T.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(i ? 0.09 : 0); // the key light's size: about 3°
     fit(key1, kd.add(j).normalize(), 4096);
-    skyL.forEach((l, k) => fit(l, sky[(2 * i + k) % sky.length], 2048));
+    skyL.forEach((l, k) => fit(l, i ? sky[(2 * i + k) % sky.length] : new T.Vector3(...STILL[k]).normalize(), 2048)); // the first render, shown while the view moves, always the same
     const jx = i ? Math.random() - 0.5 : 0, jy = i ? Math.random() - 0.5 : 0; // a fraction of a pixel, so the edges are smooth
     cam.setViewOffset(t.w, t.h, jx, jy, t.w, t.h);
     r.setRenderTarget(t.pass); r.render(scene, cam);
@@ -307,22 +308,28 @@ export function makeModelView(ctx) {
   }
   function present(src, to = null) { show.uniforms.a.value = src.texture; quad.material = show; r.setRenderTarget(to); r.render(quadScene, quadCam); }
 
-  // Called by the view instead of its own 3D drawing
+  // Called by the view instead of its own 3D drawing. While the view moves it shows one steady render; once it
+  // has been still for a moment the soft shadows build up, and they are shown only when they no longer flicker.
+  // A redraw that changes nothing (the mouse moving over the drawing) keeps what has been built up.
+  let sig = '', still = 0, shown = null;
   function render() {
     build();
     const s = r.getDrawingBufferSize(new T.Vector2()), w = s.x, h = s.y;
-    if (targets.w !== w || targets.h !== h) { drop(targets); Object.assign(targets, makeTargets(w, h)); }
-    n = 0;
+    if (targets.w !== w || targets.h !== h) { drop(targets); Object.assign(targets, makeTargets(w, h)); sig = ''; }
     view.cam.updateMatrixWorld(); view.scene.updateMatrixWorld(); // the volumes are still picked with the mouse
-    present(pass(targets, n++, view.cam, LIVE));
-    r.setRenderTarget(null);
+    const now = JSON.stringify([key, w, h, view.sunVec, view.cam.matrixWorld.elements, view.cam.projectionMatrix.elements]);
+    if (now === sig && shown) { present(shown); r.setRenderTarget(null); return; }
+    sig = now; n = 0; still = performance.now();
+    shown = pass(targets, n++, view.cam, LIVE);
+    present(shown); r.setRenderTarget(null);
     if (!ticking) { ticking = true; requestAnimationFrame(tick); }
   }
   function tick() {
     if (!on || view.mode !== '3d' || busy || n >= LIVE) { ticking = false; return; }
+    if (performance.now() - still < 180) return requestAnimationFrame(tick); // still moving
     let src = null;
     for (let k = 0; k < 2 && n < LIVE; k++) src = pass(targets, n++, view.cam, LIVE);
-    present(src); r.setRenderTarget(null);
+    if (n >= 8) { shown = src; present(src); r.setRenderTarget(null); } // a few renders first, so it does not flicker
     requestAnimationFrame(tick);
   }
 
