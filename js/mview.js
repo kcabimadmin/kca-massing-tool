@@ -239,7 +239,7 @@ export function makeModelView(ctx) {
     // The site boundaries, engraved in the ground as by a laser: the site reads as a piece that lifts out
     const sites = [...(Array.isArray(p.sites) ? p.sites : []), ...(p.site ? [p.site] : [])].filter(x => x?.points?.length > 2);
     if (sites.length) {
-      const top = (u, v) => S.at(u, v), wid = Math.max(0.3, span * 0.0025), lp = [];
+      const top = (u, v) => S.at(u, v), wid = Math.max(0.18, span * 0.0015), lp = [];
       for (const x of sites) for (const q of groove(x.points.map(r => toLocal(P, r)), top, wid)) { const w = loc(toReal(P, q)); lp.push(w[0], w[1], q[2] + 0.04); }
       const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(lp, 3)); lg.computeVertexNormals();
       const m = new T.Mesh(lg, mat.laser); m.receiveShadow = true; scene.add(m);
