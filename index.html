@@ -91,10 +91,12 @@
   <aside>
     <section><h2>Figures</h2><div id="figs"></div></section>
     <section id="hbox"><h2>Sun hours</h2><div id="hours"></div></section>
+    <section id="obox"><h2>Open spaces</h2><div id="olist"></div></section>
     <section id="selbox"><h2 id="selh">Selected building</h2><div id="sel"></div></section>
     <section><h2>Buildings</h2><div id="list"></div></section>
     <section id="sbox"><h2>Site boundary</h2><div id="slist"></div></section>
     <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
+    <section id="cbox"><h2>Context buildings</h2><div id="clist"></div></section>
     <section id="ibox" hidden><h2>Import checks</h2><div id="ilist"></div></section>
     <section><h2>Underlays</h2><div id="pics"></div><div id="unders"></div><p class="note">Import DXF builds the masses from a DXF drawn to the KCA layers: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
   </aside>
@@ -209,6 +211,14 @@
   <ul>
     <li>London projects use GEA, GIA and NIA; GFA is not used.</li>
     <li>The GIA and NIA shares in Settings are starting values from 777, still to be checked for London.</li>
+  </ul>
+  <h3>Sun and daylight</h3>
+  <ul>
+    <li>The sun checks follow BRE 209 (UK guidance), not the NSW Apartment Design Guide.</li>
+    <li>Open spaces: add each garden, park or playing field under Open spaces, then run Sun hours on 21 March, 0 to 24 h, target 2 h. BRE: at least half of each one should get 2 hours of sun; an existing one that falls short should keep at least 0.8 of the area it had before.</li>
+    <li>Context buildings cast shade. From the OpenStreetMap plan (layer CTX-BUILDINGS) they all get one height, as OpenStreetMap has none; from Forma they bring the Overture heights. Check the heights of the nearest neighbours.</li>
+    <li>Shadow study: open Sheet, place it, then Shadow study. Nine plans: 21 March, 21 June and 21 December at 09:00, 12:00 and 15:00, local clock.</li>
+    <li>Not covered yet: VSC and APSH on neighbouring windows, and daylight inside the homes. For planning these need a BRE daylight and sunlight report by a specialist.</li>
   </ul>
   <menu><button class="main">Close</button></menu>
 </form></dialog>

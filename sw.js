@@ -8,6 +8,7 @@ FILES.push('js/imp.js', 'js/pic.js'); // lib/pdf*.mjs is kept once a PDF is load
 FILES.push('js/site.js');
 FILES.push('js/cube.js', 'css/cube.css');
 FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js', 'js/hours.js', 'js/sunw.js');
+FILES.push('js/ctx.js', 'js/space.js');
 FILES.push('js/sheet.js', 'js/pdf.js', 'css/sheet.css');
 FILES.push('js/orig.js', 'js/exp.js', 'js/expui.js', 'js/zip.js', 'js/rhino.js', 'js/rhinow.js', 'lib/clip.js'); // the Rhino library (lib/rhino3dm.*, 4 MB) is kept once used
 

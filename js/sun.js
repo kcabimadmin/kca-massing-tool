@@ -57,7 +57,7 @@ export function makeSun(view, opts) {
     const p = sunAt(l, s.month, s.day, s.hour), up = p.altitude > 0;
     view.setSun(up ? p.vec : null);
     $('sclock').textContent = `${clock(s.hour)} ${zoneName(l.zone, s.month, s.day, s.hour)}`;
-    $('snote').textContent = !d ? 'No sun on this day.' : !up ? 'The sun is down.' : view.mode !== '3d' ? 'Shadows show in 3D.' : `Sun ${Math.round(p.altitude)}° high, from ${Math.round(p.azimuth)}°`;
+    $('snote').textContent = !d ? 'No sun on this day.' : !up ? 'The sun is down.' : `${view.mode !== '3d' ? 'Shadows on the ground. ' : ''}Sun ${Math.round(p.altitude)}° high, from ${Math.round(p.azimuth)}°`;
     keep();
   }
   function stop() { if (playing) { cancelAnimationFrame(playing); playing = 0; } $('splay').textContent = '▶'; }

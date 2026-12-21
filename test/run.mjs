@@ -18,6 +18,8 @@ import * as SH from '../js/sheet.js';
 import { PdfPage, colour, textWidth } from '../js/pdf.js';
 import * as OR from '../js/orig.js';
 import * as XP from '../js/exp.js';
+import * as CX from '../js/ctx.js';
+import * as OS from '../js/space.js';
 
 let n = 0;
 const sum = z => z.reduce((s, p) => s + G.area(p), 0);
@@ -466,6 +468,40 @@ test('sun hours', () => {
   const f = HO.summarise(cells, hours, 2, 3);
   assert.ok(f.ground.a > 0 && f.ground.pct > 50 && f.ground.pct <= 100 && HO.summarise(cells, hours, 6, 3).ground.pct < 100); near(f.facades.a, f.per[0].a + f.per[1].a + f.per[2].a, 1e-6);
   near(f.per[1].a, 2 * (10 + 10) * 6, 1); // the facades of the low block, 480 m²
+});
+test('open spaces and context buildings: the BRE test with and without the proposal', () => {
+  const box = (x0, y0, x1, y1, z0, z1) => {
+    const v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+    const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    return Float32Array.from(f.flatMap(t => t.flatMap(i => v[i])));
+  };
+  // a 60 m slab (the proposal) south of a 20 x 10 m garden; a 15 m neighbour (context) to its east
+  const tower = box(-40, -12, 60, -2, 0, 60), ctx = box(22, 0, 32, 10, 0, 15), garden = [[0, 0], [20, 0], [20, 10], [0, 10]];
+  const ground = HO.groundCells([garden, [[-10, -40], [40, -40], [40, -15], [-10, -15]]], 1);
+  assert.ok(ground.every(q => Math.abs((q[0] - 0.5) % 1) < 1e-9)); // one grid, lined up on the origin
+  const { cells, bvh, pts } = HO.makeCells([{ b: 0, tri: tower }], ground, 0, 2, 1, [ctx]);
+  assert.ok(!cells.some(c => c.obj === -1 && c.kind !== 3) && !cells.some(c => c.kind === 3 && c.c[0] > 22 && c.c[0] < 32 && c.c[1] > 0 && c.c[1] < 10)); // context: not divided, no ground under it
+  const suns = SP.sunVectors({ lat: 51.52, lon: -0.33, north: 0, tz: 0 }, 3, 21, 0, 24, HO.STEP), vec = suns.map(s => s.vec);
+  const hours = Float32Array.from(SP.castAll(bvh, pts, vec), c => c / HO.STEP);
+  const p0 = Float32Array.from(pts); const alone = Float32Array.from(SP.castAll(SP.buildBVH(ctx), p0, vec), c => c / HO.STEP);
+  const [g] = HO.spaceFigures(cells, hours, alone, [garden], 2);
+  near(g.a, 200, 1e-6); assert.ok(g.before > 90 && g.before <= 100, `before ${g.before}`); assert.ok(g.pct < g.before - 20, `after ${g.pct}`); // the slab takes the March sun off a good part of it
+  near(HO.spaceFigures(cells, hours, null, [garden], 2)[0].before, 100); // nothing else shades it
+  assert.ok(OS.verdict(55, 100).ok && OS.verdict(40, 48).ok && !OS.verdict(30, 48).ok); // half, or 0.8 of before
+  const f = HO.summarise(cells.map(c => (c.kind === 3 && c.c[1] > -1 ? { ...c, site: false } : c)), hours, 2, 1);
+  assert.ok(f.ground.a > 0 && Math.abs(f.ground.a - 50 * 25) < 1e-6); // the site figure leaves out an open space outside the site
+  // context from a layer of an underlay: closed outlines, small ones and the ones on the site left out
+  const u = { segs: [], segLayer: [], segEnt: [], entClosed: [] };
+  const put = (e, p, closed) => { for (let i = 0; i < p.length - (closed ? 0 : 1); i++) { const a = p[i], b = p[(i + 1) % p.length]; u.segs.push(a[0], a[1], b[0], b[1]); u.segLayer.push(0); u.segEnt.push(e); } u.entClosed[e] = closed; };
+  put(0, rect(E, N, 10, 10), true); put(1, rect(E + 50, N, 1, 1), true); put(2, rect(E + 100, N, 10, 10), true); put(3, [[E, N + 50], [E + 10, N + 50], [E + 10, N + 60]], false);
+  const r = CX.fromLayer(u, 0, 9, rect(E + 95, N - 5, 20, 20));
+  assert.equal(r.list.length, 1); assert.equal(r.small, 1); assert.equal(r.demolished, 1); assert.equal(r.open, 1); near(r.list[0].h, 9);
+  assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 150).length, 0); assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 250).length, 1);
+  // they are kept in the option file; what cannot be read is left out
+  const o = M.newOption(); o.project.context = [...r.list, { id: 'bad', points: [[0, 0]], h: 5 }]; o.project.spaces = [{ id: 's1', name: ' Sports ground ', points: rect(E, N, 50, 40) }, { id: 's2', name: '', points: rect(E, N, 5, 5) }];
+  const back = M.readOption(JSON.stringify(o)).project;
+  assert.equal(back.context.length, 1); assert.equal(back.context[0].src, 'osm'); assert.equal(back.spaces.length, 1); assert.equal(back.spaces[0].name, 'Sports ground');
+  assert.equal(OS.nextName(back.spaces), 'Open space 1');
 });
 test('export: origin, volumes and files', () => {
   const R = (x, y, w, h) => rect(E + x, N + y, w, h), o = M.newOption(); o.name = 'OP01 Test';

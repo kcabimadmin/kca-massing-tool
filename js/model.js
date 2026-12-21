@@ -10,6 +10,8 @@ import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedAr
 import { readNotes } from './notes.js';
 import { readRestricted } from './restrict.js';
 import { readSite } from './site.js';
+import { readContext } from './ctx.js';
+import { readSpaces } from './space.js';
 import { readOrigin } from './orig.js';
 
 export const FORMAT = 'kca-massing-option';
@@ -369,6 +371,8 @@ export function readOption(text) {
   o.project.restricted = readRestricted(o.project.restricted);
   const site = readSite(o.project.site);
   if (site) o.project.site = site; else delete o.project.site;
+  if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
+  if (o.project.spaces !== undefined) o.project.spaces = readSpaces(o.project.spaces); // open spaces for the sun test (space.js)
   const origin = readOrigin(o.project.origin); // export origin { e, n }, real metres (orig.js)
   if (origin) o.project.origin = origin; else delete o.project.origin;
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));

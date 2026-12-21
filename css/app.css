@@ -135,3 +135,5 @@ kbd { border: 1px solid #b8c0ca; border-radius: 3px; padding: 0 4px; font: inher
 #ilist li { padding: 4px 6px; border-radius: 4px; cursor: pointer; } #ilist li:hover { background: var(--hover); } #ilist li.sel { background: #e3ebfb; }
 #ilist li.bad { color: #b91c1c; } #ilist li.ok { color: var(--soft); }
 #pics .row input[type=range] { width: 90px; } #pics input.ang { width: 56px; text-align: right; } #pics .row { flex-wrap: wrap; gap: 6px; }
+#otab { width: 100%; border-collapse: collapse; margin-bottom: 6px; } #otab th { font-weight: 500; color: var(--soft); text-align: right; padding: 2px; } #otab th:first-child { text-align: left; } #otab td { padding: 2px; text-align: right; white-space: nowrap; } #otab tr.pick { cursor: pointer; } #otab tr.sel td { background: #dbeafe; } #otab .rn { width: 130px; padding: 2px 4px; text-align: left; } #otab .x { padding: 0 7px; border: 0; color: var(--soft); }
+#clist select { max-width: 100%; }

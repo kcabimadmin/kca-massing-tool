@@ -171,6 +171,7 @@ export function makeSheet(ctx) {
     btn('Fit', 'Centre the sheet on the buildings at the largest scale that fits', () => set(s => { refit(s); })),
     el('label', { title: 'Areas by use and homes, above the title block' }, table, ' Areas'),
     btn('Title block…', 'Project, drawing title, number, revision and who drew it', () => openTitles()),
+    btn('Shadow study', 'A PDF of nine plans of this sheet with the shadows on the ground: 21 March, 21 June and 21 December at 09:00, 12:00 and 15:00', () => exportStudy()),
     btn('Export PDF', 'A vector PDF of the sheet at its scale; print it at 100 % (actual size)', () => exportPdf(), 'main'),
     btn('×', 'Close the sheet', () => show(false), 'x'));
   ctx.stage.append(bar);
@@ -367,17 +368,51 @@ export function makeSheet(ctx) {
     page.restore();
     furniture(page, s, L, info(s));
     const o = opt(), name = `${(o.name || 'Option').replace(/[\\/:*?"<>|]/g, '-').trim()} - ${s.title.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Sheet'} - ${s.size} 1-${s.scale}.pdf`;
+    await save(page, name, `${o.name} - ${s.title || 'Sheet'}`, s, s.scale);
+  }
+  // Shadow study: the area of the sheet, nine times smaller, with the shadows on the ground at three times
+  // of three days. The usual set for a planning report in London; the clock is local (GMT, or BST in June).
+  async function exportStudy() {
+    if (view.mode !== 'plan') ctx.plan();
+    const s = sheet();
+    if (!s) return;
+    if (!ctx.sunAt(3, 21, 12)) return ctx.toast('Set the project location in Settings first: the sun needs to know where the site is.', 6000);
+    ctx.drop();
+    const L = layout(s, 0), page = new PdfPage(L.W, L.H), [x0, y0, x1, y1] = L.inner, gap = 4 * L.k;
+    const beside = [x0, y0, L.block[0] - gap, y1], above = [x0, y0, x1, L.block[1] - gap], ar = r => (r[2] - r[0]) * (r[3] - r[1]);
+    const A = ar(beside) >= ar(above) ? beside : above, cw = (A[2] - A[0]) / 3, ch = (A[3] - A[1] - 8 * L.k) / 3, cap = 5 * L.k;
+    const need = s.scale * Math.max((A[2] - A[0]) / cw, (A[3] - A[1]) / (ch - cap)), cs = SCALES.find(v => v >= need * 0.999) ?? Math.ceil(need / 1000) * 1000;
+    const c = toWorld(s, L, [(A[0] + A[2]) / 2, (A[1] + A[3]) / 2]), days = [[3, 21, 'March'], [6, 21, 'June'], [12, 21, 'December']], times = [9, 12, 15];
+    let loc = null;
+    days.forEach(([m, d, month], r) => times.forEach((h, k) => {
+      const sun = ctx.sunAt(m, d, h), bx = A[0] + k * cw, by = A[1] + r * ch, w = cw - 2 * L.k, hh = ch - cap - 2 * L.k; loc = sun.loc;
+      page.save(); page.beginPath(); page.rect(bx, by + cap, w, hh); page.clip(); page.beginPath();
+      page.transform(1 / PX, 0, 0, 1 / PX, bx, by + cap);
+      view.studySun = sun.alt > 0 ? sun.vec : null;
+      try { plan(page, { ...s, scale: cs, c }, { W: w, H: hh }); } finally { delete view.studySun; view.draw(); }
+      page.restore();
+      page.strokeStyle = INK; page.lineWidth = 0.25; page.strokeRect(bx, by + cap, w, hh);
+      write(page, `${d} ${month}, ${String(h).padStart(2, '0')}:00 ${sun.zone}`, bx, by + cap - 1.4 * L.k, 3 * L.k, { bold: true });
+      write(page, sun.alt > 0 ? `Sun ${Math.round(sun.alt)}° high` : 'Sun down', bx + w, by + cap - 1.4 * L.k, 2.2 * L.k, { align: 'right', colour: GREY });
+    }));
+    write(page, `Shadows on the ground of the buildings drawn and the context buildings, local clock, at ${loc.lat.toFixed(3)}°, ${loc.lon.toFixed(3)}°. Context heights are estimates until checked. Shade on roofs and facades is not shown.`, A[0], A[3] - 1 * L.k, 2 * L.k, { colour: GREY, w: A[2] - A[0] });
+    const t = { ...s, scale: cs, table: false };
+    furniture(page, t, L, { ...info(t), title: 'Shadow study', table: null });
+    const o = opt(), name = `${(o.name || 'Option').replace(/[\\/:*?"<>|]/g, '-').trim()} - Shadow study - ${s.size}.pdf`;
+    await save(page, name, `${o.name} - Shadow study`, s, cs);
+  }
+  async function save(page, name, title, s, scale) {
     let bytes;
-    try { bytes = await page.bytes(`${o.name} - ${s.title || 'Sheet'}`); } catch (e) { return ctx.toast(`The PDF could not be made: ${e.message}`, 8000); }
+    try { bytes = await page.bytes(title); } catch (e) { return ctx.toast(`The PDF could not be made: ${e.message}`, 8000); }
     try {
       if (window.showSaveFilePicker) {
         const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
         const w = await h.createWritable(); await w.write(bytes); await w.close();
-        ctx.toast(`Saved ${h.name}. Print it at 100 % (actual size) on ${s.size} for 1:${nf.format(s.scale)}.`, 7000);
+        ctx.toast(`Saved ${h.name}. Print it at 100 % (actual size) on ${s.size} for 1:${nf.format(scale)}.`, 7000);
       } else {
         const a = el('a', { href: URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })), download: name });
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        ctx.toast(`Saved to your downloads folder. Print it at 100 % (actual size) on ${s.size} for 1:${nf.format(s.scale)}.`, 7000);
+        ctx.toast(`Saved to your downloads folder. Print it at 100 % (actual size) on ${s.size} for 1:${nf.format(scale)}.`, 7000);
       }
     } catch (e) { if (e.name !== 'AbortError') ctx.toast(`Not saved: ${e.message}`, 8000); }
   }

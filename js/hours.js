@@ -1,27 +1,31 @@
 // Direct sun hours, as Ladybug's LB Direct Sun Hours and the Direct sun hours app: facades, roofs and the open
 // ground are divided into a grid; from each cell, moved a little off its face, a ray goes to the sun every
 // 15 minutes of the period, and each one not blocked by a building counts. For comparing options, not a BRE report.
+// The context buildings (ctx.js) cast shade too. Each open space (space.js) is tested on its own, with the
+// proposal and without it (context only), for the BRE 209 test of gardens and open spaces.
 import { gridObject, buildBVH, makeCrossings, castAll, sunVectors, colourAt, daysIn } from './sunpos.js';
+import { near } from './ctx.js';
 import { utcOffset, zoneName } from './geo.js';
 import { inside, bounds } from './geom.js';
+import { verdict } from './space.js';
 import { tierLevels } from './model.js';
 
 export const STEP = 4; // sun positions per hour
 export const OFFSET = 0.5; // metres off the face
 const UP = [0.01234, 0.00567, 1]; // nearly straight up, off any grid, so a ray does not run along a seam between two triangles
 const MARGIN = 30; // metres of ground around the buildings when there is no site boundary
+const REACH = 400; // metres: context buildings further than this from what is tested are left out (a 20 m block on 21 March casts about 35 m at noon)
 const MAXPTS = 600000;
 const GREY = [205, 205, 200];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // solids: [{ b: building index, tri: 9 numbers per triangle }]; ground: cell centres [x, y] at level z0, cells gridG wide.
 // kind: 0 facade, 1 roof, 2 underside, 3 ground, 4 against another volume (party wall, roof under a volume above): not counted
-export function makeCells(solids, ground, z0, grid, gridG) {
+// others: closed solids that cast shade but are not divided (context buildings), 9 numbers per triangle
+export function makeCells(solids, ground, z0, grid, gridG, others = []) {
   const cells = [];
   for (const s of solids) for (const c of gridObject(s.tri, grid)) { c.obj = s.b; cells.push(c); }
-  let n = 0; for (const s of solids) n += s.tri.length;
-  const all = new Float32Array(n); let k = 0; for (const s of solids) { all.set(s.tri, k); k += s.tri.length; }
-  const bvh = buildBVH(all), cross = makeCrossings(bvh);
+  const bvh = buildBVH(joinTris([...solids.map(s => s.tri), ...others])), cross = makeCrossings(bvh);
   for (const c of cells) if (c.kind < 2 && cross(c.c[0] + c.n[0] * OFFSET, c.c[1] + c.n[1] * OFFSET, c.c[2] + c.n[2] * OFFSET, UP[0], UP[1], UP[2]) % 2) c.kind = 4; // inside another volume
   const h = gridG / 2;
   for (const [x, y] of ground) if (cross(x, y, z0 + 0.05, UP[0], UP[1], UP[2]) % 2 === 0) // not under a building (under an overhang is ground)
@@ -29,6 +33,36 @@ export function makeCells(solids, ground, z0, grid, gridG) {
   const pts = new Float32Array(cells.length * 6);
   cells.forEach((c, i) => { const o = i * 6; for (let j = 0; j < 3; j++) { pts[o + j] = c.c[j] + c.n[j] * OFFSET; pts[o + 3 + j] = c.n[j]; } });
   return { cells, bvh, pts };
+}
+export function joinTris(list) {
+  let n = 0; for (const t of list) n += t.length;
+  const all = new Float32Array(n); let k = 0; for (const t of list) { all.set(t, k); k += t.length; }
+  return all;
+}
+// Cell centres of one plan grid, lined up on the local origin, inside any of the polygons (local coordinates)
+export function groundCells(polys, size) {
+  const out = [];
+  if (!polys.length) return out;
+  const b = polys.map(bounds).reduce((a, q) => [Math.min(a[0], q[0]), Math.min(a[1], q[1]), Math.max(a[2], q[2]), Math.max(a[3], q[3])]);
+  const pb = polys.map(bounds);
+  for (let i = Math.floor(b[0] / size); (i + 0.5) * size < b[2]; i++) for (let j = Math.floor(b[1] / size); (j + 0.5) * size < b[3]; j++) {
+    const q = [(i + 0.5) * size, (j + 0.5) * size];
+    if (polys.some((p, k) => q[0] >= pb[k][0] && q[0] <= pb[k][2] && q[1] >= pb[k][1] && q[1] <= pb[k][3] && inside(q, p))) out.push(q);
+  }
+  return out;
+}
+// Each open space: its ground cells, by area, with at least thr hours, with the proposal (hours) and without it
+// (before, or null: nothing else shades it). polys: local coordinates. Returns [{ a, pct, before }]
+export function spaceFigures(cells, hours, before, polys, thr) {
+  return polys.map(p => {
+    const b = bounds(p);
+    let a = 0, ok = 0, ok0 = 0;
+    cells.forEach((c, i) => {
+      if (c.kind !== 3 || c.c[0] < b[0] || c.c[0] > b[2] || c.c[1] < b[1] || c.c[1] > b[3] || !inside(c.c, p)) return;
+      a += c.area; if (hours[i] >= thr - 1e-9) ok += c.area; if (!before || before[i] >= thr - 1e-9) ok0 += c.area;
+    });
+    return { a, pct: a ? ok / a * 100 : 0, before: a ? ok0 / a * 100 : 0 };
+  });
 }
 // Cell centres of a plan grid inside a polygon (local coordinates)
 export function groundGrid(poly, size) {
@@ -41,7 +75,7 @@ export function summarise(cells, hours, thr, nb) {
   const g = { a: 0, ok: 0 }, f = { a: 0, ok: 0, sum: 0 }, per = Array.from({ length: nb }, () => ({ a: 0, ok: 0, sum: 0 }));
   cells.forEach((c, i) => {
     const h = hours[i], ok = h >= thr - 1e-9;
-    if (c.kind === 3) { g.a += c.area; if (ok) g.ok += c.area; }
+    if (c.kind === 3 && c.site !== false) { g.a += c.area; if (ok) g.ok += c.area; } // site: false, ground of an open space outside the site
     else if (c.kind === 0) for (const s of [f, per[c.obj]]) { s.a += c.area; s.sum += c.area * h; if (ok) s.ok += c.area; }
   });
   const pct = s => s.a ? s.ok / s.a * 100 : 0, mean = s => s.a ? s.sum / s.a : 0;
@@ -49,7 +83,8 @@ export function summarise(cells, hours, thr, nb) {
 }
 
 // ---------- in the page ----------
-// opts: opt(), rules(), location() or null, solid(t, levels, origin) a three.js geometry, stage, panel, toast(text)
+// opts: opt(), rules(), location() or null, solid(t, levels, origin) a three.js geometry, prism(points, from, to, origin)
+// one for a context building, stage, panel, toast(text)
 export function makeHours(view, opts) {
   const $ = id => document.getElementById(id), el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   let s = { month: 3, day: 21, h0: 0, h1: 24, thr: 2, grid: 2, auto: true };
@@ -100,7 +135,8 @@ export function makeHours(view, opts) {
   }
 
   // --- the key of what was calculated: geometry, rules, site and location ---
-  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, o.project.site?.points, opts.location()]); };
+  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, o.project.site?.points, opts.location(),
+    (o.project.context || []).map(c => [c.points, c.base, c.h]), (o.project.spaces || []).map(s => [s.id, s.points])]); };
 
   // --- the calculation ---
   const workerURL = new URL('./sunw.js', import.meta.url);
@@ -147,17 +183,30 @@ export function makeHours(view, opts) {
           solids.push({ b: bi, tri: p });
         }
       });
-      const site = o.project.site?.points;
+      const site = o.project.site?.points, spaces = (o.project.spaces || []).map(q => ({ id: q.id, name: q.name, poly: q.points.map(loc2) }));
       const area = site ? site.map(loc2) : [[bb[0] - MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[3] + MARGIN], [bb[0] - MARGIN, bb[3] + MARGIN]].map(loc2);
-      const ground = groundGrid(area, s.grid);
+      const ground = groundCells([area, ...spaces.map(q => q.poly)], s.grid);
       if (ground.length > MAXPTS) throw new Error('The ground grid is too fine for this site: make the grid larger.');
-      const { cells, bvh, pts } = makeCells(solids, ground, z0, s.grid, s.grid);
+      // context buildings near enough to shade what is tested: the buildings, the site and the open spaces
+      let reach = bb; for (const p of [area, ...spaces.map(q => q.poly)]) { const q = bounds(p); reach = [Math.min(reach[0], q[0] + org[0]), Math.min(reach[1], q[1] + org[1]), Math.max(reach[2], q[2] + org[0]), Math.max(reach[3], q[3] + org[1])]; }
+      const others = near(o.project.context || [], reach, REACH).map(c => { const g = opts.prism(c.points, c.base, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += c.base; return p; });
+      const { cells, bvh, pts } = makeCells(solids, ground, z0, s.grid, s.grid, others);
       if (cells.length > MAXPTS) throw new Error(`${nf(cells.length)} points are too many: make the grid larger.`);
+      if (spaces.length) for (const c of cells) if (c.kind === 3 && !inside(c.c, area)) c.site = false;
       say(`Casting ${nf(cells.length * suns.length)} rays…`);
       const counts = await cast(bvh, pts, suns.map(x => x.vec), f => say(`Casting rays… ${Math.round(f * 100)} %`));
       const hours = Float32Array.from(counts, c => c / STEP);
+      // the open spaces without the proposal: the same ground, shaded by the context buildings only
+      let before = null;
+      if (spaces.length && others.length) {
+        const idx = []; cells.forEach((c, i) => { if (c.kind === 3 && spaces.some(q => inside(c.c, q.poly))) idx.push(i); });
+        const p0 = new Float32Array(idx.length * 6); idx.forEach((i, k) => p0.set(pts.subarray(i * 6, i * 6 + 6), k * 6));
+        say('Without the proposal…');
+        const c0 = idx.length ? await cast(buildBVH(joinTris(others)), p0, suns.map(x => x.vec), f => say(`Without the proposal… ${Math.round(f * 100)} %`)) : [];
+        before = new Float32Array(cells.length).fill(suns.length / STEP); idx.forEach((i, k) => { before[i] = c0[k] / STEP; });
+      }
       const zn = zoneName(loc.zone, s.month, s.day, 12);
-      res = { cells, hours, org, site: !!site, key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
+      res = { cells, hours, before, spaces, nctx: others.length, org, site: !!site, key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
         max: Math.max(1, Math.ceil(suns.length / STEP)), secs: (performance.now() - t0) / 1000,
         label: `${s.day} ${MONTHS[s.month - 1]}, ${String(s.h0).padStart(2, '0')}:00–${String(s.h1).padStart(2, '0')}:00 ${zn}` };
       mesh?.geometry.dispose(); mesh?.material.dispose(); mesh = null; stale = key() !== k0; failed = null; if (!quiet) shown = true; // Auto keeps the drawing as it was: colours only when asked // the option may have changed while it ran
@@ -181,11 +230,16 @@ export function makeHours(view, opts) {
     const big = el('div', { className: 'homes' });
     if (res.site) big.append(el('div', { title: 'Open ground inside the site boundary, outside the buildings' }, el('b', { textContent: `${nf(f.ground.pct)} %` }), `open space ≥ ${h}`, el('small', { className: f.ground.pct >= 50 ? 'okt' : 'warnt', textContent: f.ground.pct >= 50 ? ' at least half' : ' less than half' })));
     big.append(el('div', {}, el('b', { textContent: `${nf(f.facades.pct)} %` }), `facades ≥ ${h}`), el('div', {}, el('b', { textContent: nf(f.facades.mean, 1) }), 'mean hours, facades'));
+    const sp = res.spaces.length ? spaceFigures(res.cells, res.hours, res.before, res.spaces.map(q => q.poly), t) : [], bad = sp.filter(x => !verdict(x.pct, x.before).ok).length;
     const tog = el('button', { textContent: shown ? 'Hide colours' : 'Show colours', disabled: stale }), clr = el('button', { textContent: 'Clear' });
     tog.onclick = () => { shown = !shown; results(); show(); };
     clr.onclick = () => { res = null; mesh = null; s.auto = false; put(); keep(); results(); show(); opts.changed?.(); };
-    out.replaceChildren(head, big, el('p', { className: 'note', textContent: 'Per building: the ☀ columns in Buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
-      el('p', { className: 'note', textContent: (res.site ? '' : 'Draw the site boundary to get the open space figure; the colours on the ground reach 30 m round the buildings. ') + 'Facades are the vertical faces; faces against another volume are grey and not counted. Only the buildings drawn cast shade.' }));
+    const bre = res.p.month === 3 && res.p.day === 21 && res.p.h0 === 0 && res.p.h1 === 24 && res.p.thr === 2;
+    out.replaceChildren(head, big,
+      ...(sp.length ? [el('p', { className: 'note' }, el('b', { className: bad ? 'warnt' : 'okt', textContent: bad ? `${bad} of ${sp.length} open spaces below the BRE test. ` : `All ${sp.length} open spaces pass. ` }), bre ? 'See Open spaces.' : 'See Open spaces; the BRE test is on 21 March, 0 to 24 h, target 2 h.')] : []),
+      el('p', { className: 'note', textContent: 'Per building: the ☀ columns in Buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
+      el('p', { className: 'note', textContent: (res.site ? '' : 'Draw the site boundary to get the open space figure; the colours on the ground reach 30 m round the buildings. ') + 'Facades are the vertical faces; faces against another volume are grey and not counted. '
+        + (res.nctx ? `The buildings drawn and ${nf(res.nctx)} context buildings cast shade.` : 'Only the buildings drawn cast shade: add context buildings for the neighbours.') }));
   }
   function show() { drawLegend(); view.setBuildings(view.buildings, view.rules); }
 
@@ -211,7 +265,7 @@ export function makeHours(view, opts) {
   view.over3d = over3d;
 
   function under() { // in plan, the ground and the roofs, under the buildings' own colours
-    if (!res || !shown || stale) return;
+    if (!res || !shown || stale || view.studySun !== undefined) return; // not on the shadow study
     const g = view.g, groups = new Map(), [ox, oy] = res.org;
     res.cells.forEach((c, i) => {
       if (c.kind !== 1 && c.kind !== 3) return;
@@ -237,6 +291,12 @@ export function makeHours(view, opts) {
       if (!res) return null;
       const f = summarise(res.cells, res.hours, res.p.thr, res.ids.length), by = new Map(res.ids.map((id, i) => [id, f.per[i]]));
       return { by, thr: res.p.thr, stale, label: res.label };
+    },
+    // per open space id: { a, pct, before } (shares of its area with the target, %); null before a calculation
+    perSpace() {
+      if (!res || stale || !res.spaces.length) return null;
+      const f = spaceFigures(res.cells, res.hours, res.before, res.spaces.map(q => q.poly), res.p.thr);
+      return new Map(res.spaces.map((q, i) => [q.id, f[i]]));
     },
     get result() { return res; },
   };
