@@ -19,6 +19,7 @@ import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
+import { makeTerrain } from './terr.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -95,7 +96,10 @@ function ask(title, text, value = '') {
   $('aval').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); q.close('ok'); } };
   return new Promise(ok => { q.onclose = () => ok(q.returnValue === 'ok' ? $('aval').value.trim() : null); q.showModal(); $('aval').select(); });
 }
-view.under = () => { shade.under(); ctxB.under(); hours.under(); spaces.under(); site.under(); restrict.under(); }; view.ground3d = T => { ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
+// Terrain and trees from Forma, as context (terr.js); with terrain shown, it takes the shadows instead of a flat ground
+const terrB = makeTerrain({ view, opt: () => opt, change: f => change(f), toast, panel: $('tlist') });
+view.noFlat = () => terrB.shown;
+view.under = () => { terrB.under(); shade.under(); ctxB.under(); hours.under(); spaces.under(); site.under(); restrict.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
@@ -266,7 +270,7 @@ function figs() {
   }), el('small', { textContent: 'Move one of them, or select both and press Join if they are one building.' })));
   restrict.refresh(); // buildings in restricted areas, and their list
   site.refresh(); // buildings outside the site boundary, and its panel
-  ctxB.refresh(); spaces.refresh(); // context buildings; open spaces with their sun test
+  ctxB.refresh(); terrB.refresh(); spaces.refresh(); // context buildings; open spaces with their sun test
   const sa = site.area();
   if (sa) box.append(el('table', { id: 'sfig' }, line2('Site area', `${num(sa)} m²`), line2('Site coverage', `${Math.round(f.footprint / sa * 100)}%`), line2('Plot ratio (GEA ÷ site)', (f.total.gea / sa).toFixed(2))));
 }
@@ -1847,8 +1851,8 @@ $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
 $('impdxf').onclick = () => $('fimp').click();
 $('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) loadDxf(f, true); };
-// Context buildings from a Forma export (the zip as it comes), in place of those from Forma before. The ground
-// level is read from Forma's terrain at the site (opt.project.ground, m AOD), for when there is terrain.
+// Context from a Forma export (the zip as it comes): buildings, terrain and trees, in place of the context before.
+// The tool's ground, 0, is set to Forma's terrain at the site (opt.project.ground, m AOD).
 $('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
 $('fforma').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1861,9 +1865,9 @@ $('fforma').onchange = async e => {
     if (!keep.length) return toast('There are no buildings in this Forma export.', 8000);
     // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
     const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));
-    change(() => { opt.project.context = list; opt.project.ground = r.ground; });
+    change(() => { const p = opt.project; p.context = list; p.ground = r.ground; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (r.trees.length) p.trees = r.trees; else delete p.trees; });
     const got = list.length, n = x => x.toLocaleString('en-GB');
-    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
+    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}` : r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
       + (gone ? ` ${n(gone)} inside the site boundary left out, as demolished.` : sp ? '' : ' Draw the site boundary first to leave out the buildings on the site.')
       + (got < keep.length ? ` ${n(keep.length - got)} with a faulty outline left out.` : ''), 12000);
   } catch (x) { toast(x.message, 9000); }

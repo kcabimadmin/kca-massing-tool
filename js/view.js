@@ -430,6 +430,7 @@ export class View {
     this.extent = Number.isFinite(x0) ? { c: [(x0 + x1) / 2 - this.o[0], (y0 + y1) / 2 - this.o[1]], r: Math.max(20, Math.hypot(x1 - x0, y1 - y0) / 2), low, top } : null;
     if (!this.sunVec || !this.extent) return;
     for (const m of this.masses.children) if (m.isMesh && !m.material.transparent) m.castShadow = m.receiveShadow = true;
+    if (this.noFlat?.()) return; // the terrain takes the shadows (terr.js)
     const { c, r } = this.extent, s = 12 * r + 2000;
     const ground = new T.Mesh(new T.PlaneGeometry(s, s), new T.ShadowMaterial({ opacity: 0.28, depthWrite: false }));
     ground.position.set(c[0], c[1], low - 0.03); ground.receiveShadow = true; ground.renderOrder = -2;

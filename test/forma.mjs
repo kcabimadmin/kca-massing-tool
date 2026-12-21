@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { unzip, readMe, utmToBng, placer, outline, readObj, heightAt, readForma } from '../js/forma.js';
 import { zip } from '../js/zip.js';
+import { readTerrain, readTrees, terrainAt, contours } from '../js/terr.js';
 
 let n = 0;
 const test = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
@@ -68,8 +69,9 @@ await test('outline of flat triangles: sides used once, anticlockwise, no points
   assert.ok(s > 0); near(s / 2, 200, 1e-9);
 });
 
-await test('the OBJ: buildings as prisms, the terrain kept for the ground level, trees left out', async () => {
-  const { buildings, ground } = readObj(OBJ);
+await test('the OBJ: buildings as prisms, the terrain, the trees', async () => {
+  const { buildings, ground, trees } = readObj(OBJ);
+  assert.equal(trees.length, 1); near(trees[0].base, 30, 1e-9); near(trees[0].top, 35, 1e-9); near(trees[0].r, 2 / 3, 1e-9);
   assert.equal(buildings.length, 1);
   const b = buildings[0];
   assert.equal(b.fid, '0123abcd-1111-2222-3333-444455556666');
@@ -77,12 +79,16 @@ await test('the OBJ: buildings as prisms, the terrain kept for the ground level,
   near(heightAt(ground, 0, 0), 20, 1e-9); near(heightAt(ground, 100, -100), 30, 1e-9); assert.equal(heightAt(ground, 500, 0), null);
 });
 
-await test('all of it: BNG points, standing on the ground with their own height', async () => {
+await test('all of it: BNG points, buildings at their real level from our ground, terrain grid and trees', async () => {
   const z = zip([{ path: 'README.txt', data: enc.encode(README) }, { path: 'Proposal 1.obj', data: enc.encode(OBJ) }]);
   const r = await readForma(await z.arrayBuffer());
   assert.equal(r.ground, 20); assert.equal(r.buildings.length, 1);
   const b = r.buildings[0];
-  assert.equal(b.base, 0); assert.equal(b.h, 6); assert.equal(b.aod, 16); assert.equal(b.src, 'forma');
+  assert.equal(b.base, -4); assert.equal(b.h, 6); assert.equal(b.aod, 16); assert.equal(b.src, 'forma'); // its foot at 16 m AOD, our ground at 20
+  const t = r.terrain; assert.equal(t.step, 5); assert.equal(t.base, 10); assert.ok(readTerrain(t));
+  const mid = utmToBng(685564.9998609619 + 50, 5712936.170556044 + 50, 30);
+  near(terrainAt(t, mid[0], mid[1]), 25, 0.05); // the plane 20 + x / 20 - z / 20, on a grid 5 m square
+  assert.equal(r.trees.length, 1); assert.equal(r.trees[0].h, 5); assert.equal(r.trees[0].aod, 30); assert.equal(readTrees(r.trees).length, 1);
   const xs = b.points.map(p => p[0]), ys = b.points.map(p => p[1]);
   near(Math.max(...xs) - Math.min(...xs), 10.3, 0.4); near(Math.max(...ys) - Math.min(...ys), 20.1, 0.4); // turned about 0.8° from UTM
   near(Math.min(...xs), 516319.99, 0.5); near(Math.min(...ys), 183339.45, 0.5);
@@ -91,6 +97,16 @@ await test('all of it: BNG points, standing on the ground with their own height'
   near(r2.ground, 25, 0.02); // the terrain is the plane 20 + x / 20 - z / 20
   await assert.rejects(readForma(await zip([{ path: 'x.obj', data: enc.encode(OBJ) }]).arrayBuffer()), /README/);
   await assert.rejects(readForma(await zip([{ path: 'README.txt', data: enc.encode(README) }]).arrayBuffer()), /no OBJ/);
+});
+
+await test('terrain and trees read back from the option file; contours', async () => {
+  const t = { x0: 0, y0: 0, step: 10, nx: 3, ny: 2, base: 10, z: [0, 50, 100, 0, 50, null], src: 'forma' };
+  assert.deepEqual(readTerrain(t), t);
+  assert.equal(readTerrain({ ...t, z: [0, 1] }), null); assert.equal(readTerrain({ ...t, step: 0 }), null); assert.equal(readTerrain({ ...t, z: [0, 50, 100, 0, 50, 'x'] }), null);
+  near(terrainAt(t, 5, 5), 12.5, 1e-9); assert.equal(terrainAt(t, 15, 5), null); assert.equal(terrainAt(t, -1, 5), null);
+  const c = contours(t); // 10 to 15 m across the first cell: 11, 12, 13, 14 and the major line at 15 on its edge
+  assert.equal(c.lines.length, 4); assert.ok(c.major.length <= 1);
+  assert.deepEqual(readTrees([{ id: 'a', p: [1, 2], aod: 20, h: 8, r: 3 }, { id: 'b', p: [1, 2], aod: 20, h: 8 }]).map(x => x.id), ['a']);
 });
 
 console.log(`\n${n} tests passed`);

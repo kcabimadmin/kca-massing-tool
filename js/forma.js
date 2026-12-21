@@ -1,5 +1,5 @@
-// Context from Autodesk Forma: the zip that Forma's Export writes (an OBJ, a README and a NOTICE). Only the
-// buildings are read for now (Overture or OSM buildings, each a prism: one base level and one top level).
+// Context from Autodesk Forma: the zip that Forma's Export writes (an OBJ, a README and a NOTICE): the buildings
+// (Overture or OSM, each a prism: one base level and one top level), the terrain (LIDAR) and the trees.
 // Forma writes in UTM (the README names the zone and a point the OBJ is measured from), Y up, in metres:
 // east = X0 + x, north = Y0 - z, y = height above sea level (m AOD). Points are turned into British National
 // Grid, as the rest of the tool. Kept apart from the page so it can be tested.
@@ -119,7 +119,7 @@ export function outline(tris) {
 // The buildings of a Forma OBJ: [{ fid, points: [[x, z], ...] in the OBJ, base, top (m AOD) }], and the terrain's
 // triangles (to find the ground level at a point)
 export function readObj(text) {
-  const v = [], groups = [], terrain = [];
+  const v = [], groups = [], terrain = [], trees = [];
   let g = null, kind = '';
   const lines = text.split('\n');
   for (const line of lines) {
@@ -127,8 +127,8 @@ export function readObj(text) {
     if (c === 118 && line.charCodeAt(1) === 32) { const s = line.split(/\s+/); v.push(+s[1], +s[2], +s[3]); } // v
     else if (c === 103 && line.charCodeAt(1) === 32) { // g
       const name = line.slice(2).trim(); kind = name.split(':')[0];
-      g = kind === 'basic' ? { fid: (name.split(':')[2] || name).split('+').pop().slice(0, 36), faces: [] } : null; // Forma's id of the building
-      if (g) groups.push(g);
+      g = kind === 'basic' ? { fid: (name.split(':')[2] || name).split('+').pop().slice(0, 36), faces: [] } : /Tree3DMesh/.test(name) ? { tree: true, faces: [] } : null; // Forma's id of the building
+      if (g) (g.tree ? trees : groups).push(g);
     } else if (c === 102 && line.charCodeAt(1) === 32) { // f
       const s = line.trim().split(/\s+/).slice(1).map(x => { const i = parseInt(x, 10); return i < 0 ? v.length / 3 + i : i - 1; });
       for (let i = 1; i + 1 < s.length; i++) { const t = [s[0], s[i], s[i + 1]]; if (g) g.faces.push(t); else if (kind === 'terrain') terrain.push(t); }
@@ -145,7 +145,17 @@ export function readObj(text) {
     if (pts && pts.length > 2) buildings.push({ fid: b.fid, points: pts, base: lo, top: hi });
   }
   const ground = terrain.map(t => t.map(i => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]));
-  return { buildings, ground };
+  // a tree: where it stands, its foot and top (m AOD) and the radius of its crown
+  const plants = [];
+  for (const t of trees) {
+    const ids = [...new Set(t.faces.flat())]; if (!ids.length) continue;
+    let lo = Infinity, hi = -Infinity, cx = 0, cz = 0;
+    for (const i of ids) { lo = Math.min(lo, Y(i)); hi = Math.max(hi, Y(i)); cx += v[3 * i]; cz += v[3 * i + 2]; }
+    cx /= ids.length; cz /= ids.length;
+    const r = Math.max(...ids.map(i => Math.hypot(v[3 * i] - cx, v[3 * i + 2] - cz)));
+    if (hi - lo > 0.5 && r > 0.2) plants.push({ x: cx, z: cz, base: lo, top: hi, r });
+  }
+  return { buildings, ground, trees: plants };
 }
 // Height of the terrain (m AOD) under the OBJ point x, z, or null outside it
 export function heightAt(ground, x, z) {
@@ -158,10 +168,39 @@ export function heightAt(ground, x, z) {
   return null;
 }
 
+// Triangles of the terrain sorted into square cells of the OBJ, for quick lookups
+export function bucket(ground, cell = 20) {
+  const m = new Map();
+  for (const t of ground) {
+    const i0 = Math.floor(Math.min(t[0][0], t[1][0], t[2][0]) / cell), i1 = Math.floor(Math.max(t[0][0], t[1][0], t[2][0]) / cell);
+    const j0 = Math.floor(Math.min(t[0][2], t[1][2], t[2][2]) / cell), j1 = Math.floor(Math.max(t[0][2], t[1][2], t[2][2]) / cell);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = i + ',' + j; (m.get(k) || m.set(k, []).get(k)).push(t); }
+  }
+  return (x, z) => heightAt(m.get(Math.floor(x / cell) + ',' + Math.floor(z / cell)) || [], x, z);
+}
+// The terrain as a grid square to the National Grid, over all of Forma's terrain, in cells of 5 m or more (at most
+// `most` a side, so the option file stays small). Heights in tenths of a metre above `base` (m AOD), null where
+// Forma has no terrain.
+export function terrainGrid(ground, place, most = 250) {
+  if (!ground.length) return null;
+  let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+  for (const t of ground) for (const q of t) { const [e, n] = place(q[0], q[2]); bx0 = Math.min(bx0, e); by0 = Math.min(by0, n); bx1 = Math.max(bx1, e); by1 = Math.max(by1, n); }
+  const size = Math.max(bx1 - bx0, by1 - by0), step = Math.max(5, Math.ceil(size / most * 2) / 2), c = [(bx0 + bx1) / 2, (by0 + by1) / 2];
+  const at = bucket(ground), o = place(0, 0), ex = place(1, 0), ez = place(0, -1), a = [ex[0] - o[0], ex[1] - o[1]], b = [ez[0] - o[0], ez[1] - o[1]], d = a[0] * b[1] - a[1] * b[0];
+  const local = (e, n) => { const dx = e - o[0], dy = n - o[1]; return [(dx * b[1] - dy * b[0]) / d, -(a[0] * dy - a[1] * dx) / d]; };
+  const nx = Math.ceil(size / step) + 1, x0 = Math.round((c[0] - size / 2) / step) * step, y0 = Math.round((c[1] - size / 2) / step) * step;
+  const hs = new Array(nx * nx).fill(null);
+  let lo = Infinity;
+  for (let j = 0; j < nx; j++) for (let i = 0; i < nx; i++) { const [x, z] = local(x0 + i * step, y0 + j * step), h = at(x, z); if (h != null) { hs[j * nx + i] = h; lo = Math.min(lo, h); } }
+  if (!Number.isFinite(lo)) return null;
+  const base = Math.floor(lo);
+  return { x0, y0, step, nx, ny: nx, base, z: hs.map(h => (h == null ? null : Math.round((h - base) * 10))), src: 'forma' };
+}
+
 // ---------- all of it ----------
-// From the zip's bytes: { buildings: [{ id, points (BNG m), base: 0, h, aod, src: 'forma' }], ground (m AOD at
-// `at`, or at the middle of the export), skipped }. The tool's ground is flat for now, so each building stands on
-// it (base 0) with its own height; aod keeps where its base really is, for when there is terrain.
+// From the zip's bytes: { buildings: [{ id, points (BNG m), base, h, aod, src: 'forma' }], trees: [{ id, p, aod,
+// h, r }], terrain (terrainGrid), ground (m AOD at `at`, or at the middle of the export) }. Our buildings stand on
+// the tool's ground, 0, which is `ground` m AOD; a context building's base is its real level from there.
 // at: a BNG point where the ground level is taken, such as the middle of the site boundary.
 export async function readForma(buf, at = null) {
   const files = await unzip(buf), dec = new TextDecoder();
@@ -169,7 +208,7 @@ export async function readForma(buf, at = null) {
   if (!obj) throw new Error('There is no OBJ in this zip. Use the zip that Forma\'s Export writes.');
   const me = rd && readMe(dec.decode(rd.data));
   if (!me) throw new Error('The README in the zip does not say where the model is (a UTM zone and a point). Use the zip that Forma\'s Export writes, as it comes.');
-  const { buildings, ground } = readObj(dec.decode(obj.data)), place = placer(me);
+  const { buildings, ground, trees } = readObj(dec.decode(obj.data)), place = placer(me);
   // ground level: invert the placement at `at` to find the OBJ point, or take the middle
   let gx = 0, gz = 0;
   if (at) { const o = place(0, 0), ex = place(1, 0), ez = place(0, -1), a = [ex[0] - o[0], ex[1] - o[1]], b = [ez[0] - o[0], ez[1] - o[1]], d = a[0] * b[1] - a[1] * b[0], dx = at[0] - o[0], dy = at[1] - o[1];
@@ -177,10 +216,13 @@ export async function readForma(buf, at = null) {
   let level = heightAt(ground, gx, gz);
   if (level == null) level = heightAt(ground, 0, 0);
   if (level == null) level = buildings.length ? buildings.map(b => b.base).sort((a, b) => a - b)[buildings.length >> 1] : 0;
-  const r3 = x => Math.round(x * 1000) / 1000;
+  const r3 = x => Math.round(x * 1000) / 1000, gl = Math.round(level * 100) / 100, terrain = terrainGrid(ground, place);
   return {
-    ground: Math.round(level * 100) / 100,
-    buildings: buildings.map(b => ({ id: 'f' + b.fid, points: b.points.map(([x, z]) => place(x, z).map(r3)), base: 0, h: r3(b.top - b.base), aod: r3(b.base), src: 'forma' })),
+    ground: gl,
+    // with terrain, each building stands at its real level from the tool's ground (gl); without, on the flat ground
+    buildings: buildings.map(b => ({ id: 'f' + b.fid, points: b.points.map(([x, z]) => place(x, z).map(r3)), base: terrain ? r3(b.base - gl) : 0, h: r3(b.top - b.base), aod: r3(b.base), src: 'forma' })),
+    trees: trees.map((t, i) => ({ id: 'ft' + i, p: place(t.x, t.z).map(r3), aod: r3(t.base), h: r3(t.top - t.base), r: r3(t.r), src: 'forma' })),
+    terrain,
     zone: me.zone
   };
 }
