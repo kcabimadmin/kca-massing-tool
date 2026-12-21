@@ -102,6 +102,7 @@ function ask(title, text, value = '') {
 // Terrain and trees from Forma, as context (terr.js); with terrain shown, it takes the shadows instead of a flat ground
 const terrB = makeTerrain({ view, opt: () => opt, change: f => change(f), toast, panel: $('tlist') });
 view.noFlat = () => terrB.shown;
+view.drapeAt = terrB.drapeAt; view.drapeKey = terrB.drapeKey; // underlay lines on the terrain in 3D
 view.under = () => { terrB.under(); shade.under(); ctxB.under(); hours.under(); spaces.under(); site.under(); restrict.under(); vsc.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });

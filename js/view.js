@@ -231,7 +231,7 @@ export class View {
   }
 
   setUnderlays(list) {
-    this.underlays = list;
+    this.underlays = list; this.linesVer = (this.linesVer || 0) + 1;
     View.wipe(this.lines);
     for (const u of list) {
       const n = new Uint32Array(u.layers.length), at = [];
@@ -264,6 +264,32 @@ export class View {
       });
     }
     this.showLayers();
+  }
+  // In 3D, the underlay lines lie on the terrain: drapeAt(e, n) gives the height there from our ground, or null
+  // (terr.js), and drapeKey() changes when that does. Long lines are cut every 4 m so they follow the ground. Only
+  // how they are drawn: the underlay itself stays flat, and in plan the lines are as loaded.
+  syncDrape() {
+    const on = this.mode === '3d' && this.drapeKey?.() ? this.drapeAt : null, k = on ? JSON.stringify([this.drapeKey(), this.o, this.linesVer]) : '';
+    if (k === (this.drapedKey || '')) return;
+    this.drapedKey = k;
+    for (const u of this.underlays) (u.meshes || []).forEach(m => {
+      if (!m) return;
+      const g = m.geometry;
+      if (!g.userData.flat) g.userData.flat = { p: g.getAttribute('position').array, c: g.getAttribute('color').array };
+      const { p, c } = g.userData.flat;
+      if (!on) { g.setAttribute('position', new T.BufferAttribute(p, 3)); g.setAttribute('color', new T.BufferAttribute(c, 3)); return; }
+      const P = [], C = [], o = this.o;
+      for (let i = 0; i < p.length; i += 6) {
+        const ax = p[i], ay = p[i + 1], bx = p[i + 3], by = p[i + 4], n = Math.min(200, Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 4)));
+        let px, py, pz;
+        for (let j = 0; j <= n; j++) {
+          const x = ax + (bx - ax) * j / n, y = ay + (by - ay) * j / n, z = (on(x + o[0], y + o[1]) ?? 0) + 0.15;
+          if (j) { P.push(px, py, pz, x, y, z); C.push(c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4], c[i + 5]); }
+          px = x; py = y; pz = z;
+        }
+      }
+      g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3));
+    });
   }
   showLayers() {
     for (const u of this.underlays) u.meshes.forEach((m, l) => {
@@ -497,6 +523,7 @@ export class View {
     requestAnimationFrame(() => { this.queued = false; this.render(); });
   }
   render() {
+    this.syncDrape();
     const g = this.g, k = devicePixelRatio;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, this.w, this.h);

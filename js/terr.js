@@ -1,5 +1,5 @@
-// Terrain and trees from Forma (forma.js), as context: seen in plan (contours, tree crowns) and in 3D, where they
-// take and cast shadows. Not part of the option's buildings or figures. Kept per option until the project file
+// Terrain and trees from Forma (forma.js), as context: seen in plan (contours, tree crowns) and in 3D (the ground
+// with its contours, the trees), where they take and cast shadows. Not part of the option's buildings or figures. Kept per option until the project file
 // exists (phase 1). Real coordinates in metres; heights in m AOD, drawn from the option's ground, which is
 // opt.project.ground m AOD (0 in the tool). Our buildings stand at 0: placing them on the terrain is phase 4.
 //   terrain - { x0, y0 (BNG of the first point), step (m), nx, ny, base (m AOD), z: [tenths of a metre above
@@ -30,7 +30,7 @@ export function terrainAt(t, e, n) {
   const u = fx - i, v = fy - j;
   return t.base + ((h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[2] * (1 - u) + h[3] * u) * v) / 10;
 }
-// Contour lines every `every` metres: { lines: [[x0, y0, x1, y1], ...] in BNG, major: the same, every fifth line },
+// Contour lines every `every` metres: { lines: [[x0, y0, x1, y1, level (m AOD)], ...] in BNG, major: the same, every fifth line },
 // by marching squares over the grid
 export function contours(t, every = 1) {
   const lines = [], major = [], H = (i, j) => { const v = t.z[j * t.nx + i]; return v === null ? null : t.base + v / 10; };
@@ -46,7 +46,7 @@ export function contours(t, every = 1) {
         if ((a < lv) !== (b < lv)) { const f = (lv - a) / (b - a), A = p[k], B = p[(k + 1) % 4]; pts.push([t.x0 + (A[0] + (B[0] - A[0]) * f) * t.step, t.y0 + (A[1] + (B[1] - A[1]) * f) * t.step]); }
       }
       const to = n % 5 === 0 ? major : lines;
-      for (let k = 0; k + 1 < pts.length; k += 2) to.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]]);
+      for (let k = 0; k + 1 < pts.length; k += 2) to.push([pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], lv]);
     }
   }
   return { lines, major };
@@ -58,10 +58,12 @@ export function makeTerrain(ctx) {
   const { view } = ctx, el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const terr = () => ctx.opt().project.terrain || null, trees = () => ctx.opt().project.trees || [], ground = () => ctx.opt().project.ground ?? terr()?.base ?? 0;
   // what shows, a choice of each computer: terrain, trees, context buildings, and the contour interval
-  const show = (() => { try { return { t: true, tr: true, b: true, step: 1, ...JSON.parse(localStorage.getItem('kca-context-show') || '{}') }; } catch { return { t: true, tr: true, b: true, step: 1 }; } })();
+  const show = (() => { try { return { t: true, tr: true, b: true, d: true, step: 1, ...JSON.parse(localStorage.getItem('kca-context-show') || '{}') }; } catch { return { t: true, tr: true, b: true, d: true, step: 1 }; } })();
   if (!STEPS.includes(show.step)) show.step = 1;
   const keep = () => localStorage.setItem('kca-context-show', JSON.stringify(show));
   let cont = null, contKey = null, parts = null, partsOf = null, meshKey = '', panelKey = '';
+
+  const lines = t => { if (contKey?.[0] !== t || contKey[1] !== show.step) { cont = contours(t, show.step); contKey = [t, show.step]; } return cont; };
 
   function under() {
     if (view.mode !== 'plan') return;
@@ -69,7 +71,7 @@ export function makeTerrain(ctx) {
     const [a, b, c, d] = [[0, 0], [view.w, 0], [view.w, view.h], [0, view.h]].map(([x, y]) => view.toWorld(x, y));
     const x0 = Math.min(a[0], b[0], c[0], d[0]), x1 = Math.max(a[0], b[0], c[0], d[0]), y0 = Math.min(a[1], b[1], c[1], d[1]), y1 = Math.max(a[1], b[1], c[1], d[1]);
     if (t) {
-      if (contKey?.[0] !== t || contKey[1] !== show.step) { cont = contours(t, show.step); contKey = [t, show.step]; }
+      lines(t);
       const px = Math.hypot(...[0, 1].map(k => S([1, 0])[k] - S([0, 0])[k])); // pixels a metre
       const draw = (ls, w, col) => {
         g.beginPath();
@@ -86,11 +88,11 @@ export function makeTerrain(ctx) {
     }
   }
 
-  // In 3D: the terrain as one mesh, from the option's ground, and the trees as simple crowns on trunks
+  // In 3D: the terrain as one mesh, from the option's ground, with its contours, and the trees as simple crowns on trunks
   function build3d(T) {
     const T0 = show.t ? terr() : null, TR = show.tr ? trees() : [];
     if (!T0 && !TR.length) return;
-    const k = JSON.stringify([view.o, ground(), show.t, show.tr, terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
+    const k = JSON.stringify([view.o, ground(), show.t, show.tr, show.step, terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
     if (!parts || k !== meshKey || partsOf?.[0] !== terr() || partsOf?.[1] !== trees()) {
       for (const m of parts || []) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); } // the two faces of the terrain share one geometry: disposing twice is harmless
       parts = []; partsOf = [terr(), trees()];
@@ -108,6 +110,14 @@ export function makeTerrain(ctx) {
         // seen from below, as in Forma: almost clear, so the buildings show through
         const u = new T.Mesh(g, new T.MeshBasicMaterial({ color: '#d8d4c8', side: T.BackSide, transparent: true, opacity: 0.25, depthWrite: false }));
         m.userData = { keep: true, terrain: true }; u.userData = { keep: true }; parts.push(m, u);
+        // the contours on it, as in plan, a little above so they are not lost in it
+        const c = lines(t), seg = (ls, col, op) => {
+          const a = new Float32Array(ls.length * 6);
+          ls.forEach((q, n) => { const z = q[4] - g0 + 0.05; a.set([q[0] - o[0], q[1] - o[1], z, q[2] - o[0], q[3] - o[1], z], n * 6); });
+          const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.BufferAttribute(a, 3));
+          const l = new T.LineSegments(lg, new T.LineBasicMaterial({ color: col, transparent: true, opacity: op })); l.userData = { keep: true }; return l;
+        };
+        parts.push(seg(c.lines, '#b9a587', 0.55), seg(c.major, '#9c8462', 0.9));
       }
       if (TR.length) {
         const crowns = [], trunks = [];
@@ -130,7 +140,7 @@ export function makeTerrain(ctx) {
     if (k === panelKey) return;
     panelKey = k;
     if (!t && !n && !nb) return ctx.panel.replaceChildren();
-    const redraw = () => { keep(); panelKey = ''; refresh(); view.build3d?.(); view.draw(); };
+    const redraw = () => { keep(); panelKey = ''; refresh(); if (view.mode === '3d') view.build3d?.(); view.draw(); };
     const tick = (key, text, title) => { const b = el('input', { type: 'checkbox', checked: show[key] }); b.onchange = () => { show[key] = b.checked; redraw(); }; return el('label', { title }, b, ' ' + text); };
     const f = x => x.toLocaleString('en-GB');
     const rows = [];
@@ -141,6 +151,7 @@ export function makeTerrain(ctx) {
       sel.style.width = 'auto';
       rows.push(el('div', { className: 'hrow' }, tick('t', 'Terrain', 'Show the terrain: contours in plan, the ground in 3D. A choice of this computer'), el('span', { className: 'fill' }), sel));
     }
+    if (t) rows.push(el('div', { className: 'hrow' }, tick('d', 'Underlays on the terrain in 3D', 'In 3D, lay the lines of the underlays on the terrain, so the terrain does not hide them. Only how they are drawn: the underlays stay flat, and in plan nothing changes. Untick for level 0')));
     if (n) rows.push(el('div', { className: 'hrow' }, tick('tr', `Trees (${f(n)})`, 'Show the trees in plan and 3D. A choice of this computer')));
     if (t || n) {
       const rm = el('button', { textContent: 'Remove terrain and trees' });
@@ -149,5 +160,8 @@ export function makeTerrain(ctx) {
     }
     ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'Show:' }), ...rows);
   }
-  return { under, build3d, refresh, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
+  // for the underlay lines in 3D (view.syncDrape)
+  const drapeAt = (e, n) => { const t = terr(), h = t && terrainAt(t, e, n); return h == null ? null : h - ground(); };
+  const drapeKey = () => { const t = show.t && show.d && terr(); return t ? [t.x0, t.y0, t.nx, t.base, t.z.length, ground(), t.z[t.z.length >> 1]] : null; };
+  return { under, build3d, refresh, drapeAt, drapeKey, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
 }
