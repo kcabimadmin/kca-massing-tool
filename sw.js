@@ -11,6 +11,7 @@ FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js', 'js/hours.js', 'js/sunw.js'
 FILES.push('js/ctx.js', 'js/space.js', 'js/shade.js', 'js/vsc.js', 'js/vscw.js');
 FILES.push('js/sheet.js', 'js/pdf.js', 'css/sheet.css');
 FILES.push('js/forma.js', 'js/terr.js');
+FILES.push('js/mview.js');
 FILES.push('js/orig.js', 'js/exp.js', 'js/expui.js', 'js/zip.js', 'js/rhino.js', 'js/rhinow.js', 'lib/clip.js'); // the Rhino library (lib/rhino3dm.*, 4 MB) is kept once used
 
 self.addEventListener('install', e => e.waitUntil(

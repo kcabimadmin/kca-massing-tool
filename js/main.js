@@ -21,6 +21,7 @@ import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { makeTerrain } from './terr.js';
+import { makeModelView } from './mview.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -152,6 +153,7 @@ function hint() {
     : 'Click to finish the turn. It catches corners and lines; Shift turns in steps of 15°. Or type the angle, then Enter.';
   else if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
     : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
+  else if (view.mode === '3d' && view.model?.on) s = 'Model view: right drag orbits, the wheel zooms. Still for a moment and the shadows soften. Export PNG saves it at high resolution; Model again goes back to editing.';
   else if (view.mode === '3d' && !view.foot && !isWhole()) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw' && siting) { const w = siting === 'space' ? 'open space' : 'site boundary'; s = !pts.length ? `Click a line of the underlay to follow the ${w} round, or click its first corner. Shift+click starts on a line without following it.`
     : `Click the next corner of the ${w}. Click the first corner, or press Enter to close it with a straight side. Backspace removes the last corner.`; }
@@ -1809,6 +1811,14 @@ $('vdel').onclick = () => {
 };
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
+// Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
+const mview = makeModelView({ view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, axis: mainAxis, toast });
+view.model = mview;
+const modelOn = v => { mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = !v; hint(); };
+$('mplinth').value = mview.size;
+$('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
+$('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };
+$('mpng').onclick = () => { $('mpng').blur(); mview.png(); };
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });

@@ -503,6 +503,7 @@ export class View {
     this.tags = [];
     if (this.mode === '3d') {
       this.lens();
+      if (this.model?.on) return this.model.render(); // Model view (mview.js): a photograph of a physical model, without the drawing aids
       this.masses.visible = true;
       this.aimSun();
       this.r.render(this.scene, this.cam);
