@@ -1811,6 +1811,7 @@ async function loadFiles(f) {
   else if (!f.some(isPicture) && f.length) toast('Only DXF files, images and PDFs can be loaded here. Use Open for an option.');
 }
 $('help').onclick = () => $('dhelp').showModal();
+$('notes').onclick = () => $('dnotes').showModal();
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   e.preventDefault();

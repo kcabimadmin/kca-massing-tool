@@ -31,6 +31,7 @@
   <span class="fill"></span>
   <button id="under" title="A DXF, or a sketch as an image (JPG, PNG) or a PDF page, to work over">Load underlay</button>
   <button id="settings">Settings</button>
+  <button id="notes" title="What the team should know: data to bring in, coordinates, areas">Key notes</button>
   <button id="help">Help</button>
 </header>
 <main>
@@ -183,6 +184,33 @@
   <p class="note" id="xorg"></p>
   <p class="note warn" id="xwarn" hidden></p>
   <menu><button value="">Cancel</button><button value="ok" class="main" id="xgo">Export</button></menu>
+</form></dialog>
+
+<dialog id="dnotes"><form method="dialog">
+  <h2>Key notes</h2>
+  <p class="note">What the team should know, kept here so that it is all in one place.</p>
+  <h3>Forma</h3>
+  <p>For every London project, bring these Forma layers into the tool:</p>
+  <ul>
+    <li><b>HMLR Index Polygons</b>: the registered land parcels. The best base for the site boundary and the neighbours.</li>
+    <li><b>Overture buildings</b>: the context with heights, needed for sun and shadows. The heights are approximate: check the nearest buildings.</li>
+    <li><b>LIDAR Composite DTM 1 m</b>: the real ground, such as railway embankments.</li>
+    <li><b>Overture Roads</b>: roads and railways, for the plan.</li>
+    <li><b>OpenStreetMap Trees</b>: trees, for green space and shade.</li>
+  </ul>
+  <p>Optional: Esri imagery or basemap, as a visual background in Forma only; it need not come into the tool. Not needed: Copernicus (30 m, too coarse, and it includes buildings), Flat terrain (the LIDAR replaces it) and the packages that repeat these layers.</p>
+  <p class="tbd">How to bring them into the tool: to be defined.</p>
+  <h3>Coordinates</h3>
+  <ul>
+    <li>The tool always works in real coordinates (British National Grid in London), with lengths in millimetres.</li>
+    <li>The Revit, Rhino, SketchUp and DXF exports are truncated to the export origin, the red cross in plan; the IFC for Forma stays in real coordinates.</li>
+  </ul>
+  <h3>Areas</h3>
+  <ul>
+    <li>London projects use GEA, GIA and NIA; GFA is not used.</li>
+    <li>The GIA and NIA shares in Settings are starting values from 777, still to be checked for London.</li>
+  </ul>
+  <menu><button class="main">Close</button></menu>
 </form></dialog>
 
 <dialog id="dhelp"><form method="dialog">
