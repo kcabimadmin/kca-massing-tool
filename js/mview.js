@@ -47,8 +47,75 @@ export function cutToPlinth(P, pts) {
   return Math.abs(s) / 2 < 1 ? null : ring.map(q => toReal(P, q));
 }
 
+// The ground as stacked sheets, one per contour, as a model is cut. H: heights (m from our ground) on a grid of
+// nu x nv cells over the plinth, row by row from (-hu, -hv); step: the contour interval (0: a flat board at 0);
+// g0: our ground in m AOD, so the sheets fall on whole contours; board: the thickness under the lowest sheet.
+// Returns { tris: [[u, v, z], ...] three by three, zb: the underside, at(u, v): the height of the top there }
+export function sheets(H, nu, nv, hu, hv, step, g0 = 0, board = 1) {
+  let lo = Infinity, hi = -Infinity;
+  for (const h of H) { lo = Math.min(lo, h); hi = Math.max(hi, h); }
+  if (!(step > 0) || hi - lo < 1e-6) { lo = hi = step > 0 ? lo : 0; step = 1; }
+  while ((hi - lo) / step > 80) step *= 2; // no more than 80 sheets
+  const L0 = Math.floor((lo + g0) / step + 1e-9) * step - g0, n = Math.max(1, Math.ceil((hi - L0) / step - 1e-9)), zb = L0 - board;
+  const du = 2 * hu / nu, dv = 2 * hv / nv, U = i => -hu + i * du, V = j => -hv + j * dv, h = (i, j) => H[j * (nu + 1) + i];
+  const tris = [], quad = (a, b, z0, z1) => tris.push([...a, z0], [...b, z0], [...b, z1], [...a, z0], [...b, z1], [...a, z1]);
+  for (let k = 0; k < n; k++) {
+    const L = L0 + k * step, Ln = L + step, below = k ? L - step : zb, last = k === n - 1;
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const cs = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]], z = cs.map(([a, b]) => h(a, b));
+      if (k && Math.max(...z) < L) continue; // not reached by this sheet
+      if (!last && Math.min(...z) >= Ln) continue; // under the next sheet
+      const poly = []; // the part of the cell at or above L, with a flag on the points that lie on the contour
+      for (let m = 0; m < 4; m++) {
+        const A = cs[m], B = cs[(m + 1) % 4], za = k ? z[m] : L, zb2 = k ? z[(m + 1) % 4] : L;
+        if (za >= L) poly.push({ p: [U(A[0]), V(A[1])], c: false });
+        if ((za >= L) !== (zb2 >= L)) { const t = (L - za) / (zb2 - za); poly.push({ p: [U(A[0]) + (U(B[0]) - U(A[0])) * t, V(A[1]) + (V(B[1]) - V(A[1])) * t], c: true }); }
+      }
+      if (poly.length < 3) continue;
+      for (let m = 1; m + 1 < poly.length; m++) tris.push([...poly[0].p, L], [...poly[m].p, L], [...poly[m + 1].p, L]);
+      for (let m = 0; m < poly.length; m++) { const a = poly[m], b = poly[(m + 1) % poly.length]; if (a.c && b.c) quad(b.p, a.p, below, L); } // the cut edge of the sheet
+      // the edge of the plinth: each sheet shows in section
+      for (let m = 0; m < 4; m++) {
+        const A = cs[m], B = cs[(m + 1) % 4], onRim = (m === 0 && j === 0) || (m === 1 && i === nu - 1) || (m === 2 && j === nv - 1) || (m === 3 && i === 0);
+        if (!onRim) continue;
+        const za = k ? z[m] : L, zz = k ? z[(m + 1) % 4] : L, pa = [U(A[0]), V(A[1])], pb = [U(B[0]), V(B[1])];
+        if (za < L && zz < L) continue;
+        const cut = (zz - za) ? (L - za) / (zz - za) : 0, x = [pa[0] + (pb[0] - pa[0]) * cut, pa[1] + (pb[1] - pa[1]) * cut];
+        quad(za >= L ? pa : x, zz >= L ? pb : x, below, L);
+      }
+    }
+  }
+  const at = (u, v) => { // the top of the sheets at a point
+    const i = Math.min(nu - 1, Math.max(0, Math.floor((u + hu) / du))), j = Math.min(nv - 1, Math.max(0, Math.floor((v + hv) / dv))), fu = Math.min(1, Math.max(0, (u + hu) / du - i)), fv = Math.min(1, Math.max(0, (v + hv) / dv - j));
+    const x = (h(i, j) * (1 - fu) + h(i + 1, j) * fu) * (1 - fv) + (h(i, j + 1) * (1 - fu) + h(i + 1, j + 1) * fu) * fv;
+    return Math.min(L0 + (n - 1) * step, Math.max(L0, L0 + Math.floor((x - L0) / step + 1e-9) * step));
+  };
+  return { tris, zb, at };
+}
+// A groove of width w along a closed outline (plinth coordinates) on a top given by at(u, v): flat strips that
+// step up and down with the sheets. Returns [u, v, z] three by three.
+export function groove(ring, at, w) {
+  const out = [], pts = [];
+  for (let k = 0; k < ring.length; k++) { // points about every metre
+    const a = ring[k], b = ring[(k + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(l));
+    for (let m = 0; m < n; m++) pts.push([a[0] + (b[0] - a[0]) * m / n, a[1] + (b[1] - a[1]) * m / n]);
+  }
+  pts.push(pts[0]);
+  const strip = (a, b, z) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2;
+    const A = [a[0] + nx, a[1] + ny, z], B = [b[0] + nx, b[1] + ny, z], C = [b[0] - nx, b[1] - ny, z], D = [a[0] - nx, a[1] - ny, z]; out.push(A, B, C, A, C, D); };
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k], b = pts[k + 1], za = at(...a), zz = at(...b);
+    if (Math.abs(za - zz) < 1e-6) { strip(a, b, za); continue; }
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    strip(a, m, za); strip(m, b, zz);
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
+    out.push([m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, zz]);
+  }
+  return out;
+}
+
 // ---------- in the page ----------
-// ctx: view, opt(), terrainOn(), contextOn(), treesOn(), axis() (radians), toast(text, ms)
+// ctx: view, opt(), terrainOn(), contextOn(), treesOn(), step() (contour interval, m), axis() (radians), toast(text, ms)
 export function makeModelView(ctx) {
   const { view } = ctx, r = view.r;
   let on = false, size = localStorage.getItem('kca-plinth') || 'medium';
@@ -68,7 +135,8 @@ export function makeModelView(ctx) {
   const mat = {
     timber: new T.MeshStandardMaterial({ color: '#dcb98c', map: grain, roughness: 0.85, metalness: 0 }),
     card: new T.MeshStandardMaterial({ color: '#f6f4ef', roughness: 0.95, metalness: 0 }),
-    board: new T.MeshStandardMaterial({ color: '#f1eee7', roughness: 0.95, metalness: 0 }),
+    board: new T.MeshStandardMaterial({ color: '#f1eee7', roughness: 0.95, metalness: 0, side: T.DoubleSide }),
+    laser: new T.MeshStandardMaterial({ color: '#4a382b', roughness: 1, metalness: 0, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
     tree: new T.MeshStandardMaterial({ color: '#ebe8e1', roughness: 0.95, metalness: 0, flatShading: true }),
     edge: new T.MeshStandardMaterial({ color: '#3f3229', roughness: 0.7, metalness: 0 }),
   };
@@ -91,7 +159,7 @@ export function makeModelView(ctx) {
   const vs = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
   const mix = new T.ShaderMaterial({ uniforms: { a: { value: null }, b: { value: null }, w: { value: 1 } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: 'uniform sampler2D a, b; uniform float w; varying vec2 vUv; void main() { gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), w); }' });
-  const show = new T.ShaderMaterial({ uniforms: { a: { value: null }, k: { value: 0.8 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+  const show = new T.ShaderMaterial({ uniforms: { a: { value: null }, k: { value: 0.52 } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D a; uniform float k; varying vec2 vUv;
       vec3 tone(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -107,7 +175,7 @@ export function makeModelView(ctx) {
   const b3 = view.build3d.bind(view);
   view.build3d = (...a) => { b3(...a); ver++; };
   function build() {
-    const k = JSON.stringify([ver, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn()]);
+    const k = JSON.stringify([ver, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step()]);
     if (scene && k === key) return scene;
     if (scene) scene.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
     key = k;
@@ -122,40 +190,42 @@ export function makeModelView(ctx) {
       const lv = tierLevels(b, view.rules);
       for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber); m.position.z = l.from; }
     }
-    // The ground: the terrain cut to the plinth, or a flat board at 0
+    // The ground: the terrain cut to the plinth in sheets, one for each contour, as a model is built; or a flat board at 0
     const tr = ctx.terrainOn() ? p.terrain : null, g0 = p.ground ?? tr?.base ?? 0, span = 2 * Math.max(P.hu, P.hv), board = Math.max(1, span * 0.012);
-    const at = (u, v) => { const q = toReal(P, [u, v]), h = tr ? terrainAt(tr, q[0], q[1]) : null; return h === null ? 0 : h - g0 - 0.05; };
     const nu = tr ? Math.min(200, Math.max(2, Math.ceil(2 * P.hu / tr.step))) : 1, nv = tr ? Math.min(200, Math.max(2, Math.ceil(2 * P.hv / tr.step))) : 1;
-    const top = [];
-    let low = 0;
-    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const u = -P.hu + 2 * P.hu * i / nu, v = -P.hv + 2 * P.hv * j / nv, z = at(u, v); low = Math.min(low, z); top.push([u, v, z]); }
-    const zb = low - board, pos = [], put = (q, z = q[2]) => { const w = loc(toReal(P, q)); pos.push(w[0], w[1], z); };
-    const V = (i, j) => top[j * (nu + 1) + i];
-    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = V(i, j), b = V(i + 1, j), c = V(i + 1, j + 1), d = V(i, j + 1); [a, b, c, a, c, d].forEach(q => put(q)); }
-    const side = list => { for (let i = 0; i + 1 < list.length; i++) { const a = list[i], b = list[i + 1]; put(a); put(a, zb); put(b, zb); put(a); put(b, zb); put(b); } };
-    const ring = [];
-    for (let i = 0; i <= nu; i++) ring.push(V(i, 0));
-    for (let j = 1; j <= nv; j++) ring.push(V(nu, j));
-    for (let i = nu - 1; i >= 0; i--) ring.push(V(i, nv));
-    for (let j = nv - 1; j >= 0; j--) ring.push(V(0, j));
-    side(ring);
+    const H = new Float64Array((nu + 1) * (nv + 1));
+    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const q = toReal(P, [-P.hu + 2 * P.hu * i / nu, -P.hv + 2 * P.hv * j / nv]), h = tr ? terrainAt(tr, q[0], q[1]) : null; H[j * (nu + 1) + i] = h === null ? 0 : h - g0; }
+    const S = sheets(H, nu, nv, P.hu, P.hv, tr ? ctx.step() : 0, g0, board);
+    const pos = [];
+    for (const q of S.tris) { const w = loc(toReal(P, q)); pos.push(w[0], w[1], q[2]); }
     const gg = new T.BufferGeometry(); gg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); gg.computeVertexNormals();
     add(gg, mat.board);
+    const zb = S.zb;
     // The plinth under it: a little wider, with a dark edge
     const e = span * 0.012, eh = Math.max(2, span * 0.05), c = loc(P.c);
     const base = add(new T.BoxGeometry(2 * (P.hu + e), 2 * (P.hv + e), eh), mat.edge);
     base.position.set(c[0], c[1], zb - eh / 2); base.rotation.z = P.a;
+    // The site boundaries, engraved in the ground as by a laser: the site reads as a piece that lifts out
+    const sites = [...(Array.isArray(p.sites) ? p.sites : []), ...(p.site ? [p.site] : [])].filter(x => x?.points?.length > 2);
+    if (sites.length) {
+      const top = (u, v) => S.at(u, v), wid = Math.max(0.3, span * 0.0025), lp = [];
+      for (const x of sites) for (const q of groove(x.points.map(r => toLocal(P, r)), top, wid)) { const w = loc(toReal(P, q)); lp.push(w[0], w[1], q[2] + 0.04); }
+      const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(lp, 3)); lg.computeVertexNormals();
+      const m = new T.Mesh(lg, mat.laser); m.receiveShadow = true; scene.add(m);
+    }
     // Context buildings, cut at the plinth's edge
     for (const x of ctx.contextOn() ? p.context || [] : []) {
       const q = cutToPlinth(P, x.points);
       if (!q) continue;
-      const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: x.h }, o), mat.card); m.position.z = x.base || 0;
+      let z0 = x.base || 0, h = x.h;
+      if (tr) { const mid = q.reduce((r, v) => [r[0] + v[0] / q.length, r[1] + v[1] / q.length], [0, 0]), g = S.at(...toLocal(P, mid)); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the sheet under it, the roof where it was
+      const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card); m.position.z = z0;
     }
     // Trees, as model trees: a ball on a stick
     if (ctx.treesOn()) for (const t of p.trees || []) {
       const lq = toLocal(P, t.p);
       if (Math.abs(lq[0]) > P.hu - t.r || Math.abs(lq[1]) > P.hv - t.r) continue;
-      const w = loc(t.p), z0 = t.aod - g0, cr = Math.min(t.r, t.h * 0.45), cz = z0 + t.h - cr;
+      const w = loc(t.p), z0 = tr ? S.at(...lq) : t.aod - g0, cr = Math.min(t.r, t.h * 0.45), cz = z0 + t.h - cr;
       const s = new T.IcosahedronGeometry(1, 2); s.scale(t.r, t.r, cr); s.translate(w[0], w[1], cz); add(s, mat.tree);
       const k = new T.CylinderGeometry(0.18, 0.22, Math.max(0.5, cz - z0), 6); k.rotateX(Math.PI / 2); k.translate(w[0], w[1], (z0 + cz) / 2); add(k, mat.tree);
     }

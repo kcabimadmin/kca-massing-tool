@@ -1,6 +1,6 @@
 // node test/mview.mjs   Model view: the plinth around the scheme and the context cut at its edge
 import assert from 'node:assert/strict';
-import { plinthOf, cutToPlinth, toLocal, toReal } from '../js/mview.js';
+import { plinthOf, cutToPlinth, toLocal, toReal, sheets, groove } from '../js/mview.js';
 
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
@@ -27,5 +27,28 @@ test('plinth: context buildings cut at its edge; outside ones and slivers left o
   assert.equal(cutToPlinth(P, rect(49.95, 0, 5, 10)), null); // a sliver under 1 m²
   const T = { c: [E, N], a: Math.PI / 4, hu: 10, hv: 10 }; // turned 45°: a big square is cut to the plinth
   near(area(cutToPlinth(T, rect(-50, -50, 100, 100))), 400, 1e-6);
+});
+test('terrain in sheets: one per contour, on whole contours, with a flat board when there is none', () => {
+  const flat = sheets(new Float64Array(4), 1, 1, 10, 10, 0, 0, 1);
+  assert.equal(flat.zb, -1); assert.equal(flat.at(0, 0), 0);
+  const H = new Float64Array(11 * 11); // a slope from 0 m (west) to 10 m (east), our ground at 40.3 m AOD
+  for (let j = 0; j <= 10; j++) for (let i = 0; i <= 10; i++) H[j * 11 + i] = i;
+  const s = sheets(H, 10, 10, 50, 50, 2, 40.3, 1);
+  near(s.at(-50, 0), -0.3); // 40 m AOD, the contour under our ground
+  near(s.at(-31, 0), 1.7); // at 1.9 m (42.2 m AOD) the sheet is at 42 m
+  near(s.at(50, 0), 9.7); // the top sheet, 50 m AOD
+  near(s.zb, -1.3);
+  for (const q of s.tris) assert.ok(Math.abs((q[2] + 40.3) / 2 - Math.round((q[2] + 40.3) / 2)) < 1e-6 || Math.abs(q[2] - s.zb) < 1e-6); // every face on a contour or the underside
+  assert.equal(s.tris.length % 3, 0);
+  const tight = sheets(H.map(v => v * 100), 10, 10, 50, 50, 0.2, 0, 1); // 1,000 m of relief at 0.2 m: no more than 80 sheets
+  const zs = new Set(tight.tris.map(q => q[2].toFixed(3))); assert.ok(zs.size <= 82, `${zs.size} levels`);
+});
+test('site boundary engraved: a strip that follows the sheets up and down', () => {
+  const ring = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const f = groove(ring, () => 0, 0.5);
+  assert.equal(f.length, 40 * 6); // a strip every metre round 40 m
+  assert.ok(f.every(q => q[2] === 0));
+  const g = groove(ring, u => (u < 5 ? 0 : 2), 0.5);
+  assert.ok(g.some(q => q[2] === 2) && g.length > 40 * 6); // the steps add short risers
 });
 console.log(`${n} tests passed`);
