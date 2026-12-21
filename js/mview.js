@@ -64,6 +64,15 @@ export function sheets(H, nu, nv, hu, hv, step, g0 = 0, board = 1) {
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const cs = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]], z = cs.map(([a, b]) => h(a, b));
       if (k && Math.max(...z) < L) continue; // not reached by this sheet
+      // the edge of the plinth: each sheet shows in section, also under the sheets above, so the sides are closed
+      for (let m = 0; m < 4; m++) {
+        const A = cs[m], B = cs[(m + 1) % 4], onRim = (m === 0 && j === 0) || (m === 1 && i === nu - 1) || (m === 2 && j === nv - 1) || (m === 3 && i === 0);
+        if (!onRim) continue;
+        const za = k ? z[m] : L, zz = k ? z[(m + 1) % 4] : L, pa = [U(A[0]), V(A[1])], pb = [U(B[0]), V(B[1])];
+        if (za < L && zz < L) continue;
+        const cut = (zz - za) ? (L - za) / (zz - za) : 0, x = [pa[0] + (pb[0] - pa[0]) * cut, pa[1] + (pb[1] - pa[1]) * cut];
+        quad(za >= L ? pa : x, zz >= L ? pb : x, below, L);
+      }
       if (!last && Math.min(...z) >= Ln) continue; // under the next sheet
       const poly = []; // the part of the cell at or above L, with a flag on the points that lie on the contour
       for (let m = 0; m < 4; m++) {
@@ -74,15 +83,6 @@ export function sheets(H, nu, nv, hu, hv, step, g0 = 0, board = 1) {
       if (poly.length < 3) continue;
       for (let m = 1; m + 1 < poly.length; m++) tris.push([...poly[0].p, L], [...poly[m].p, L], [...poly[m + 1].p, L]);
       for (let m = 0; m < poly.length; m++) { const a = poly[m], b = poly[(m + 1) % poly.length]; if (a.c && b.c) quad(b.p, a.p, below, L); } // the cut edge of the sheet
-      // the edge of the plinth: each sheet shows in section
-      for (let m = 0; m < 4; m++) {
-        const A = cs[m], B = cs[(m + 1) % 4], onRim = (m === 0 && j === 0) || (m === 1 && i === nu - 1) || (m === 2 && j === nv - 1) || (m === 3 && i === 0);
-        if (!onRim) continue;
-        const za = k ? z[m] : L, zz = k ? z[(m + 1) % 4] : L, pa = [U(A[0]), V(A[1])], pb = [U(B[0]), V(B[1])];
-        if (za < L && zz < L) continue;
-        const cut = (zz - za) ? (L - za) / (zz - za) : 0, x = [pa[0] + (pb[0] - pa[0]) * cut, pa[1] + (pb[1] - pa[1]) * cut];
-        quad(za >= L ? pa : x, zz >= L ? pb : x, below, L);
-      }
     }
   }
   const at = (u, v) => { // the top of the sheets at a point

@@ -40,6 +40,9 @@ test('terrain in sheets: one per contour, on whole contours, with a flat board w
   near(s.zb, -1.3);
   for (const q of s.tris) assert.ok(Math.abs((q[2] + 40.3) / 2 - Math.round((q[2] + 40.3) / 2)) < 1e-6 || Math.abs(q[2] - s.zb) < 1e-6); // every face on a contour or the underside
   assert.equal(s.tris.length % 3, 0);
+  let side = 0; // the east side of the plinth is closed from the underside to the top sheet: 100 m long, 11 m high
+  for (let t = 0; t < s.tris.length; t += 3) { const q = s.tris.slice(t, t + 3); if (q.every(v => Math.abs(v[0] - 50) < 1e-9)) { const [a, b, c] = q; side += Math.abs((b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2])) / 2; } }
+  near(side, 100 * (9.7 + 1.3), 1e-6);
   const tight = sheets(H.map(v => v * 100), 10, 10, 50, 50, 0.2, 0, 1); // 1,000 m of relief at 0.2 m: no more than 80 sheets
   const zs = new Set(tight.tris.map(q => q[2].toFixed(3))); assert.ok(zs.size <= 82, `${zs.size} levels`);
 });
