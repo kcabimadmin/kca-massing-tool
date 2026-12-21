@@ -50,6 +50,12 @@ export function fromLayer(u, l, h, sites = []) {
   }
   return out;
 }
+// A short fingerprint of the list, to tell whether it changed: far cheaper than writing out every point
+export function signature(list) {
+  let a = 0, b = 0;
+  for (const c of list || []) { a += c.points.length + c.h * 7 + (c.base || 0) * 3; for (const q of c.points) b += q[0] * 1e-3 + q[1] * 1.7e-3; }
+  return `${(list || []).length},${a},${b}`;
+}
 // The context within r metres of a box [x0, y0, x1, y1]: what can shade it
 export function near(list, box, r) {
   return list.filter(c => { const b = bounds(c.points); return b[0] < box[2] + r && b[2] > box[0] - r && b[1] < box[3] + r && b[3] > box[1] - r; });
@@ -79,7 +85,7 @@ export function makeContext(ctx) {
   // In 3D: one light grey mesh for all of them, made again only when they or the local origin change
   function build3d(T) {
     if (!list().length || ctx.hidden?.()) return; // hidden on this computer (terr.js)
-    const k = JSON.stringify([view.o, list().map(c => [c.points, c.base, c.h])]);
+    const k = JSON.stringify([view.o, signature(list())]);
     if (!mesh || k !== key) {
       if (mesh) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.children[0].geometry.dispose(); mesh.children[0].material.dispose(); }
       const parts = list().map(c => { const g = ctx.prism(c.points, c.base, c.base + c.h, view.o); g.translate(0, 0, c.base); return g; });

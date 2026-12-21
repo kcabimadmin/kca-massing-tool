@@ -392,6 +392,7 @@ export function makeSite(ctx) {
   return {
     under, draw, build3d, down, move, up, dbl, remove, set, follow, refresh, hits,
     get sel() { return sel; },
+    get editing() { return !!drag; }, // a corner or a side being dragged
     get look() { return look; },
     selected: site,
     clearLook() { if (look) { look = null; redraw(); } },

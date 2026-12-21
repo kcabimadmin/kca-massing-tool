@@ -4,7 +4,7 @@
 // The context buildings (ctx.js) cast shade too. Each open space (space.js) is tested on its own, with the
 // proposal and without it (context only), for the BRE 209 test of gardens and open spaces.
 import { gridObject, buildBVH, makeCrossings, castAll, sunVectors, colourAt, daysIn } from './sunpos.js';
-import { near } from './ctx.js';
+import { near, signature } from './ctx.js';
 import { utcOffset, zoneName } from './geo.js';
 import { inside, bounds } from './geom.js';
 import { verdict } from './space.js';
@@ -136,7 +136,7 @@ export function makeHours(view, opts) {
 
   // --- the key of what was calculated: geometry, rules, site and location ---
   const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, (o.project.sites || []).map(q => q.points), opts.location(),
-    (o.project.context || []).map(c => [c.points, c.base, c.h]), (o.project.spaces || []).map(s => [s.id, s.points])]); };
+    signature(o.project.context), (o.project.spaces || []).map(s => [s.id, s.points])]); };
 
   // --- the calculation ---
   const workerURL = new URL('./sunw.js', import.meta.url);
@@ -219,7 +219,7 @@ export function makeHours(view, opts) {
   function later() { // Auto: a second after the last change, if the figures are not this option's
     clearTimeout(timer);
     if (!s.auto || !opts.opt().buildings.length || !opts.location() || (res && !stale)) return;
-    timer = setTimeout(() => { if (busy) return later(); if (failed !== key()) run(true); }, 1000);
+    timer = setTimeout(() => { if (busy || opts.editing?.()) return later(); if (failed !== key()) run(true); }, 1000); // not while a drag is still going on
   }
 
   // --- the figures ---

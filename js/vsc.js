@@ -10,6 +10,7 @@
 // Plain functions at the top (the worker, vscw.js, and the tests use them); the page part below.
 import { buildBVH, makeOccluded, makeCrossings } from './sunpos.js';
 import { signedArea, bounds, dist } from './geom.js';
+import { signature } from './ctx.js';
 
 export const STEP = 3; // metres between points along a facade
 export const STOREY = 3; // metres, the storey height assumed for the neighbours
@@ -98,7 +99,7 @@ export function makeVsc(view, opts) {
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const nf = (x, d = 0) => x.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
   let res = null, shown = false, busy = false, mesh = null, pick = null;
-  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, (o.project.context || []).map(c => [c.points, c.base, c.h])]); };
+  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, signature(o.project.context)]); };
   const stale = () => !!res && key() !== res.key;
   const workerURL = new URL('./vscw.js', import.meta.url);
   function cast(bvh, pts, sky, prog) { // in workers, as Sun hours does
