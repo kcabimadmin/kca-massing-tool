@@ -64,8 +64,8 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #empty button { color: var(--ink); }
 #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
 
-aside { width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
-aside.wide[data-tab=build] { width: 470px; } /* room for the sun hours columns in Buildings */
+aside { width: 400px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
+aside { flex: none; } /* one width for every tab, so the plan does not jump; the sun hours columns fit in Buildings */
 /* The side panel: a summary that stays in view, then the tabs; each tab scrolls on its own */
 #top { flex: none; border-bottom: 1px solid var(--line); }
 #sum { padding: 12px 16px 8px; } #sum .homes { margin-bottom: 6px; gap: 6px 20px; flex-wrap: wrap; } #sum .homes b { font-size: 20px; }
@@ -77,7 +77,7 @@ aside.wide[data-tab=build] { width: 470px; } /* room for the sun hours columns i
 #tabs button[aria-selected=true] { color: var(--on); border-bottom-color: var(--on); font-weight: 600; }
 #tabs button.flag::after { content: ""; position: absolute; top: 6px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: #dc2626; } /* something to look at in that tab */
 .pane { flex: 1; min-height: 0; overflow-y: auto; }
-#list th { padding-left: 8px; white-space: nowrap; } #list th:first-child { padding-left: 0; }
+#list { overflow-x: auto; } #list table { font-size: 13px; } #list th { padding-left: 6px; vertical-align: bottom; line-height: 1.2; } #list td { padding-left: 6px; white-space: nowrap; } #list th:first-child, #list td:first-child { padding-left: 0; }
 #list .sunc { background: #fff4dc; color: #8a5300; } #list th.sunc { color: #a86a10; } #list tr.sel .sunc { background: #f1e6cf; }
 #list .sunold .sunc { color: #a9a39a; background: #f6f3ee; } /* out of date: the option changed after the calculation */
 .hauto { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--soft); margin: 4px 0 2px; }
