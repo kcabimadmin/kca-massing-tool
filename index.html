@@ -220,6 +220,16 @@
   <p><b>Buildings</b>: in Forma, <b>Export</b> the proposal (it writes a zip with an OBJ). Keep the zip as it comes, in the project's Context folder, and in the tool press <b>Import from Forma</b> under <b>Context buildings</b>. The buildings come in with their heights, the terrain (contours in plan, the ground in 3D) and the trees, all in British National Grid. The buildings cast shade in the shadows and in Sun hours; in 3D the terrain and trees take and cast shadows too. Buildings inside the site boundary are left out, as demolished; draw the site boundary first.</p>
   <p>Our ground, 0, is set to the terrain at the site (in m AOD); context buildings stand at their real levels. Our buildings stay on 0: placing them on the terrain is a later step.</p>
   <p class="tbd">Still to be defined: the parcels and roads, which Forma does not export yet. For the parcels, HMLR publishes the Index Polygons for each council, free, already in British National Grid. Trees and the terrain do not count in Sun hours yet.</p>
+  <h3>Other context sources</h3>
+  <p>To bring in later, beyond Forma; none of these is read by the tool yet. Roads and railways are already in the OpenStreetMap plan, for access and frontages.</p>
+  <ul>
+    <li><b>HMLR INSPIRE Index Polygons</b>: registered parcels, free and in British National Grid. The base for the site boundary and the neighbours.</li>
+    <li><b>Planning constraints</b> (planning.data.gov.uk, free): conservation areas, listed buildings, Metropolitan Open Land and Green Belt, tree preservation orders, Article 4 directions. They would come in as restricted areas.</li>
+    <li><b>LVMF protected views</b> (GLA): viewing corridors that limit height.</li>
+    <li><b>Flood risk</b> (Environment Agency, zones 2 and 3): affects the ground floor and the uses.</li>
+    <li><b>PTAL</b> (TfL): public transport access, which sets density and parking.</li>
+    <li><b>Better building heights</b> (OS, or Environment Agency LIDAR surface model): to check the Overture heights, for daylight (VSC).</li>
+  </ul>
   <h3>Coordinates</h3>
   <ul>
     <li>The tool always works in real coordinates (British National Grid in London), with lengths in millimetres.</li>
