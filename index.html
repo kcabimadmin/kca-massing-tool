@@ -29,7 +29,6 @@
   <button id="sheet" aria-pressed="false" title="A sheet from A4 to A0 at a scale over the plan, with the title block, to export as a PDF">Sheet</button>
   <button id="sun" aria-pressed="false" title="Sun and shadows in 3D at a date and time">Sun</button>
   <span class="fill"></span>
-  <button id="under" title="A DXF, or a sketch as an image (JPG, PNG) or a PDF page, to work over">Load underlay</button>
   <button id="settings">Settings</button>
   <button id="notes" title="What the team should know: data to bring in, coordinates, areas">Key notes</button>
   <button id="help">Help</button>
@@ -132,7 +131,7 @@
       <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
       <section id="cbox"><h2>Context buildings</h2><div id="clist"></div><p class="hbtns"><button id="impforma" title="The buildings (with their heights), terrain and trees of a Forma export: the zip that Export in Forma writes, as it comes">Import from Forma</button></p><div id="tlist"></div></section>
       <section id="ibox" hidden><h2>Import checks</h2><div id="ilist"></div></section>
-      <section><h2>Underlays</h2><div id="carea"></div><p class="hbtns"><button id="parcels" title="The Land Registry parcels (HMLR Index Polygons) that touch the context area, each one whole, from planning.data.gov.uk. Needs the internet">Add parcels</button></p><div id="pics"></div><div id="unders"></div><p class="note">Import DXF builds the masses from a DXF drawn to the KCA layers: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
+      <section><h2>Underlays</h2><div id="carea"></div><p class="hbtns"><button id="under" title="A DXF, or a sketch as an image (JPG, PNG) or a PDF page, to work over">Load underlay</button><button id="parcels" title="The Land Registry parcels (HMLR Index Polygons) that touch the context area, each one whole, from planning.data.gov.uk. Needs the internet">Add parcels</button></p><div id="pics"></div><div id="unders"></div><p class="note">Import DXF builds the masses from a DXF drawn to the KCA layers: <a href="docs/template.dxf" download>sample DXF</a> · <a href="docs/dxf.html" target="_blank">layer guide</a>.</p></section>
     </div>
   </aside>
 </main>
@@ -285,7 +284,7 @@
 <dialog id="dhelp"><form method="dialog">
   <h2>How to draw</h2>
   <ol>
-    <li>Load a DXF underlay. It stays on your computer; nothing is uploaded.</li>
+    <li>Load a DXF underlay: <b>Load underlay</b>, under <b>Underlays</b> in the <b>Site</b> tab. It stays on your computer; nothing is uploaded.</li>
     <li>Press <kbd>D</kbd> and click the first corner.</li>
     <li>Point in a direction, type the length in millimetres and press <kbd>Enter</kbd>. Or click.</li>
     <li>Close the outline: click the first corner, or press <kbd>Enter</kbd> with nothing typed.</li>
