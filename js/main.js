@@ -21,6 +21,7 @@ import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT } from './parcels.js';
+import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './area.js';
 import { makeTerrain } from './terr.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { makePics, isPicture } from './pic.js';
@@ -32,6 +33,7 @@ const num = v => nf.format(Math.round(v));
 const KEY = 'kca-massing-tool';
 
 let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
+let carea = null; // the context area (area.js), made once the plan's canvas is known
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
 let tier = null, more = [], onto = null; // selected volume, other buildings selected with Shift, building being added to
@@ -171,7 +173,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = carea?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
   const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
   if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
@@ -227,7 +229,7 @@ function refresh() {
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
   $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw' || library.placing);
-  figs(); selPanel(); list(); hint(); remember(); viewList();
+  figs(); selPanel(); list(); hint(); remember(); viewList(); areaPanel();
 }
 function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs'), top = $('sum'), warns = $('warns'); // the summary and the warnings stay in view above the tabs
@@ -1442,7 +1444,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { terrB.after(); site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
+view.after = () => { terrB.after(); carea?.draw(); site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
@@ -1568,6 +1570,7 @@ const coords = p => { const z = terrB.heightAt(p); $('xy').textContent = `E ${nf
 
 const ov = $('ov');
 const at = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+carea = makeArea({ view, ov, opt: () => opt, change: f => change(f), hint, panel: () => areaPanel(), before: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); } });
 ov.addEventListener('contextmenu', e => e.preventDefault());
 const cursor = c => { if (view.foot) $('gl').style.cursor = { side: 'pointer', grab: 'move' }[c] || ''; else ov.className = c; };
 ov.addEventListener('pointerdown', down);
@@ -1896,19 +1899,34 @@ $('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
 // Land Registry parcels (parcels.js) for what the plan shows, from planning.data.gov.uk: an underlay of their own,
 // not kept in the option (it keeps the area, to fetch them again)
 let fetching = false;
-function parcelBox() {
-  if (view.mode === 'plan') {
-    const c = [[0, 0], [view.w, 0], [0, view.h], [view.w, view.h]].map(([x, y]) => view.toWorld(x, y, 0));
-    return bounds(c);
-  }
-  const b = box(false); return b && [b[0] - 150, b[1] - 150, b[2] + 150, b[3] + 150];
+// The context area row under Underlays: its size, Draw area and Clear
+function areaPanel() {
+  const a = readArea(opt.project.area), box = $('carea');
+  if (!box || !carea) return;
+  const draw = el('button', { textContent: carea.on ? 'Drawing…' : a ? 'Redraw' : 'Draw area', title: 'Click two opposite corners in plan: the parcels (and later other context) are brought for this area' });
+  draw.onclick = () => { draw.blur(); if (carea.on) carea.stop(); else carea.start(); };
+  const parts = [el('span', { className: 'nm', textContent: a ? `Context area: ${sizeText(a)}` : 'Context area: not set' }), draw];
+  if (a) parts.push(Object.assign(el('button', { textContent: 'Clear', title: 'Take the context area off' }), { onclick: () => { carea.clear(); areaPanel(); } }));
+  box.replaceChildren(el('div', { className: 'row' }, ...parts));
 }
-async function addParcels(b = parcelBox()) {
+// The area the parcels are brought for: the context area; if there is none, one round the sites (else the
+// buildings, else what the plan shows), which is then kept as the context area
+function parcelArea() {
+  const a = readArea(opt.project.area);
+  if (a) return { a, made: false };
+  const ss = (opt.project.sites || []).map(q => q.points), bs = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points));
+  let b = suggestArea(ss.length ? ss : bs);
+  if (!b && view.mode === 'plan') b = bounds([[0, 0], [view.w, 0], [0, view.h], [view.w, view.h]].map(([x, y]) => view.toWorld(x, y, 0)));
+  return b ? { a: readArea(b), made: true } : null;
+}
+async function addParcels(given = null) {
   if (fetching) return;
-  if (!b || (!underlays.length && !opt.buildings.length && !(opt.project.sites || []).length && !pics.bounds().length)) return toast('Load the site plan (a DXF in real coordinates) or draw the site boundary first, so the tool knows where to look.', 8000);
-  const km2 = (b[2] - b[0]) * (b[3] - b[1]) / 1e6;
-  if (!isBng(b[0], b[1]) || !isBng(b[2], b[3])) return toast('The plan is not in British National Grid here, so there are no Land Registry parcels to fetch. Load the site in real coordinates first.', 9000);
-  if (km2 > MOST_KM2) return toast(`The plan shows ${km2.toFixed(1)} km²; parcels are fetched for up to ${MOST_KM2} km² at a time. Zoom in on the site and press Add parcels again.`, 9000);
+  if (!given && !readArea(opt.project.area) && !underlays.length && !opt.buildings.length && !(opt.project.sites || []).length && !pics.bounds().length) return toast('Load the site plan (a DXF in real coordinates) or draw the site boundary first, so the tool knows where to look.', 8000);
+  const pick = given ? { a: readArea(given), made: false } : parcelArea(), b = pick?.a;
+  if (!b) return toast('Draw the context area first (Underlays › Draw area), so the tool knows where to look.', 8000);
+  if (!isBng(b[0], b[1]) || !isBng(b[2], b[3])) return toast('The context area is not in British National Grid, so there are no Land Registry parcels to fetch. Load the site in real coordinates first.', 9000);
+  if (km2(b) > MOST_KM2) return toast(`The context area is ${km2(b).toFixed(1)} km²; parcels are fetched for up to ${MOST_KM2} km² at a time. Draw a smaller one (Underlays › Redraw).`, 9000);
+  if (pick.made) change(() => { opt.project.area = b; }); // shown in plan, so it is clear what was fetched
   fetching = true; $('parcels').disabled = true;
   toast('Fetching the Land Registry parcels…', 60000);
   try {
@@ -1924,7 +1942,7 @@ async function addParcels(b = parcelBox()) {
     view.setUnderlays(underlays);
     if (first) view.fit(b);
     underPanel(); refresh();
-    toast(`${num(parcels.length)} Land Registry parcels${old ? ', in place of those before' : ''}. They show the indicative extent of each title, not the legal boundary. To take one as a site boundary, press Add site boundary and click inside it, near a side.`, 12000);
+    toast(`${num(parcels.length)} Land Registry parcels for the context area (${sizeText(b)}${pick.made ? ', set round the site: Redraw under Underlays changes it' : ''}), whole where its edge cuts them${old ? ', in place of those before' : ''}. They show the indicative extent of each title, not the legal boundary. To take one as a site boundary, press Add site boundary and click inside it, near a side.`, 12000);
   } catch (x) { toast(x.message, 9000); } finally { fetching = false; $('parcels').disabled = false; }
 }
 $('parcels').onclick = () => { $('parcels').blur(); addParcels(); };

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { toBng, fromBng } from '../js/bng.js';
 import { wkt, url, rings, fetchParcels, lines, parcelAt, LAYER } from '../js/parcels.js';
+import { readArea, fromCorners, suggest, km2, sizeText } from '../js/area.js';
+import { readOption, newOption } from '../js/model.js';
 
 let n = 0;
 const test = async (name, f) => { await f(); n++; console.log('ok  ' + name); };
@@ -73,6 +75,17 @@ await test('parcels as underlay line work, and the parcel under a point', async 
   const p = parcelAt(parcels, [515030, 183030]);
   assert.equal(p.points.length, 4); near(p.area, 400, 1); near(p.points[0][0], 515025, 0.05);
   assert.equal(parcelAt(parcels, [515022, 183022]), null); // in the gap between parcels
+});
+
+await test('the context area: read, from two corners, suggested round the sites, kept in the option', async () => {
+  assert.deepEqual(fromCorners([516500, 183400], [516100, 183000]), [516100, 183000, 516500, 183400]);
+  assert.equal(readArea([1, 2, 1, 5]), null); assert.equal(readArea('x'), null); assert.equal(readArea([0, 0, NaN, 1]), null);
+  assert.deepEqual(suggest([[[516123.4, 183011], [516300, 183250.2]]]), [515920, 182810, 516500, 183460]);
+  assert.equal(suggest([]), null);
+  near(km2([0, 0, 2000, 1500]), 3, 1e-12); assert.equal(sizeText([0, 0, 1200, 950]), '1,200 × 950 m');
+  const file = a => { const o = newOption(); o.project.area = a; return JSON.stringify(o); };
+  assert.deepEqual(readOption(file([516100, 183000, 516500, 183400])).project.area, [516100, 183000, 516500, 183400]);
+  assert.equal('area' in readOption(file([1, 1, 0, 0])).project, false);
 });
 
 console.log(`\n${n} tests passed`);
