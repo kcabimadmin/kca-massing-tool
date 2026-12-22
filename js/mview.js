@@ -142,6 +142,27 @@ export function groove(ring, at, w) {
   return out;
 }
 
+// Saves a PNG where the user says, or to the downloads folder
+export async function savePng(blob, name, what, toast) {
+  try {
+    const h = window.showSaveFilePicker && await showSaveFilePicker({ suggestedName: name, types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }] })
+      .catch(e => { if (e.name === 'SecurityError') return null; throw e; }); // the browser only asks where within seconds of the click: after a long PNG, to the downloads folder
+    if (h) {
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      toast(`Saved ${h.name} (${what}).`, 6000);
+    } else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast(`Saved to your downloads folder (${what}).`, 6000);
+    }
+  } catch (e) { if (e.name !== 'AbortError') toast(`Not saved: ${e.message}`, 8000); else toast('Not saved.', 2000); }
+}
+// Option - what - 2026-12-21.png
+export function pngName(option, what, d = new Date()) {
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${(option || 'Option').replace(/[\\/:*?"<>|]/g, '-').trim()} - ${what} - ${day}.png`;
+}
+
 // ---------- in the page ----------
 // ctx: view, opt(), terrainOn(), contextOn(), treesOn(), step() (contour interval, m), axis() (radians), toast(text, ms)
 export function makeModelView(ctx) {
@@ -439,28 +460,13 @@ export function makeModelView(ctx) {
         ctx.toast(`Making the model view… ${Math.round(100 * (ty * nx + tx + 1) / (nx * ny))} %`, 60000);
       }
       const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
-      const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const name = `${(ctx.opt().name || 'Option').replace(/[\\/:*?"<>|]/g, '-').trim()} - Model view - ${day}.png`;
-      await save(blob, name, `${w} × ${h} px`);
+      await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
     finally {
       drop(t); out.dispose(); rnd = Math.random; hi = false;
       if (key1.shadow.mapSize.x !== km) { key1.shadow.mapSize.set(km, km); key1.shadow.map?.dispose(); key1.shadow.map = null; }
       r.setRenderTarget(null); busy = false; view.draw();
     }
-  }
-  async function save(blob, name, what) {
-    try {
-      if (window.showSaveFilePicker) {
-        const h = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }] });
-        const w = await h.createWritable(); await w.write(blob); await w.close();
-        ctx.toast(`Saved ${h.name} (${what}).`, 6000);
-      } else {
-        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
-        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        ctx.toast(`Saved to your downloads folder (${what}).`, 6000);
-      }
-    } catch (e) { if (e.name !== 'AbortError') ctx.toast(`Not saved: ${e.message}`, 8000); else ctx.toast('Not saved.', 2000); }
   }
 
   function set(v) { on = !!v; view.draw(); }

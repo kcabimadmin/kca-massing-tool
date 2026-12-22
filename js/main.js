@@ -24,6 +24,7 @@ import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT }
 import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './area.js';
 import { makeTerrain } from './terr.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
+import { makeSketchView } from './skview.js';
 import { makePics, isPicture } from './pic.js';
 
 const $ = id => document.getElementById(id);
@@ -158,6 +159,7 @@ function hint() {
     : 'Click to finish the turn. It catches corners and lines; Shift turns in steps of 15°. Or type the angle, then Enter.';
   else if (tool === 'move') s = !sel ? 'Click the building to move.' : mv ? 'Click the point to move to. Or point and type the distance in mm, then Enter. Hold Shift to move square.'
     : `Click the point to move from, such as a corner of ${more.length ? 'one of the buildings' : tier !== find(sel).tiers[0].id ? 'the volume' : find(sel).name}. It catches corners, midpoints and lines.`;
+  else if (view.mode === '3d' && view.model?.on && view.model === skview) s = 'Sketch view: right drag orbits, the wheel zooms. Style sets the lines, colours and trees; Sun adds shadows. Export PNG saves it at high resolution; Sketch again goes back to editing.';
   else if (view.mode === '3d' && view.model?.on) s = 'Model view: right drag orbits, the wheel zooms. Still for a moment and the shadows soften. Export PNG saves it at high resolution; Model again goes back to editing.';
   else if (view.mode === '3d' && !view.foot && !isWhole()) s = sel && !more.length ? 'Drag a dot or click the blue label to change the storeys. Double-click a volume to edit its footprint. Right drag orbits.' : 'Click a building to select it. Right drag orbits, middle drag pans, wheel zooms.';
   else if (tool === 'draw' && siting) { const w = siting === 'space' ? 'open space' : 'site boundary'; s = !pts.length ? `Click a line of the underlay to follow the ${w} round, or click its first corner. Shift+click starts on a line without following it.`
@@ -1833,10 +1835,20 @@ $('vdel').onclick = () => {
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
-const mview = makeModelView({ view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }); // step: the contour interval picked under Context (terr.js)
+const styleOf = { view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }; // step: the contour interval picked under Context (terr.js)
+const mview = makeModelView(styleOf);
+// Sketch view: the 3D view as a pen drawing (skview.js); one of the two at a time
+const skview = makeSketchView({ ...styleOf, ground: terrB.ground, pngSize: () => mview.pngSize });
 view.model = mview;
 let sunByModel = false; // Model view is lit by the real sun: it turns Sun on, and off again if it did
-const modelOn = v => { if (v && !sun.on) { $('sun').click(); sunByModel = true; } else if (!v && sunByModel) { if (sun.on) $('sun').click(); sunByModel = false; } mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
+const modelOn = v => { if (v) { sketchOn(false); view.model = mview; } if (v && !sun.on) { $('sun').click(); sunByModel = true; } else if (!v && sunByModel) { if (sun.on) $('sun').click(); sunByModel = false; } mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); hint(); };
+const sketchOn = v => { if (v) { modelOn(false); view.model = skview; } skview.set(v); $('skview').setAttribute('aria-pressed', v); $('skset').hidden = $('mpng').hidden = !v; if (!v) skbox(false); hint(); };
+const skbox = show => { $('skbox').hidden = !show; $('skset').setAttribute('aria-expanded', show); if (show) $('sk-png').value = mview.pngSize; };
+for (const k of ['line', 'hand']) { const e = $('sk-' + k), v = () => { $(`sk-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = skview.choices[k]; v(); e.oninput = () => { skview.choose(k, e.value); v(); }; }
+for (const k of ['colours', 'green', 'under']) { const e = $('sk-' + k); e.checked = skview.choices[k]; e.onchange = () => { skview.choose(k, e.checked); e.blur(); }; }
+{ const s = $('sk-png'); s.append(...PNG_SIZES.map(n => new Option(`${n.toLocaleString('en-GB')} px`, n))); s.onchange = () => { mview.setPng(s.value); $('mw-png').value = mview.pngSize; s.blur(); }; } // one PNG size for both
+$('skset').onclick = () => { $('skset').blur(); skbox($('skbox').hidden); };
+$('skview').onclick = () => { $('skview').blur(); sketchOn(!skview.on); };
 const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
 for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
 { const e = $('mw-edge'), v = () => { $('mw-edgev').textContent = +e.value ? `${e.value} px` : 'none'; }; e.value = mview.edge; v(); e.oninput = () => { mview.setEdge(e.value); v(); }; } // the width of the building edges
@@ -1846,7 +1858,7 @@ $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 $('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };
-$('mpng').onclick = () => { $('mpng').blur(); mview.png(); };
+$('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
