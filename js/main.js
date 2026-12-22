@@ -191,6 +191,7 @@ function commit(before) {
   const no = pin.broken(JSON.parse(before), opt);
   if (no) { opt = JSON.parse(before); if (!find(sel)) sel = null; toast(no); return refresh(); } // what is pinned stays as it was
   undo.push(before); if (undo.length > 200) undo.shift();
+  for (let n = undo.reduce((s, q) => s + q.length, 0); n > 2e8 && undo.length > 20;) n -= undo.shift().length; // at most 200 MB of steps: an option with thousands of trees is 2 MB
   redo = [];
   refresh();
 }
@@ -2028,8 +2029,8 @@ $('fforma').onchange = async e => {
     // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
     const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));
     change(() => { const p = opt.project; p.context = list; p.ground = r.ground; p.forma = { file: f.name, date: new Date().toISOString().slice(0, 10), ...r.layers }; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (!p.trees?.some(t => t.src === 'open')) { if (r.trees.length) p.trees = r.trees; else delete p.trees; } seatTrees(p); }); // the trees of Add trees stay, on the new terrain: Forma has far fewer
-    const got = list.length, n = x => x.toLocaleString('en-GB');
-    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}` : r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
+    const got = list.length, n = x => x.toLocaleString('en-GB'), ft = opt.project.trees?.some(t => t.src === 'open') ? 0 : r.trees.length; // Forma's trees, when they came in
+    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${ft ? ` and ${n(ft)} trees` : ''}` : ft ? ` and ${n(ft)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
       + (gone ? ` ${n(gone)} inside the site boundary left out, as demolished.` : sp ? '' : ' Draw the site boundary first to leave out the buildings on the site.')
       + (got < keep.length ? ` ${n(keep.length - got)} with a faulty outline left out.` : ''), 12000);
   } catch (x) { toast(x.message, 9000); }

@@ -10,7 +10,7 @@
 import { fromBng } from './bng.js';
 
 const HOST = 'https://environment.data.gov.uk/spatialdata';
-export const MOST_KM2 = 2, MOST = 6000; // the most asked for at once, and kept: more would make 3D slow
+export const MOST_KM2 = 4, MOST = 16000; // the most asked for at once, and kept: more would make 3D slow
 export const CREDIT = '© Environment Agency copyright and/or database right 2022. © Forestry Commission copyright. Contains Ordnance Survey data © Crown copyright and database right 2026. Open Government Licence v3.0.';
 export const TILE = 1000; // metres, and pixels, a side
 const LOW = 2.5; // metres: lower is not in the VOM

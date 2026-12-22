@@ -158,13 +158,16 @@ export function makeTerrain(ctx) {
         parts.push(seg(c.lines, '#b9a587', 0.55), seg(c.major, '#9c8462', 0.9));
       }
       if (TR.length) {
-        const crowns = [], trunks = [];
-        for (const tr of TR) {
-          const z0 = tr.aod - g0, cr = Math.min(tr.r, tr.h * 0.45), cz = z0 + tr.h - cr;
-          const s = new T.IcosahedronGeometry(1, 1); s.scale(tr.r, tr.r, cr); s.translate(tr.p[0] - o[0], tr.p[1] - o[1], cz); crowns.push(s);
-          const k2 = new T.CylinderGeometry(0.15, 0.2, cz - z0, 6); k2.rotateX(Math.PI / 2); k2.translate(tr.p[0] - o[0], tr.p[1] - o[1], (z0 + cz) / 2); trunks.push(k2);
-        }
-        const merge = list => { const g = new T.BufferGeometry(), all = list.map(q => { const n = q.index ? q.toNonIndexed() : q; return n.getAttribute('position').array; }), pos = new Float32Array(all.reduce((s, a) => s + a.length, 0)); let at = 0; for (const a of all) { pos.set(a, at); at += a.length; } g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
+        // one crown and one trunk, repeated straight into two meshes: there can be 16,000
+        const shape = g => { const n = g.index ? g.toNonIndexed() : g, a = n.getAttribute('position').array; return a; };
+        const ball = shape(new T.IcosahedronGeometry(1, 1)), stick = shape(new T.CylinderGeometry(0.15, 0.2, 1, 6).rotateX(Math.PI / 2));
+        const crowns = new Float32Array(TR.length * ball.length), trunks = new Float32Array(TR.length * stick.length);
+        const put = (to, at, a, x, y, z, sx, sz) => { for (let i = 0; i < a.length; i += 3) { to[at + i] = a[i] * sx + x; to[at + i + 1] = a[i + 1] * sx + y; to[at + i + 2] = a[i + 2] * sz + z; } };
+        TR.forEach((tr, n) => {
+          const z0 = tr.aod - g0, cr = Math.min(tr.r, tr.h * 0.45), cz = z0 + tr.h - cr, x = tr.p[0] - o[0], y = tr.p[1] - o[1];
+          put(crowns, n * ball.length, ball, x, y, cz, tr.r, cr); put(trunks, n * stick.length, stick, x, y, (z0 + cz) / 2, 1, cz - z0);
+        });
+        const merge = pos => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
         const c = new T.Mesh(merge(crowns), new T.MeshLambertMaterial({ color: '#9cc18f', flatShading: true })), s = new T.Mesh(merge(trunks), new T.MeshLambertMaterial({ color: '#8a7560' }));
         c.userData = { keep: true }; s.userData = { keep: true }; parts.push(c, s);
       }
