@@ -14,12 +14,13 @@ const EDGE = -0.005; // metres: the cut is made just inside the faces drawn on i
 const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 
 // ctx: view, opt(), change(f), toast(text), ground() (our ground, m AOD), terrain() and context() (as shown, or null),
-//      axis() (radians, for a new box), chosen() (outlines selected: [building, ...]), free() (true when the arrows may be used), changed()
+//      axis() (radians, for a new box), chosen() (outlines selected: [building, ...]), free() (true when the arrows may be used), changed(),
+//      cut() (the box of the section line that is open, or null: secs.js), recut(box, was) (it was dragged)
 export function makeSection(ctx) {
   const { view } = ctx, gl = view.gl, proj = () => ctx.opt().project;
   let live = null, drag = null, hot = -1, solid = null; // live: the box while an arrow is dragged
   const extent = () => (proj().crop === false ? null : readArea(proj().extent));
-  const box = () => { const s = live || proj().section; return s?.on ? s : null; };
+  const box = () => { const s = live || ctx.cut?.() || proj().section; return s?.on ? s : null; };
   // What is cut: kept until the extent changes
   let ek = null, ef = null;
   const faces = () => { const e = extent(), k = e ? e.join() : ''; if (k !== ek) { ek = k; ef = e ? facesOf(e) : null; } return ef; };
@@ -80,8 +81,12 @@ export function makeSection(ctx) {
         if (lo < Infinity) for (const c of [groundCut(e, p => high0(t, g0, p), Math.floor(lo) - 4, Infinity, t.step / 2)]) add(out.rim, s ? inBox(c, s) : c);
       }
     }
-    if (s) {
-      for (const b of ctx.opt().buildings) for (const x of solids(b)) { const c = capsOf(x, s, tri, x.off); if (c.tris.length) out.ours.push({ id: b.id, tier: x.tier, use: x.use, ...c }); }
+    if (s?.earth && !t && s.z[0] < -0.1 && s.z[1] > -0.1) { // a section with no terrain: flat ground, cut
+      const F = facesOf(s), [a, b, c, d] = [F[2].p, F[1].p, F[3].p, F[0].p].map(q => [q[0], q[1], -0.1]);
+      add(out.ground, groundCut(F, () => -0.1, s.z[0], s.z[1], Infinity)); out.ground.tris.push(a, b, c, a, c, d);
+    }
+    if (s) { // our cut faces 10 mm in front of the ground's, which a basement would share
+      for (const b of ctx.opt().buildings) for (const x of solids(b)) { const c = capsOf(x, s, tri, x.off + 0.01); if (c.tris.length) out.ours.push({ id: b.id, tier: x.tier, use: x.use, ...c }); }
       const F = facesOf(s), P = F.map(f => f.p), bb = bounds(P);
       for (const c of ctx.context() || []) {
         const q = c.points[0]; if (q[0] < bb[0] - 500 || q[0] > bb[2] + 500 || q[1] < bb[1] - 500 || q[1] > bb[3] + 500) continue; // far away
@@ -158,7 +163,7 @@ export function makeSection(ctx) {
     const a = hit(...at(e)); if (!a) return;
     e.stopImmediatePropagation(); e.preventDefault();
     try { gl.setPointerCapture(e.pointerId); } catch { /* the pointer is gone */ }
-    live = structuredClone(proj().section);
+    live = structuredClone(box());
     drag = { ...a, from: live[a.k][a.i], t0: along(a, ...at(e)) };
     view.draw();
   }, true);
@@ -175,7 +180,7 @@ export function makeSection(ctx) {
     if (h !== hot) { hot = h; view.draw(); }
     if (a) { e.stopImmediatePropagation(); gl.style.cursor = 'grab'; }
   }, true);
-  const end = keep => { const s = live; drag = live = null; if (keep && s && readSection(s)) ctx.change(() => { proj().section = s; }); refresh(); };
+  const end = keep => { const s = live; drag = live = null; if (keep && s && readSection(s)) { const line = ctx.cut?.(); if (line) ctx.recut(s, line); else ctx.change(() => { proj().section = s; }); } refresh(); };
   gl.addEventListener('pointerup', e => { if (!drag) return; e.stopImmediatePropagation(); end(true); }, true);
   gl.addEventListener('pointercancel', e => { if (!drag) return; e.stopImmediatePropagation(); end(false); }, true);
   addEventListener('keydown', e => { if (drag && e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); end(false); } }, true);
@@ -201,7 +206,7 @@ export function makeSection(ctx) {
 
   return {
     clip, draw, set, fit, cuts, frame, planes, aim, faces, context, extent,
-    get on() { return !!proj().section?.on; }, get busy() { return !!drag; }, get key() { return JSON.stringify([ek, extent(), box()]); }, get solid() { return solid; },
+    get on() { return !!proj().section?.on; }, get box() { const s = box(); return s && structuredClone(s); }, get busy() { return !!drag; }, get key() { return JSON.stringify([ek, extent(), box()]); }, get solid() { return solid; },
     before() { if (drag?.stale) { drag.stale = false; build(); } }, // one new cut for each picture, however fast the mouse goes
     meshes: () => group.children.filter(m => m.isMesh && m.userData.id),
     // Is a point cut away? ours: of our scheme, which the extent does not cut

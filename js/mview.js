@@ -283,7 +283,7 @@ export function makeModelView(ctx) {
       for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber, true); m.position.z = l.from; }
     }
     // What the section box cuts, as the model sawn through; the base stays whole
-    const cut = view.crop?.on && view.crop.cuts(), saw = (l, m) => {
+    const cut = view.crop?.box && view.crop.cuts(), saw = (l, m) => {
       const q = []; for (let i = 0; i < l.length; i += 3) { const t = l.slice(i, i + 3); if (t.every(v => Math.abs(toLocal(P, v)[0]) <= P.hu + 0.1 && Math.abs(toLocal(P, v)[1]) <= P.hv + 0.1)) for (const v of t) q.push(...loc(v), v[2]); }
       if (!q.length) return;
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(q, 3)); g.computeVertexNormals(); g.setAttribute('uv', new T.Float32BufferAttribute(planarUv(q), 2));

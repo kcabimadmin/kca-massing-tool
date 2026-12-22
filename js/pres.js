@@ -43,7 +43,7 @@ export function readPres(p) {
 // The views on offer: Home first. Home has its page only when nothing else is saved, unless it is ticked
 export function viewRows(opt, P) {
   const saved = opt.views || [], get = (n, on) => (Object.hasOwn(P.views, n) ? P.views[n] : { on, style: 'sketch' });
-  return [{ name: HOME, title: 'Aerial view', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...get(v.name, true) }))];
+  return [{ name: HOME, title: 'Aerial view', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...get(v.name, true) })), ...(opt.project?.sections || []).map(s => ({ name: `section ${s.id}`, section: s.id, title: s.name, ...get(`section ${s.id}`, true) }))]; // the section lines drawn in plan, each a page
 }
 
 // ---------- heights ----------
@@ -113,7 +113,7 @@ export function makePres(ctx) {
     el('p', { className: 'note', textContent: 'A PDF of A3 landscape pages, made from this option as it is now. What you pick here is kept with the option.' }),
     el('fieldset', {}, el('legend', { textContent: 'Cover' }), field('Title', f.title), field('Subtitle', f.subtitle), field('Project', f.project), field('Client', f.client), field('Job number', f.job), field('Picture', el('span', { className: 'pair' }, coverView, coverStyle))),
     el('fieldset', {}, el('legend', { textContent: 'Pages' }), ...PAGES.map(([k, t, s]) => way(ticks[k], t, s))),
-    el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'To add a page, turn the 3D to the view you want and pick Views… › Save this view. Sketch and Model use the style and materials set in their own bars. Model takes longer.' })),
+    el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'To add a page, turn the 3D to the view you want and pick Views… › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' })),
     el('fieldset', {}, el('legend', { textContent: 'Drawings' }), field('Plans', main), way(notes, 'Dimensions and notes on the plans', ''), way(sun, 'Shadows in Sketch and Colours by use', sunText)),
     way(shots, 'Also save the pictures', 'in a folder with the PDF, for InDesign or a board'));
   const dlg = el('dialog', { id: 'dpres' }, el('form', { method: 'dialog' }, el('h2', { textContent: 'Presentation' }), all, work, el('menu', {}, cancel, go)));
@@ -184,7 +184,9 @@ export function makePres(ctx) {
   };
   const front = () => toRad(activeDir(opt().project)) - Math.PI * 3 / 4; // from the front left corner, as Home
   function lookOf(name, ratio) {
-    const o = opt(), v = name === HOME ? o.home : (o.views || []).find(x => x.name === name);
+    const o = opt(), sec = (o.project.sections || []).find(s => name === `section ${s.id}`);
+    if (sec) return { v: ctx.sectionLook(sec.id, ratio), saved: false };
+    const v = name === HOME ? o.home : (o.views || []).find(x => x.name === name);
     return v ? { v, saved: true } : { v: aerial(corners(), ratio, { az: front(), el: 0.52 }), saved: false };
   }
 
@@ -200,7 +202,7 @@ export function makePres(ctx) {
   }
   // A plan in a frame, with its north arrow and scale bar. draw: what is drawn in place of the usual (names on the view)
   function planIn(g, P, [x, y, w, h], s, o = {}) {
-    const own = Object.keys(o.draw || {}), marks = () => (o.bare ? ctx.siteLine() : ctx.marks(P.notes && !own.length));
+    const own = Object.keys(o.draw || {}), marks = () => (o.bare ? ctx.siteLine() : ctx.marks(P.notes && !own.length, !own.length && P.pages.views && viewRows(opt(), P).some(r => r.section && r.on)));
     g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.beginPath();
     g.transform(1 / PX, 0, 0, 1 / PX, x, y);
     view.studySun = o.sun ?? null; Object.assign(view, o.draw);
@@ -391,8 +393,9 @@ export function makePres(ctx) {
       delete v.studySun; delete v.tint; delete v.mark;
       opt().project = project;
       Object.assign(v, kept); v.mode = '3d'; v.persp.zoom = was.zoom; v.setView(was.cam); v.placed = was.placed; v.mode = was.mode;
+      v.held = false;
       if (v.mode === '3d') v.build3d();
-      v.held = false; v.resize(); live?.set(true); v.draw();
+      v.resize(); live?.set(true); v.draw();
     }
   }
 

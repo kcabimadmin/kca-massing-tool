@@ -49,7 +49,8 @@
     <button id="ntext" aria-pressed="false" title="Text note, in plan (T)">Text</button>
     <button id="nline" aria-pressed="false" title="Reference line, in plan, that buildings catch (R P)">Line</button>
     <button id="nspot" aria-pressed="false" title="Spot height: the height of the terrain at a point, in m AOD, shown in plan and 3D">Spot</button>
-    <button id="nshow" aria-pressed="true" title="Show or hide the dimensions, angles, notes and reference lines">Annotations</button>
+    <button id="nsect" aria-pressed="false" title="Section line, in plan, as in Revit: it opens the 3D cut along it (S)">Section</button>
+    <button id="nshow" aria-pressed="true" title="Show or hide the dimensions, angles, notes, reference lines and section lines">Annotations</button>
     <hr>
     <button id="snap" aria-pressed="true" title="Snap to lines (F3)">Snap</button>
     <button id="ortho" aria-pressed="true" title="Square corners (F8). Hold Shift to switch for a moment">Ortho</button>
@@ -78,7 +79,7 @@
     <div id="lens" class="seg" role="group" aria-label="3D view" hidden>
       <button id="axo" aria-pressed="true">Axonometric</button><button id="persp" aria-pressed="false">Perspective</button>
       <select id="views" title="Saved views"><option value="">Views…</option></select><input id="vname" autocomplete="off" aria-label="Name of the view" hidden><button id="vdel" title="Delete this view" hidden>×</button>
-      <button id="secbox" aria-pressed="false" title="Section box: cuts the model with a box, round the selection or the whole scheme. Drag its blue arrows, one on each side">Section box</button><button id="secfit" title="Fit the section box again, round the selection or the whole scheme" hidden>Fit box</button>
+      <button id="secbox" aria-pressed="false" title="Section box: cuts the model with a box, round the selection or the whole scheme. Drag its blue arrows, one on each side">Section box</button><button id="secfit" title="Fit the section box again, round the selection or the whole scheme" hidden>Fit box</button><button id="secout" title="Back to the whole model" hidden>Close section</button>
       <button id="mview" aria-pressed="false" title="Model view: the scheme as a physical model, in timber and white card on a plinth, with soft shadows">Model</button><button id="skview" aria-pressed="false" title="Sketch view: the scheme as a pen drawing on paper, with a pale wash of the uses. With Sun on, it has shadows">Sketch</button><select id="mplinth" title="Size of the plinth around the scheme" hidden><option value="tight">Tight plinth</option><option value="medium">Medium plinth</option><option value="wide">Wide plinth</option></select><button id="mwood" title="The wood of the base, the existing buildings and the proposal" aria-expanded="false" hidden>Materials</button><button id="skset" title="The lines, colours and trees of the sketch" aria-expanded="false" hidden>Style</button><button id="mpng" title="Save this view as a high-resolution PNG (size under Materials or Style)" hidden>Export PNG</button>
     </div>
     <div id="mwoods" class="mbox" hidden><b>Model materials</b>
@@ -132,6 +133,7 @@
     <div id="p-site" class="pane" role="tabpanel" aria-labelledby="t-site" data-tab="site" hidden>
       <section id="sbox"><h2>Site boundary</h2><div id="slist"></div></section>
       <section id="rbox"><h2>Restricted areas</h2><div id="rlist"></div></section>
+      <section id="xbox"><h2>Sections</h2><div id="xlist"></div></section>
       <section id="ebox"><h2>Model extent</h2><div id="mextent"></div><p class="note">The most of the context that ever shows: terrain, buildings, trees and underlays are cut to it in plan, 3D, Model, Sketch and on sheets. Our buildings are never cut, and the figures and sun hours do not change.</p></section>
       <section id="cbox"><h2>Context buildings</h2><div id="clist"></div><p class="hbtns"><button id="impforma" title="The buildings (with their heights), terrain and trees of a Forma export: the zip that Export in Forma writes, as it comes">Import from Forma</button><button id="trees" title="The real trees of the context area, with their heights, from the open LIDAR and Forest Research maps (environment.data.gov.uk). Needs the internet">Add trees</button></p><div id="tlist"></div></section>
       <section id="ibox" hidden><h2>Import checks</h2><div id="ilist"></div></section>
@@ -261,6 +263,9 @@
   <h3>Cropping the model</h3>
   <p><b>Model extent</b> (Site tab) is the fixed limit of what shows. A Forma site and an OpenStreetMap plan never end at the same line: press <b>From the CAD plan</b> to cut everything to the frame of the drawing, or draw it. It is saved with the option; untick <b>Crop</b> to see everything again. Parcels are still fetched whole; the extent only hides what lies beyond it.</p>
   <p><b>Section box</b> (3D) works as in Revit: it cuts everything, our buildings included, and the cut faces are solid. Select a building first to fit the box round it. Drag the blue arrows; <b>Fit box</b> starts again. It also cuts in <b>Model</b> (the base stays whole) and <b>Sketch</b>. A saved view keeps its section box.</p>
+  <h3>Sections</h3>
+  <p><b>Section</b> (or <kbd>S</kbd>) draws a section line in plan, as in Revit: click its two ends. Drawn from left to right it looks up the plan. Click a round head to open it: the 3D cut along the line and seen straight on, as far as its depth. It is the live model, so you can orbit it, edit it, or see it in <b>Sketch</b> or <b>Model</b>. <b>Views…</b> lists every section to go from one to the next; <b>Close section</b> goes back to the whole model.</p>
+  <p>Click the line to select it: drag the line, a head (its end) or the far side (its depth); the two arrows flip it; <kbd>Delete</kbd> removes it. The <b>Site</b> tab lists the sections, with their name and depth. They are saved with the option, print on sheets while <b>Annotations</b> is on, and each can be a page of the <b>Presentation</b>. With no terrain, the ground shows flat at the level of the site.</p>
   <h3>Data sources and accuracy</h3>
   <p>Every dataset the tool brings in, where it comes from and how accurate it is. In the <b>Site</b> tab, <b>Sources and accuracy</b> under <b>Context buildings</b> lists those of the open option, with the Forma file and the date it was imported. The Forma export does not name its layers; the tool reads them from the credits in its NOTICE.txt. "Not published" means the provider gives no figure.</p>
   <table class="src">
@@ -334,6 +339,7 @@
     <tr><td><b>Library</b> or <kbd>L</kbd></td><td>building types with their footprint and homes. Click one, then click in plan to place it; it stays on for the next one. <kbd>Space</kbd> turns it 90°, <kbd>Esc</kbd> finishes. Then it is a building like any other. To add your own, select a building, open the library, give it a name and press <b>Add to library</b>. Your types are kept in this browser: <b>Export library</b> saves them to a file for the team, and <b>Import library</b> adds the types of such a file</td></tr>
     <tr><td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></td><td>copy the selected building; paste it at the cursor, or beside the original if there is no room there</td></tr>
     <tr><td><b>Pin</b> or <kbd>P</kbd> <kbd>N</kbd></td><td>pins what is selected, as in Revit: a building, a ground floor zone, a restricted area or an annotation. It can still be selected and read, but not moved, reshaped, rotated or deleted, and its storeys stay as they are; its name and use can still change. A small pin shows on the drawing. <kbd>U</kbd> <kbd>P</kbd>, <b>Unpin</b> or a click on the pin frees it. Pins are saved in the option file; a copy starts unpinned</td></tr>
+    <tr><td><b>Section</b> or <kbd>S</kbd></td><td>a section line in plan: click its two ends, then its round head to open it in 3D (see <b>Sections</b>)</td></tr>
     <tr><td>Drag a box</td><td>from left to right it selects the buildings fully inside; from right to left, all it touches. With <kbd>Shift</kbd> or <kbd>Ctrl</kbd> it adds to the selection</td></tr>
     <tr><td><kbd>Shift</kbd> + click</td><td>select several buildings. Drag one to move them all. <b>Join</b> makes them one: the largest is the base and the others stand on it</td></tr>
     <tr><td>Add volume</td><td>draws a volume on top of the selected building. It can go past the edge of the one below, as a cantilever, but part of it has to stand on it</td></tr>

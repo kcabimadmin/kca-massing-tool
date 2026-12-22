@@ -28,6 +28,7 @@ import { makeTerrain, seatTrees } from './terr.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { makeSketchView } from './skview.js';
 import { makeSection } from './section.js';
+import { makeSections } from './secs.js';
 import { extentOf } from './crop.js';
 import { makePics, isPicture } from './pic.js';
 
@@ -39,6 +40,7 @@ const KEY = 'kca-massing-tool';
 
 let opt = M.newOption(), sel = null, tool = 'select', snapOn = true, orthoOn = true, shift = false;
 let cextent = null; // the model extent, drawn in the same way (crop.js)
+let secs = null; // the section lines (secs.js), made once the plan's canvas and the 3D are ready
 let carea = null; // the context area (area.js), made once the plan's canvas is known
 let underlays = [], handle = null, saved = '', undo = [], redo = [];
 let last = { storeys: 5, use: 'residential', clear: M.CLEAR }, keepTop = false; // keepTop: what stands on a volume keeps its height when the storeys below change
@@ -134,7 +136,7 @@ const sunOn = (m, d, h) => { const l = sun.locate?.(); if (!l) return null; cons
 const sheet = makeSheet({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, stage: $('stage'), button: $('sheet'),
   idle: () => tool === 'select' && !drag && !busy(), plan: () => mode('plan'), drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
-  paper: () => { site.draw(); restrict.draw(); notes.draw(); }, underlays: () => underlays,
+  paper: () => { site.draw(); restrict.draw(); notes.draw(); secs?.draw(); }, underlays: () => underlays,
   sunAt: (m, d, h) => sunOn(m, d, h), // for the shadow study
   underlayPoints: () => { const b = box(true); return b ? [[b[0], b[1]], [b[2], b[3]]] : []; }, say: s => { $('hint').textContent = s; },
 });
@@ -182,7 +184,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = secs?.hint() ?? carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
   const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
   if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
@@ -239,7 +241,7 @@ function refresh() {
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
   $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw' || library.placing);
-  figs(); selPanel(); list(); hint(); remember(); viewList(); areaPanel(); extentPanel(); secBar();
+  figs(); selPanel(); list(); hint(); remember(); viewList(); areaPanel(); extentPanel(); secs?.refresh(); secBar();
 }
 function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs'), top = $('sum'), warns = $('warns'); // the summary and the warnings stay in view above the tabs
@@ -705,7 +707,7 @@ async function save() {
 const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('This option has changes that are not saved. Continue without saving?');
 function load(o, h) {
   pics.take(o); // the images in the file, kept apart from the option
-  stopDraw(); endLen(false); view.part = null;
+  stopDraw(); endLen(false); view.part = null; secs?.drop(); secs?.out(false);
   opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
   underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
 }
@@ -743,7 +745,7 @@ function mode(m) {
   if (view.foot) setFoot(null);
   endLen(false); endTag(false); view.part = null; view.hot = -1; zsel = null;
   if (m === '3d' || shifting(tool)) { stopDraw(); setTool('select'); }
-  view.snap = null;
+  view.snap = null; secs?.drop(); if (m === 'plan') secs?.out(); // a section stays open only in 3D
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
   $('xy').textContent = ''; $('lens').hidden = m !== '3d';
@@ -894,7 +896,7 @@ function paste(src, w = null) {
 
 // ---------- drawing ----------
 function setTool(t, id = null, zone = null) { // id: the building a new volume goes on
-  library.stop();
+  library.stop(); secs?.drop();
   if ((t === 'draw' || NOTES.includes(t) || RESTRICT.includes(t)) && view.mode === '3d') mode('plan');
   if (t !== 'draw' || id !== onto) stopDraw();
   if (t === 'select' && onto && !sel) sel = onto;
@@ -1456,7 +1458,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { terrB.after(); view.crop?.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); notes.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
+view.after = () => { terrB.after(); view.crop?.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); notes.draw(); secs?.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
@@ -1784,7 +1786,7 @@ addEventListener('keydown', e => {
   if (k === 'r') rKey = Date.now();
   const pk = k.length === 1 && !e.repeat && pin.key(k); // PN pins, UP unpins, as in Revit
   if (pk && !drag) { e.preventDefault(); return pin.set(pinTargets(), pk === 'pin'); }
-  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), l: () => library.open(), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
+  const f = { d: () => setTool('draw'), m: () => setTool('move'), r: () => setTool('rotate'), v: () => setTool('select'), i: () => setTool('dim'), g: () => setTool('angle'), t: () => setTool('text'), l: () => library.open(), s: () => (secs.on ? secs.stop() : secs.start()), f: () => view.fit(box(false)), a: () => view.fit(box(true)), delete: removeKey, backspace: removeKey }[k];
   if (f && !drag) { e.preventDefault(); if (!e.repeat) f(); }
 });
 addEventListener('keyup', e => { if (e.key === 'Shift') { shift = false; if (drag?.pull) pull(); if (tool === 'draw' || busy() || NOTES.includes(tool)) { moved = true; track(); } } });
@@ -1803,8 +1805,9 @@ const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); 
 function viewList() {
   const s = $('views'), list = opt.views || [];
   s.replaceChildren(el('option', { value: '', textContent: list.length ? 'Views…' : 'Views' }), ...list.map((v, i) => el('option', { value: String(i), textContent: v.name })),
+    ...(secs?.list().length ? [el('optgroup', { label: 'Sections' }, ...secs.list().map(x => el('option', { value: `s:${x.id}`, textContent: x.name })))] : []),
     el('option', { value: 'save', textContent: 'Save this view…' }));
-  s.value = picked !== null && list[picked] ? String(picked) : '';
+  s.value = picked !== null && list[picked] ? String(picked) : secs?.active ? `s:${secs.active}` : '';
   $('vdel').hidden = picked === null || !list[picked];
 }
 $('views').onchange = () => {
@@ -1816,6 +1819,8 @@ $('views').onchange = () => {
     return;
   }
   if (v === '') { picked = null; return viewList(); }
+  if (v.startsWith('s:')) { picked = null; secs.open(v.slice(2)); viewList(); return $('views').blur(); } // a section line
+  secs.out(false);
   const w = opt.views[+v];
   if (w.section !== undefined && JSON.stringify(w.section) !== JSON.stringify(opt.project.section?.on ? opt.project.section : null)) change(() => { if (w.section) opt.project.section = structuredClone(w.section); else opt.project.section.on = false; }); // the view's section box
   fly(view, w); picked = +v;
@@ -1827,7 +1832,7 @@ function endName(keep) {
   if (n.hidden) return;
   n.hidden = true; $('views').hidden = false;
   if (keep && name) {
-    const v = { name, ...view.getView(), section: opt.project.section?.on ? structuredClone(opt.project.section) : null }, i = (opt.views || []).findIndex(x => x.name === name);
+    const v = { name, ...view.getView(), section: view.crop.box }, i = (opt.views || []).findIndex(x => x.name === name);
     change(() => { opt.views ??= []; if (i >= 0) opt.views[i] = v; else opt.views.push(v); });
     picked = i >= 0 ? i : opt.views.length - 1;
     toast(i >= 0 ? `View "${name}" updated.` : `View "${name}" saved. Save the option to keep it.`);
@@ -1855,8 +1860,22 @@ view.model = mview;
 // The model extent and the section box (section.js)
 view.crop = makeSection({
   view, opt: () => opt, change: f => change(f), toast, ground: terrB.ground, terrain: () => (terrB.shown ? opt.project.terrain : null), context: () => (terrB.buildings === false ? [] : view.crop.context()), axis: mainAxis,
-  chosen: () => [sel, ...more].filter(Boolean).map(find).filter(Boolean), free: () => tool === 'select' && !view.foot, changed: () => { secBar(); hint(); },
+  chosen: () => [sel, ...more].filter(Boolean).map(find).filter(Boolean), free: () => tool === 'select' && !view.foot, changed: () => { secBar(); hint(); }, cut: () => secs?.cut() ?? null, recut: (b, was) => secs.recut(b, was),
 });
+// Section lines in plan: each opens the 3D cut along it (secs.js)
+secs = makeSections({
+  view, ov, opt: () => opt, change: f => change(f), toast, hint, axis: mainAxis, ortho: () => ortho(), fly,
+  free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
+  other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
+  before: () => { carea.stop(); cextent.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); if (sel) select(null); }, drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  ahead: () => { const r = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)); return r.length ? r : (opt.project.sites || []).map(s => s.points); },
+  solids: () => [...opt.buildings.flatMap(b => { const lv = M.tierLevels(b, rules()); return b.tiers.map(t => ({ points: t.outline.points, from: lv.get(t.id).from, to: lv.get(t.id).to })); }), ...(terrB.buildings === false ? [] : view.crop.context()).map(c => ({ points: c.points, from: c.base, to: c.base + c.h }))],
+  high: p => { const h = terrB.shown ? terrB.heightAt(p) : null; return h == null ? null : h - terrB.ground(); },
+  shown: () => notes.shown, show: () => $('nshow').click(), panel: $('xlist'), to3d: () => { $('toast').hidden = true; mode('3d'); }, axo: () => { const a = view.cam === view.axo; $('axo').setAttribute('aria-pressed', a); $('persp').setAttribute('aria-pressed', !a); },
+  bar: () => { $('nsect').setAttribute('aria-pressed', secs?.on ?? false); viewList(); secBar(); },
+});
+$('nsect').onclick = () => { $('nsect').blur(); secs.on ? secs.stop() : secs.start(); };
+$('secout').onclick = () => { $('secout').blur(); secs.out(); };
 $('secbox').onclick = () => { $('secbox').blur(); view.crop.set(!view.crop.on); };
 $('secfit').onclick = () => { $('secfit').blur(); view.crop.fit(); };
 let sunByModel = false; // Model view is lit by the real sun: it turns Sun on, and off again if it did
@@ -1955,7 +1974,7 @@ function extentPanel() {
       ...(a ? [but('Clear', 'Take the model extent off', () => { change(() => { delete opt.project.extent; delete opt.project.crop; }); })] : [])));
 }
 // The section box buttons over the 3D (section.js)
-function secBar() { const on = !!opt.project.section?.on; $('secbox').setAttribute('aria-pressed', on); $('secfit').hidden = !on || !!view.model?.on; }
+function secBar() { const on = !!opt.project.section?.on; $('secbox').setAttribute('aria-pressed', on); $('secfit').hidden = !on || !!view.model?.on || !!secs?.active; $('secbox').hidden = !!secs?.active; $('secout').hidden = !secs?.active; } // one cut at a time
 // The area the parcels are brought for: the context area; if there is none, one round the sites (else the
 // buildings, else what the plan shows), which is then kept as the context area
 function parcelArea() {
@@ -2155,7 +2174,7 @@ $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); }
 makePres({
   view, opt: () => opt, change: f => change(f), toast, button: $('pres'), plan: (...a) => sheet.plan(...a), sketch: skview, model: mview,
   drop: () => { stopDraw(); if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
-  under: () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); spaces.under(); site.under(); restrict.under(); }, marks: withNotes => { site.draw(); restrict.draw(); if (withNotes) notes.draw(); }, siteLine: () => site.draw(),
+  under: () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); spaces.under(); site.under(); restrict.under(); }, marks: (withNotes, withSections) => { site.draw(); restrict.draw(); if (withNotes) notes.draw(); if (withNotes || withSections) secs.draw(true); }, sectionLook: (id, ratio) => secs.look(id, ratio), siteLine: () => site.draw(),
   sunAt: sunOn, sunNow: () => { const s = sun.at, q = sunOn(s.month, s.day, s.hour); return q && { vec: q.vec, up: q.alt > 0, text: `${s.day} ${new Date(2000, s.month - 1).toLocaleDateString('en-GB', { month: 'long' })}, ${String(Math.floor(s.hour + 1 / 120)).padStart(2, '0')}:${String(Math.floor((s.hour * 60 + 0.5) % 60)).padStart(2, '0')} ${q.zone}` }; },
 });
 

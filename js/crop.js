@@ -4,6 +4,7 @@
 //     Our own buildings are never cut by it.
 //   Section box - opt.project.section = { on, a, o, u, v, z }: a box along direction a (radians) from the point o
 //     (E, N), with limits u and v along and across, and z in metres above our ground. It cuts everything in 3D (section.js).
+//     A section line drawn in plan (secs.js) puts its own box in its place while it is open.
 // Only what is drawn: the figures, sun hours and exports read the whole option. Here, the geometry, with no three.js.
 import { signedArea } from './geom.js';
 
@@ -14,7 +15,7 @@ export const LEAST = 0.5; // metres: the thinnest section box
 export function readSection(s) {
   const lim = (q, m) => Array.isArray(q) && q.length === 2 && q.every(v => num(v, -m, m)) && q[1] - q[0] >= LEAST - 1e-9;
   if (!s || typeof s !== 'object' || !num(s.a, -10, 10) || !Array.isArray(s.o) || s.o.length !== 2 || !s.o.every(v => num(v, -1e9, 1e9)) || !lim(s.u, 1e6) || !lim(s.v, 1e6) || !lim(s.z, 1e5)) return null;
-  return { on: s.on !== false, a: s.a, o: [...s.o], u: [...s.u], v: [...s.v], z: [...s.z] };
+  return { on: s.on !== false, a: s.a, o: [...s.o], u: [...s.u], v: [...s.v], z: [...s.z], ...(s.earth === true ? { earth: true } : {}) }; // earth: of a section line (secs.js)
 }
 // A box round outlines, from low to top, with a margin; the sides to whole 100 mm
 export function boxRound(rings, a, low, top, m = 5) {

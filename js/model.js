@@ -9,6 +9,7 @@
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 import { readArea } from './area.js';
 import { readSection } from './crop.js';
+import { readSections } from './secs.js';
 import { readNotes } from './notes.js';
 import { readRestricted } from './restrict.js';
 import { readSites } from './site.js';
@@ -375,6 +376,7 @@ export function readOption(text) {
   o.project.restricted = readRestricted(o.project.restricted);
   { const a = readArea(o.project.area); if (a) o.project.area = a; else delete o.project.area; } // the context area (area.js)
   { const p = o.project, a = readArea(p.extent), s = readSection(p.section); if (a) p.extent = a; else delete p.extent; if (p.crop !== false) delete p.crop; if (s) p.section = s; else delete p.section; } // the model extent and the section box (crop.js)
+  { const s = readSections(o.project.sections); if (s.length) o.project.sections = s; else delete o.project.sections; } // section lines in plan (secs.js)
   { const s = readSites(o.project.sites, o.project.site); delete o.project.site; if (s.length) o.project.sites = s; else delete o.project.sites; } // site boundaries; an older file's one becomes Site A (site.js)
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
