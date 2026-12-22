@@ -9,6 +9,8 @@ import { utcOffset, zoneName } from './geo.js';
 import { inside, bounds } from './geom.js';
 import { verdict } from './space.js';
 import { tierLevels } from './model.js';
+import { meshAt } from './terr.js';
+import { onTerrain, groundOf, beneath, footOf } from './seat.js';
 
 export const STEP = 4; // sun positions per hour
 export const OFFSET = 0.5; // metres off the face
@@ -19,7 +21,8 @@ const MAXPTS = 600000;
 const GREY = [205, 205, 200];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-// solids: [{ b: building index, tri: 9 numbers per triangle }]; ground: cell centres [x, y] at level z0, cells gridG wide.
+// solids: [{ b: building index, tri: 9 numbers per triangle }]; ground: cell centres [x, y] at level z0, a number or a
+// function of x, y (on the terrain), cells gridG wide.
 // kind: 0 facade, 1 roof, 2 underside, 3 ground, 4 against another volume (party wall, roof under a volume above): not counted
 // others: closed solids that cast shade but are not divided (context buildings), 9 numbers per triangle
 export function makeCells(solids, ground, z0, grid, gridG, others = []) {
@@ -27,9 +30,9 @@ export function makeCells(solids, ground, z0, grid, gridG, others = []) {
   for (const s of solids) for (const c of gridObject(s.tri, grid)) { c.obj = s.b; cells.push(c); }
   const bvh = buildBVH(joinTris([...solids.map(s => s.tri), ...others])), cross = makeCrossings(bvh);
   for (const c of cells) if (c.kind < 2 && cross(c.c[0] + c.n[0] * OFFSET, c.c[1] + c.n[1] * OFFSET, c.c[2] + c.n[2] * OFFSET, UP[0], UP[1], UP[2]) % 2) c.kind = 4; // inside another volume
-  const h = gridG / 2;
-  for (const [x, y] of ground) if (cross(x, y, z0 + 0.05, UP[0], UP[1], UP[2]) % 2 === 0) // not under a building (under an overhang is ground)
-    cells.push({ c: [x, y, z0], n: [0, 0, 1], area: gridG * gridG, kind: 3, obj: -1, q: [[x - h, y - h, z0], [x + h, y - h, z0], [x + h, y + h, z0], [x - h, y + h, z0]] });
+  const h = gridG / 2, at = typeof z0 === 'function' ? z0 : () => z0;
+  for (const [x, y] of ground) if (cross(x, y, at(x, y) + 0.05, UP[0], UP[1], UP[2]) % 2 === 0) // not under a building (under an overhang is ground)
+    cells.push({ c: [x, y, at(x, y)], n: [0, 0, 1], area: gridG * gridG, kind: 3, obj: -1, q: [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]].map(q => [...q, at(...q)]) });
   const pts = new Float32Array(cells.length * 6);
   cells.forEach((c, i) => { const o = i * 6; for (let j = 0; j < 3; j++) { pts[o + j] = c.c[j] + c.n[j] * OFFSET; pts[o + 3 + j] = c.n[j]; } });
   return { cells, bvh, pts };
@@ -135,8 +138,8 @@ export function makeHours(view, opts) {
   }
 
   // --- the key of what was calculated: geometry, rules, site and location ---
-  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, (o.project.sites || []).map(q => q.points), opts.location(),
-    signature(o.project.context), (o.project.spaces || []).map(s => [s.id, s.points])]); };
+  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.foot, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, (o.project.sites || []).map(q => q.points), opts.location(),
+    signature(o.project.context), onTerrain(o.project) ? [groundOf(o.project), o.project.terrain.x0, o.project.terrain.y0, o.project.terrain.base, o.project.terrain.z.length] : 0, (o.project.spaces || []).map(s => [s.id, s.points])]); };
 
   // --- the calculation ---
   const workerURL = new URL('./sunw.js', import.meta.url);
@@ -173,7 +176,7 @@ export function makeHours(view, opts) {
       const t0 = performance.now();
       let bb = null; for (const b of o.buildings) for (const t of b.tiers) { const q = bounds(t.outline.points); bb = bb ? [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])] : q; }
       const org = [Math.round((bb[0] + bb[2]) / 2), Math.round((bb[1] + bb[3]) / 2)], loc2 = p => [p[0] - org[0], p[1] - org[1]];
-      const solids = [];
+      const solids = [], feet = []; // feet: what runs down under the ground floors to the terrain: it casts shade, and is no facade
       let z0 = Infinity;
       o.buildings.forEach((b, bi) => {
         const lv = tierLevels(b, rules); z0 = Math.min(z0, b.base);
@@ -181,16 +184,20 @@ export function makeHours(view, opts) {
           const l = lv.get(t.id), g = opts.solid(t, l, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose();
           for (let i = 2; i < p.length; i += 3) p[i] += l.from;
           solids.push({ b: bi, tri: p });
+          if (l.foot < l.from) { const g = opts.solid(t, { from: l.foot, to: l.from }, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += l.foot; feet.push(p); }
         }
       });
       const sites = (o.project.sites || []).map(q => ({ name: q.name, poly: q.points.map(loc2) })), site = sites.length > 0, spaces = (o.project.spaces || []).map(q => ({ id: q.id, name: q.name, poly: q.points.map(loc2) }));
       const areas = site ? sites.map(q => q.poly) : [[[bb[0] - MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[1] - MARGIN], [bb[2] + MARGIN, bb[3] + MARGIN], [bb[0] - MARGIN, bb[3] + MARGIN]].map(loc2)];
-      const ground = groundCells([...areas, ...spaces.map(q => q.poly)], s.grid);
+      // the open ground: on the terrain where our buildings stand on it, else flat, at the lowest base
+      const flat = z0, tr = onTerrain(o.project) ? o.project.terrain : null, g0 = groundOf(o.project), at = tr ? (x, y) => { const h = meshAt(tr, x + org[0], y + org[1]); return h === null ? 0 : h - g0; } : () => flat;
+      let ground = groundCells([...areas, ...spaces.map(q => q.poly)], s.grid);
+      if (tr) ground = ground.filter(q => !beneath(o.buildings, [q[0] + org[0], q[1] + org[1]], at(...q)));
       if (ground.length > MAXPTS) throw new Error('The ground grid is too fine for this site: make the grid larger.');
       // context buildings near enough to shade what is tested: the buildings, the site and the open spaces
       let reach = bb; for (const p of [...areas, ...spaces.map(q => q.poly)]) { const q = bounds(p); reach = [Math.min(reach[0], q[0] + org[0]), Math.min(reach[1], q[1] + org[1]), Math.max(reach[2], q[2] + org[0]), Math.max(reach[3], q[3] + org[1])]; }
-      const others = near(o.project.context || [], reach, REACH).map(c => { const g = opts.prism(c.points, c.base, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += c.base; return p; });
-      const { cells, bvh, pts } = makeCells(solids, ground, z0, s.grid, s.grid, others);
+      const others = near(o.project.context || [], reach, REACH).map(c => { const z = footOf(c), g = opts.prism(c.points, z, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += z; return p; });
+      const { cells, bvh, pts } = makeCells(solids, ground, at, s.grid, s.grid, [...others, ...feet]);
       if (cells.length > MAXPTS) throw new Error(`${nf(cells.length)} points are too many: make the grid larger.`);
       if (site) for (const c of cells) if (c.kind === 3) { const i = areas.findIndex(p => inside(c.c, p)); c.site = i >= 0 ? i : false; } // the site each piece of open ground is in
       say(`Casting ${nf(cells.length * suns.length)} rays…`);

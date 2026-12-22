@@ -1,7 +1,7 @@
 // Terrain from Forma (forma.js) and trees, from Forma or from open maps (trees.js, Add trees), as context: seen in plan (contours, tree crowns) and in 3D (the ground
 // with its contours, the trees), where they take and cast shadows. Not part of the option's buildings or figures. Kept per option until the project file
 // exists (phase 1). Real coordinates in metres; heights in m AOD, drawn from the option's ground, which is
-// opt.project.ground m AOD (0 in the tool). Our buildings stand at 0: placing them on the terrain is phase 4.
+// opt.project.ground m AOD (0 in the tool). Our buildings stand on it (seat.js).
 //   terrain - { x0, y0 (BNG of the first point), step (m), nx, ny, base (m AOD), z: [tenths of a metre above
 //             base, row by row from the south-west; null where there is none], src }
 //   trees   - [{ id, p: [E, N], aod (its foot), h (height), r (crown radius), src }]
@@ -36,6 +36,14 @@ export function terrainAt(t, e, n) {
   if (h.some(v => v === null)) return null;
   const u = fx - i, v = fy - j;
   return t.base + ((h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[2] * (1 - u) + h[3] * u) * v) / 10;
+}
+// Height of the terrain at a point as its mesh is drawn, two triangles a cell, in m AOD, or null
+export function meshAt(t, e, n) {
+  const fx = (e - t.x0) / t.step, fy = (n - t.y0) / t.step, i = Math.floor(fx), j = Math.floor(fy);
+  if (i < 0 || j < 0 || i >= t.nx - 1 || j >= t.ny - 1) return null;
+  const q = (a, b) => t.z[b * t.nx + a], a = q(i, j), b = q(i + 1, j), c = q(i, j + 1), d = q(i + 1, j + 1), u = fx - i, v = fy - j;
+  if ([a, b, c, d].some(x => x === null)) return null;
+  return t.base + (u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v) / 10;
 }
 // Contour lines every `every` metres: { lines: [[x0, y0, x1, y1, level (m AOD)], ...] in BNG, major: the same, every fifth line },
 // by marching squares over the grid
@@ -177,7 +185,7 @@ export function makeTerrain(ctx) {
   }
 
   function refresh() {
-    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, src = sourcesOf(ctx.opt().project), k = JSON.stringify([!!t, n, nb, show, ground(), src.map(q => q.key + q.from)]);
+    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, src = sourcesOf(ctx.opt().project), seated = ctx.opt().project.seat !== false, k = JSON.stringify([!!t, n, nb, show, seated, ground(), src.map(q => q.key + q.from)]);
     if (k === panelKey) return;
     panelKey = k;
     if (!t && !n && !nb) return ctx.panel.replaceChildren();
@@ -193,13 +201,18 @@ export function makeTerrain(ctx) {
       rows.push(el('div', { className: 'hrow' }, tick('t', 'Terrain', 'Show the terrain: contours in plan, the ground in 3D. A choice of this computer'), el('span', { className: 'fill' }), sel));
     }
     if (t) rows.push(el('div', { className: 'hrow' }, tick('d', 'Underlays on the terrain in 3D', 'In 3D, lay the lines of the underlays on the terrain, so the terrain does not hide them. Only how they are drawn: the underlays stay flat, and in plan nothing changes. Untick for level 0')));
+    if (t) { // part of the option, not of this computer
+      const b = el('input', { type: 'checkbox', id: 'tseat', checked: seated });
+      b.onchange = () => { const on = b.checked; b.blur(); ctx.change(() => { const p = ctx.opt().project; if (on) delete p.seat; else p.seat = false; }); };
+      rows.push(el('div', { className: 'hrow' }, el('label', { title: 'Every building of ours comes down to the first corner that touches the terrain and runs down until all its corners are in the ground. Saved with the option. Untick to stand them all on 0' }, b, ' Our buildings on the terrain')));
+    }
     if (n) rows.push(el('div', { className: 'hrow' }, tick('tr', `Trees (${f(n)})`, 'Show the trees in plan and 3D. A choice of this computer')));
     if (t || n) {
       const open = trees().some(q => q.src === 'open'), btns = [];
       const button = (text, f, said) => { const b = el('button', { textContent: text }); b.onclick = () => { b.blur(); ctx.change(() => { f(ctx.opt().project); }); ctx.toast(said + ' Ctrl+Z brings them back.'); }; btns.push(b); };
       if (t) button('Remove terrain', p => { delete p.terrain; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; if (p.trees) p.trees = p.trees.map(q => ({ ...q, aod: ground() })); }, 'Terrain removed; the Forma buildings and the trees stand on the flat ground.');
       if (n) button('Remove trees', p => { delete p.trees; }, 'Trees removed.');
-      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels, ours on 0 for now. Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from Forma.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
+      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels. ${seated ? 'Each of ours has its ground floor where the first corner of its footprint touches the terrain, the highest one, and runs down from there until all its corners are in the ground; that part is not a storey and has no area.' : 'Ours stand on 0.'} Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from Forma.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
     }
     // where each dataset comes from and how accurate it is (src.js)
     if (src.length) rows.push(el('details', { className: 'srcs' }, el('summary', { textContent: 'Sources and accuracy' }),

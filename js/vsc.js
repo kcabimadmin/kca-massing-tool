@@ -11,6 +11,7 @@
 import { buildBVH, makeOccluded, makeCrossings } from './sunpos.js';
 import { signedArea, bounds, dist } from './geom.js';
 import { signature } from './ctx.js';
+import { footOf } from './seat.js';
 
 export const STEP = 3; // metres between points along a facade
 export const STOREY = 3; // metres, the storey height assumed for the neighbours
@@ -99,7 +100,7 @@ export function makeVsc(view, opts) {
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const nf = (x, d = 0) => x.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
   let res = null, shown = false, busy = false, mesh = null, pick = null;
-  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, signature(o.project.context)]); };
+  const key = () => { const o = opts.opt(); return JSON.stringify([o.buildings.map(b => [b.base, b.foot, b.tiers.map(t => [t.id, t.on, t.outline.points, t.storeys, t.floorHeights, t.courts])]), opts.rules().floorHeights, signature(o.project.context)]); };
   const stale = () => !!res && key() !== res.key;
   const workerURL = new URL('./vscw.js', import.meta.url);
   function cast(bvh, pts, sky, prog) { // in workers, as Sun hours does
@@ -130,13 +131,13 @@ export function makeVsc(view, opts) {
       const t0 = performance.now();
       let bb = null, top = 0;
       const solids = [];
-      for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const q = bounds(t.outline.points), l = lv.get(t.id); top = Math.max(top, l.to); bb = bb ? [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])] : q; } }
+      for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const q = bounds(t.outline.points), l = lv.get(t.id); top = Math.max(top, l.to - b.base + (b.foot || 0)); bb = bb ? [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])] : q; } }
       const org = [Math.round((bb[0] + bb[2]) / 2), Math.round((bb[1] + bb[3]) / 2)], loc = p => [p[0] - org[0], p[1] - org[1]];
       const reach = Math.max(30, 2.2 * top); // the 25° line from a window reaches h / tan 25° ≈ 2.1 h
       say('Setting the points on the neighbours…'); await new Promise(r => setTimeout(r, 30));
-      for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const l = lv.get(t.id), g = opts.solid(t, l, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += l.from; solids.push(p); } }
+      for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const l = lv.get(t.id), g = opts.solid(t, { from: l.foot, to: l.to }, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += l.foot; solids.push(p); } }
       const near = ctx.filter(c => { const q = bounds(c.points); return q[0] < bb[2] + reach + 200 && q[2] > bb[0] - reach - 200 && q[1] < bb[3] + reach + 200 && q[3] > bb[1] - reach - 200; }); // what can block the sky of a point
-      const others = near.map(c => { const g = opts.prism(c.points, c.base, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += c.base; return p; });
+      const others = near.map(c => { const z = footOf(c), g = opts.prism(c.points, z, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += z; return p; });
       const join = list => { let n = 0; for (const t of list) n += t.length; const a = new Float32Array(n); let k = 0; for (const t of list) { a.set(t, k); k += t.length; } return a; };
       const scheme = o.buildings.flatMap(b => b.tiers.map(t => t.outline.points.map(loc)));
       let list = facadePoints(near.map(c => ({ points: c.points.map(loc), base: c.base, h: c.h })), scheme, reach);

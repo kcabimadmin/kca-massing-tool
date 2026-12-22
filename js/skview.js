@@ -7,6 +7,8 @@
 import * as T from '../lib/three.module.js';
 import { View, cutShadow } from './view.js';
 import { tierLevels, useOf, zoneBands, courtsOf } from './model.js';
+import { meshAt } from './terr.js';
+import { footOf } from './seat.js';
 import { inside, signedArea } from './geom.js';
 import { contours } from './terr.js';
 import { cutLine } from './crop.js';
@@ -48,14 +50,7 @@ export function prismEdges(ring, z0, z1) {
   });
   return out;
 }
-// Height of the terrain at a point as its mesh is drawn, two triangles a cell, in m AOD, or null
-export function meshAt(t, e, n) {
-  const fx = (e - t.x0) / t.step, fy = (n - t.y0) / t.step, i = Math.floor(fx), j = Math.floor(fy);
-  if (i < 0 || j < 0 || i >= t.nx - 1 || j >= t.ny - 1) return null;
-  const q = (a, b) => t.z[b * t.nx + a], a = q(i, j), b = q(i + 1, j), c = q(i, j + 1), d = q(i + 1, j + 1), u = fx - i, v = fy - j;
-  if ([a, b, c, d].some(x => x === null)) return null;
-  return t.base + (u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v) / 10;
-}
+export { meshAt };
 // Trees spread over outlines, clear of every building; always the same for an outline. Not drawn now (Max, 22/12/2026:
 // they filled the site); kept for the green areas to be drawn later, which will say where they go
 export function siteTrees(sites, blocks, most = 500) {
@@ -232,27 +227,27 @@ export function makeSketchView(ctx) {
         const l = lv.get(t.id); if (!l) continue;
         const tint = id => (set.colours && id !== 'residential' ? rgb(useOf(id).colour) : null), own = tint(t.use);
         const garden = set.green && b.tiers.some(x => x.on === t.id); // the roof of a podium
-        fill('solid', View.solid(t, l, o), l.from, n => (garden && n[2] > 0.7 ? ROOFGARDEN : wallColour(n, own)));
+        fill('solid', View.solid(t, { from: l.foot, to: l.to }, o), l.foot, n => (garden && n[2] > 0.7 ? ROOFGARDEN : wallColour(n, own)));
         if (set.colours && !t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of view.zones(t, band.s0)?.parts || []) for (const q of z.pieces) {
           const s = new T.Shape(q.map(v => new T.Vector2(...loc(v)))), ztint = tint(z.use);
           fill('zone', new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0] - 0.02, bevelEnabled: false }), l.floors[band.s0] + 0.01, n => wallColour(n, ztint));
         }
         for (const ring of [t.outline.points, ...courtsOf(t).map(c => c.points)]) {
           const q = ring.map(loc);
-          for (const e of prismEdges(q, l.from, l.to)) pen(e, PEN, 1.6, true);
-          for (const z of l.floors) if (z > l.from + 0.5 && z < l.to - 0.5) q.forEach((v, i) => stroke('pen', [...v, z], [...q[(i + 1) % q.length], z], PENCIL, 0.42, 0.75, 0.5, 0));
+          for (const e of prismEdges(q, l.foot, l.to)) pen(e, PEN, 1.6, true);
+          for (const z of l.floors) if (z > l.foot + 0.5 && z < l.to - 0.5) q.forEach((v, i) => stroke('pen', [...v, z], [...q[(i + 1) % q.length], z], PENCIL, 0.42, 0.75, 0.5, 0));
         }
       }
     }
     // The context
     if (ctx.contextOn()) for (const x of view.crop ? view.crop.context() : p.context || []) {
       if (!(x.points?.length > 2)) continue;
-      const z0 = x.base || 0;
-      fill('solid', View.solid({ outline: { points: x.points }, courts: [] }, { from: 0, to: x.h }, o), z0, n => {
+      const z0 = footOf(x), h = (x.base || 0) + x.h - z0; // down to the ground (seat.js)
+      fill('solid', View.solid({ outline: { points: x.points }, courts: [] }, { from: 0, to: h }, o), z0, n => {
         const g = Math.abs(n[2]) > 0.7 ? 0.9 : 0.8 + 0.12 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1]);
         return [0.5 * g + 0.48, 0.4925 * g + 0.47, 0.48 * g + 0.45];
       });
-      for (const e of prismEdges(x.points.map(loc), z0, z0 + x.h)) stroke('fine', e[0], e[1], CTXLINE, 0.5, 1, 0.8, 0.5, e);
+      for (const e of prismEdges(x.points.map(loc), z0, z0 + h)) stroke('fine', e[0], e[1], CTXLINE, 0.5, 1, 0.8, 0.5, e);
     }
     const mesh = (P, C, m, idx) => {
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); if (C) g.setAttribute('col', new T.Float32BufferAttribute(C, 3)); if (idx) g.setIndex(idx); g.computeVertexNormals(); // the shadows need the normals

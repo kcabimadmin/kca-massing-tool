@@ -4,7 +4,8 @@
 import * as T from '../lib/three.module.js';
 import { tierLevels, useOf, courtsOf, cleanCourts, solidPieces, zoneBands } from './model.js';
 import { signedArea, bounds } from './geom.js';
-import { meshAt } from './skview.js';
+import { meshAt } from './terr.js';
+import { footOf } from './seat.js';
 import { readSection, boxRound, facesOf, depth, holds, capsOf, groundCut, groundTop, cropContext, LEAST } from './crop.js';
 import { readArea } from './area.js';
 import { signature } from './ctx.js';
@@ -58,7 +59,7 @@ export function makeSection(ctx) {
     for (const t of b.tiers) {
       const l = lv.get(t.id); if (!l) continue;
       const cs = courtsOf(t).map(c => c.points), whole = !cs.length || cleanCourts(t);
-      for (const rings of whole ? [[t.outline.points, ...cs]] : solidPieces(t).map(p => [p])) out.push({ rings, z0: l.from, z1: l.to, levels: l.floors, use: t.use, tier: t.id, off: 0 });
+      for (const rings of whole ? [[t.outline.points, ...cs]] : solidPieces(t).map(p => [p])) out.push({ rings, z0: l.foot, z1: l.to, levels: l.floors, use: t.use, tier: t.id, off: 0 });
       if (!t.on && t.groundZones?.length) for (const d of zoneBands(t)) if (d.zones.length) for (const z of view.zones(t, d.s0)?.parts || []) for (const p of z.pieces) out.push({ rings: [p], z0: l.floors[d.s0], z1: l.floors[d.s1], use: z.use, tier: t.id, off: 0.008 }); // a zone, just in front of its volume
     }
     return out;
@@ -90,7 +91,7 @@ export function makeSection(ctx) {
       const F = facesOf(s), P = F.map(f => f.p), bb = bounds(P);
       for (const c of ctx.context() || []) {
         const q = c.points[0]; if (q[0] < bb[0] - 500 || q[0] > bb[2] + 500 || q[1] < bb[1] - 500 || q[1] > bb[3] + 500) continue; // far away
-        add(out.context, capsOf({ rings: [c.points], z0: c.base, z1: c.base + c.h }, s, tri));
+        add(out.context, capsOf({ rings: [c.points], z0: footOf(c), z1: c.base + c.h }, s, tri));
       }
     }
     return out;
@@ -191,7 +192,7 @@ export function makeSection(ctx) {
     if (!rings.length) rings.push(...(proj().sites || []).map(s => s.points));
     if (!rings.length) return null;
     let low = 0, top = 10; const t = ctx.terrain(), g0 = ctx.ground();
-    for (const b of list) for (const l of tierLevels(b, view.rules).values()) { low = Math.min(low, l.from); top = Math.max(top, l.to); }
+    for (const b of list) for (const l of tierLevels(b, view.rules).values()) { low = Math.min(low, l.foot); top = Math.max(top, l.to); }
     if (t) for (const q of rings.flat()) { const h = meshAt(t, q[0], q[1]); if (h !== null) { low = Math.min(low, h - g0); top = Math.max(top, h - g0 + 3); } }
     return boxRound(rings, ctx.axis(), low - 5, top + 5, 10);
   }

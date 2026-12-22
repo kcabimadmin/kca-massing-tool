@@ -8,6 +8,7 @@ import * as T from '../lib/three.module.js';
 import { View } from './view.js';
 import { tierLevels } from './model.js';
 import { terrainAt } from './terr.js';
+import { along } from './seat.js';
 import { depth } from './crop.js';
 
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
@@ -277,11 +278,6 @@ export function makeModelView(ctx) {
     if (!P) { sphere = new T.Sphere(new T.Vector3(), 50); return scene; }
     const add = (g, m, edge = false) => { const x = new T.Mesh(g, m); x.castShadow = x.receiveShadow = true; x.userData.edge = edge; scene.add(x); return x; };
     const loc = q => [q[0] - o[0], q[1] - o[1]];
-    // Our buildings
-    for (const b of ctx.opt().buildings) {
-      const lv = tierLevels(b, view.rules);
-      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber, true); m.position.z = l.from; }
-    }
     // What the section box cuts, as the model sawn through; the base stays whole
     const cut = view.crop?.box && view.crop.cuts(), saw = (l, m) => {
       const q = []; for (let i = 0; i < l.length; i += 3) { const t = l.slice(i, i + 3); if (t.every(v => Math.abs(toLocal(P, v)[0]) <= P.hu + 0.1 && Math.abs(toLocal(P, v)[1]) <= P.hv + 0.1)) for (const v of t) q.push(...loc(v), v[2]); }
@@ -296,6 +292,12 @@ export function makeModelView(ctx) {
     const H = new Float64Array((nu + 1) * (nv + 1));
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const q = toReal(P, [-P.hu + 2 * P.hu * i / nu, -P.hv + 2 * P.hv * j / nv]), h = tr ? terrainAt(tr, q[0], q[1]) : null; H[j * (nu + 1) + i] = h === null ? 0 : h - g0; }
     const S = sheets(H, nu, nv, P.hu, P.hv, tr ? ctx.step() : 0, g0, board);
+    // Our buildings, down to the lowest sheet under their outline
+    const lowest = ring => Math.min(...along(ring).map(q => S.at(...toLocal(P, q))));
+    for (const b of ctx.opt().buildings) {
+      const lv = tierLevels(b, view.rules);
+      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const z = t.on ? l.from : Math.min(l.foot, lowest(t.outline.points)), m = add(View.solid(t, { from: z, to: l.to }, o), mat.timber, true); m.position.z = z; }
+    }
     const pos = [];
     for (const q of S.tris) { const w = loc(toReal(P, q)); pos.push(w[0], w[1], q[2]); }
     const gg = new T.BufferGeometry(); gg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); gg.computeVertexNormals();
@@ -349,7 +351,7 @@ export function makeModelView(ctx) {
       const q = cutToPlinth(P, x.points);
       if (!q) continue;
       let z0 = x.base || 0, h = x.h;
-      if (tr) { const mid = q.reduce((r, v) => [r[0] + v[0] / q.length, r[1] + v[1] / q.length], [0, 0]), g = S.at(...toLocal(P, mid)); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the sheet under it, the roof where it was
+      if (tr) { const g = lowest(q); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the lowest sheet under it, the roof where it was
       const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
     }
     // Trees, as model trees: a ball on a stick

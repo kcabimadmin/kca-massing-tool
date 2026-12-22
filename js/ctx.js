@@ -4,8 +4,10 @@
 //   context - [{ id, points, base (metres above our ground, 0 = the option's ground), h (height), src }]
 //   src     - 'osm': outlines from a layer of an underlay, such as CTX-BUILDINGS, with one height typed in
 //             'forma': the Forma site export, with the heights of the Overture buildings (forma.js); aod: the real
-//             level of its base in m AOD, kept for when the terrain comes (the tool's ground is flat for now)
+//             level of its base in m AOD, kept when the terrain is removed
+//   base and foot (metres it runs down under base to the ground) are set on the terrain by seat.js
 // Outlines whose middle is inside the site boundary are left out: they are taken as demolished.
+import { footOf } from './seat.js';
 import { area, outlineOk, clean, bounds, dist, inside, innerPoint, TOL } from './geom.js';
 
 export const DEFAULT_H = 9; // metres: three storeys, for an OpenStreetMap outline with no height
@@ -53,7 +55,7 @@ export function fromLayer(u, l, h, sites = []) {
 // A short fingerprint of the list, to tell whether it changed: far cheaper than writing out every point
 export function signature(list) {
   let a = 0, b = 0;
-  for (const c of list || []) { a += c.points.length + c.h * 7 + (c.base || 0) * 3; for (const q of c.points) b += q[0] * 1e-3 + q[1] * 1.7e-3; }
+  for (const c of list || []) { a += c.points.length + c.h * 7 + (c.base || 0) * 3 + (c.foot || 0) * 5; for (const q of c.points) b += q[0] * 1e-3 + q[1] * 1.7e-3; }
   return `${(list || []).length},${a},${b}`;
 }
 // The context within r metres of a box [x0, y0, x1, y1]: what can shade it
@@ -89,7 +91,7 @@ export function makeContext(ctx) {
     const k = JSON.stringify([view.o, signature(seen())]);
     if (!mesh || k !== key) {
       if (mesh) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.children[0].geometry.dispose(); mesh.children[0].material.dispose(); }
-      const parts = seen().map(c => { const g = ctx.prism(c.points, c.base, c.base + c.h, view.o); g.translate(0, 0, c.base); return g; });
+      const parts = seen().map(c => { const z = footOf(c), g = ctx.prism(c.points, z, c.base + c.h, view.o); g.translate(0, 0, z); return g; });
       const g = new T.BufferGeometry(), pos = [];
       for (const q of parts) { pos.push(...q.getAttribute('position').array); q.dispose(); }
       g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();

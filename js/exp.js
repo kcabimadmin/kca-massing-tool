@@ -13,6 +13,7 @@ import { USES, useOf, tierLevels, zoneShape, zoneBands, levelName, courtsOf, fig
 import { signedArea, area, innerPoint } from './geom.js';
 import { shapeOf } from './restrict.js';
 import { bySite } from './site.js';
+import { groundOf } from './seat.js';
 
 export const FORMAT = 'kca-massing-revit';
 export const VERSION = 1;
@@ -112,6 +113,19 @@ export function volumes(opt) {
   }
   return out.map(v => ({ ...v, ...areasOf(v, rules) }));
 }
+// What runs down under a ground floor to the terrain (seat.js), as solids of their own, B01-A-BASE: not a storey, so
+// no areas, and not among the volumes. { id, building, use, z0, z1, polys }
+export function bases(opt) {
+  const out = [];
+  for (const b of opt.buildings) if (b.foot > 0) b.tiers.forEach((t, i) => {
+    if (t.on) return;
+    const parts = tidy(courtsOf(t).length ? clip.difference(mp(t.outline.points), ...courtsOf(t).map(c => mp(c.points))) : mp(t.outline.points));
+    parts.forEach((p, k) => out.push({ id: `${b.name}-${letter(i)}-BASE${parts.length > 1 ? `-${k + 1}` : ''}`, building: b.name, use: t.use, z0: b.base - b.foot, z1: b.base, polys: [p] }));
+  });
+  return out;
+}
+// The tool's 0, where the levels of the exports are measured from
+const zero = opt => { const p = opt.project; return p.ground === undefined && !p.terrain ? '' : `${groundOf(p).toFixed(2)} m AOD`; };
 // GEA, GIA and NIA of a volume, with the rules of the figures (model.js): the first storey of a volume on the
 // ground counts as a ground floor
 export function areasOf(v, rules) {
@@ -160,10 +174,13 @@ export function revitJson(opt, o, vols = volumes(opt), when = new Date()) {
   return JSON.stringify({
     format: FORMAT, version: VERSION, option: opt.name, exported: when.toISOString(), tool: 'KCA Massing Tool',
     origin: { e: o.e, n: o.n, note: 'Real coordinates (metres) of 0,0 in this file; it goes on the Revit internal origin' },
-    units: 'footprint_mm and holes_mm in millimetres from the origin; levels in metres from the tool\'s 0 (Revit internal origin elevation)',
+    units: 'footprint_mm and holes_mm in millimetres from the origin; levels in metres from the tool\'s 0 (Revit internal origin elevation)' + (zero(opt) ? `, which is ${zero(opt)}` : ''),
     rules: { ground_floor_m: r.floorHeights.ground, typical_floor_m: r.floorHeights.typical, gia_rate: r.rates.gia,
       nia_residential: r.rates.niaResidential, nia_residential_ground: r.rates.niaResidentialGround, nia_other: r.rates.niaOther, home_sizes_m2: r.homeSizes },
     uses: USES.map(u => ({ id: u.id, name: u.name, colour: u.colour, excluded: !!u.excluded })),
+    bases: bases(opt).map(v => ({ // under the ground floors, down to the terrain; no areas
+      id: v.id, building: v.building, use_id: v.use, base_m: round(v.z0), top_m: round(v.z1), footprint_mm: v.polys[0][0].map(q => local(o, q)), holes_mm: v.polys[0].slice(1).map(h => h.map(q => local(o, q))),
+    })),
     volumes: vols.map(v => ({
       id: v.id, building: v.building, use: useOf(v.use).name, use_id: v.use, level: v.level, levels: v.levels, ground: v.ground,
       storeys: v.storeys, base_m: round(v.z0), top_m: round(v.z1), height_m: round(v.z1 - v.z0), first_floor_m: round(v.first), typical_floor_m: round(v.typical),
@@ -248,7 +265,7 @@ export function prism(poly, z0, z1) {
 export function dae(opt, o, vols = volumes(opt), when = new Date()) {
   const used = [...new Set(vols.map(v => v.use))], geo = [], nodes = new Map();
   const L = p => local(o, p);
-  for (const v of vols) {
+  for (const v of [...vols, ...bases(opt)]) {
     const poly = v.polys[0].map(r => r.map(L)), { P, T } = prism(poly, mm(v.z0), mm(v.z1)), gid = ncname('g-' + v.id);
     geo.push(`<geometry id="${gid}" name="${xml(v.id)}"><mesh><source id="${gid}-p"><float_array id="${gid}-pa" count="${P.length * 3}">${P.flat().join(' ')}</float_array><technique_common><accessor source="#${gid}-pa" count="${P.length}" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source><vertices id="${gid}-v"><input semantic="POSITION" source="#${gid}-p"/></vertices><triangles material="m" count="${T.length}"><input semantic="VERTEX" source="#${gid}-v" offset="0"/><p>${T.flat().join(' ')}</p></triangles></mesh></geometry>`);
     if (!nodes.has(v.building)) nodes.set(v.building, []);
@@ -336,7 +353,7 @@ export function ifc(opt, vols = volumes(opt), when = new Date(), bng = false) {
     const bPl = place(sitePl), bld = add(`IFCBUILDING(${str(guid(key + '|b|' + bn))},$,${str(bn)},$,$,${bPl},$,$,.ELEMENT.,$,$,$)`);
     buildings.push(bld);
     const elems = [];
-    for (const v of vols.filter(x => x.building === bn)) {
+    for (const v of [...vols, ...bases(opt)].filter(x => x.building === bn)) {
       const [ox, oy] = v.polys[0][0][0], rel = r => r.map(([x, y]) => [x - ox, y - oy]);
       const ring = r => { const p = rel(r); return add(`IFCPOLYLINE((${[...p, p[0]].map(pt2).join(',')}))`); };
       const [outer, ...holes] = v.polys[0];
@@ -344,8 +361,9 @@ export function ifc(opt, vols = volumes(opt), when = new Date(), bng = false) {
       const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${o3},$,$)`)},${zDir},${real(v.z1 - v.z0)})`);
       add(`IFCSTYLEDITEM(${solid},(${style[v.use]}),$)`);
       const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)}))`);
-      const el = add(`IFCBUILDINGELEMENTPROXY(${str(guid(key + '|v|' + v.id))},$,${str(v.id)},${str(useOf(v.use).name)},${str('Massing volume')},${place(bPl, [ox, oy, v.z0])},${shape},$,.NOTDEFINED.)`);
+      const el = add(`IFCBUILDINGELEMENTPROXY(${str(guid(key + '|v|' + v.id))},$,${str(v.id)},${str(useOf(v.use).name)},${str(v.storeys ? 'Massing volume' : 'Base down to the terrain')},${place(bPl, [ox, oy, v.z0])},${shape},$,.NOTDEFINED.)`);
       elems.push(el);
+      if (!v.storeys) continue; // a base has no figures
       const prop = (n, val) => add(`IFCPROPERTYSINGLEVALUE(${str(n)},$,${val},$)`);
       const ps = [prop('Building', `IFCLABEL(${str(v.building)})`), prop('Volume', `IFCLABEL(${str(v.id)})`), prop('Use', `IFCLABEL(${str(useOf(v.use).name)})`),
         prop('Storeys', `IFCINTEGER(${v.storeys})`), prop('Base level', `IFCLENGTHMEASURE(${real(v.z0)})`), prop('Top level', `IFCLENGTHMEASURE(${real(v.z1)})`),
@@ -373,6 +391,7 @@ export function rhinoData(opt, o, vols = volumes(opt)) {
         'Footprint (m2)': f(v.area), 'GEA (m2)': f(v.gea), 'GIA (m2)': f(v.gia), 'NIA (m2)': f(v.nia),
         ...Object.fromEntries(opt.project.rules.homeSizes.map((m2, i) => [`Homes at ${m2} m2`, f(v.homes[i])])) },
     })),
+    bases: bases(opt).map(v => ({ id: v.id, use: v.use, z0: mm(v.z0), z1: mm(v.z1), rings: v.polys[0].map(L), floors: [], text: { Building: v.building, Volume: v.id, Note: 'Base down to the terrain, not a storey: no areas' } })),
     sites: ex.sites.map(s => ({ name: s.name, ring: L(s.points) })), restricted: ex.restricted.map(r => ({ name: r.name, ring: L(r.points) })),
   };
 }
@@ -386,7 +405,7 @@ export function readme(opt, o, p, made, when = new Date()) {
     '',
     'Export origin',
     `  0,0,0 in the Revit, Rhino, SketchUp and DXF files is the real point E ${o.e} m, N ${o.n} m.`,
-    '  Those files are TRUNCATED: add E and N to get back to real coordinates. Levels are from the tool\'s 0.',
+    '  Those files are TRUNCATED: add E and N to get back to real coordinates. Levels are from the tool\'s 0' + (zero(opt) ? `, which is ${zero(opt)}.` : '.'),
     '  A red cross marks 0,0 in the Rhino, SketchUp and DXF files: it has to land on the origin of the software',
     '  (Revit: the internal origin; Rhino and SketchUp: the world origin; CAD: 0,0).',
     '  The IFC is in REAL coordinates, in metres.',
@@ -402,6 +421,7 @@ export function readme(opt, o, p, made, when = new Date()) {
       [line('csv'), 'the figures per volume (Excel)'],
     ].filter(([l]) => l).flatMap(([l, d]) => [l, `      ${d}`]),
     '',
+    ...(bases(opt).length ? ['Buildings stand on the terrain: the ground floor is at the first corner that touches it, and a base (names', 'ending in -BASE) runs down from there to the ground. Bases are not storeys and have no areas. They are in the', 'Rhino, SketchUp and IFC files, and in the Revit JSON under "bases", which Massing Import does not read yet.', ''] : []),
     'Figures are early-stage estimates: GEA is the outline drawn times the storeys; GIA and NIA are shares of it.',
   ].join('\r\n') + '\r\n';
 }

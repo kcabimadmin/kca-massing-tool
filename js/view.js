@@ -423,14 +423,14 @@ export class View {
         let p = t.outline.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]);
         if (signedArea(p) < 0) p = p.reverse();
         const cs = courtsOf(t).map(z => z.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]));
-        const g = View.solid(t, l, this.o);
+        const g = View.solid(t, { from: l.foot, to: l.to }, this.o); // from down in the ground (seat.js)
         const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: this.tint?.(b, t) ?? useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
         const faded = m.material.transparent, off = this.dim(t.use) && !sel; // a use not picked out in the legend; the selection stays solid
         if (off && !faded) { m.material.transparent = true; m.material.opacity = 0.14; m.material.depthWrite = false; }
-        m.position.z = l.from;
+        m.position.z = l.foot;
         m.userData = { id: b.id, tier: t.id };
         if (!this.tint && !t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
           const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
@@ -441,9 +441,10 @@ export class View {
           this.masses.add(zm);
         }
         const e = [];
-        for (const z of l.floors) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
-        for (const q of p) e.push(q[0], q[1], l.from, q[0], q[1], l.to);
-        for (const c of cs) { for (const z of l.floors) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.from, q[0], q[1], l.to); }
+        const zs = l.foot < l.from ? [l.foot, ...l.floors] : l.floors;
+        for (const z of zs) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
+        for (const q of p) e.push(q[0], q[1], l.foot, q[0], q[1], l.to);
+        for (const c of cs) { for (const z of zs) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.foot, q[0], q[1], l.to); }
         const eg = new T.BufferGeometry();
         eg.setAttribute('position', new T.Float32BufferAttribute(e, 3));
         this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : off ? '#6b7280' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : off ? 0.25 : 0.6 })));
@@ -458,7 +459,7 @@ export class View {
     for (const b of this.buildings) for (const [id, l] of tierLevels(b, this.rules)) {
       const t = b.tiers.find(q => q.id === id); if (!t) continue;
       for (const q of t.outline.points) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-      low = Math.min(low, l.from); top = Math.max(top, l.to);
+      low = Math.min(low, l.foot); top = Math.max(top, l.to);
     }
     this.extent = Number.isFinite(x0) ? { c: [(x0 + x1) / 2 - this.o[0], (y0 + y1) / 2 - this.o[1]], r: Math.max(20, Math.hypot(x1 - x0, y1 - y0) / 2), low, top } : null;
     if (!this.sunVec || !this.extent) return;
@@ -650,7 +651,7 @@ export class View {
         const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], z).project(this.cam);
         return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h];
       });
-      const lo = put(l.from), hi = put(l.to);
+      const lo = put(l.foot), hi = put(l.to);
       out.push(lo, hi, ...lo.map((q, i) => { const k = (i + 1) % lo.length; return [q, lo[k], hi[k], hi[i]]; }));
     }
     return out;

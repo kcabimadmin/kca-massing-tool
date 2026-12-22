@@ -25,6 +25,7 @@ import { fetchTrees, MOST_KM2 as TREES_KM2, MOST as TREES_MOST } from './trees.j
 import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT } from './parcels.js';
 import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './area.js';
 import { makeTerrain, seatTrees } from './terr.js';
+import { seatAll, onTerrain, groundOf } from './seat.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { makeSketchView } from './skview.js';
 import { makeSection } from './section.js';
@@ -89,8 +90,8 @@ const ctxB = makeContext({
 // Shadows on the ground in plan, while the Sun bar is on, and on the shadow study sheet (shade.js)
 const shade = makeShade({
   view, on: () => sun.on,
-  volumes: () => [...opt.buildings.flatMap(b => { const lv = M.tierLevels(b, rules()); return b.tiers.map(t => ({ points: t.outline.points, from: lv.get(t.id).from, to: lv.get(t.id).to, holes: M.courtsOf(t).map(z => z.points) })); }),
-    ...(view.crop?.context() || opt.project.context || []).map(c => ({ points: c.points, from: c.base, to: c.base + c.h }))],
+  volumes: () => [...opt.buildings.flatMap(b => { const lv = M.tierLevels(b, rules()); return b.tiers.map(t => ({ points: t.outline.points, from: lv.get(t.id).from - b.base, to: lv.get(t.id).to - b.base, holes: M.courtsOf(t).map(z => z.points) })); }), // each on the ground it stands on (seat.js)
+    ...(view.crop?.context() || opt.project.context || []).map(c => ({ points: c.points, from: 0, to: c.h }))],
 });
 // Open spaces, tested one by one for sun in Sun hours (space.js)
 const spaces = makeSpaces({
@@ -191,6 +192,7 @@ function hint() {
 
 // ---------- history and autosave ----------
 function commit(before) {
+  seatAll(opt); // on the terrain (seat.js)
   if (before === snapText()) return;
   follow(JSON.parse(before));
   const no = pin.broken(JSON.parse(before), opt);
@@ -221,6 +223,7 @@ function remember() {
 
 // ---------- panels ----------
 function refresh() {
+  if (!drag) seatAll(opt); // while something is dragged, buildings keep their level
   more = more.filter(i => i !== sel && find(i)); if (!sel) more = [];
   tier = act(find(sel))?.id ?? null;
   if (view.foot && (view.foot !== tier || more.length)) { view.foot = null; $('xy').textContent = ''; }
@@ -404,7 +407,8 @@ function selPanel() {
   }
   if (!t.on && !$('zones').contains(document.activeElement)) zonesPanel(b, t);
   courtsPanel(b, t);
-  $('bfig').replaceChildren(...(many ? [line2('Total storeys', M.storeysOf(b))] : []), line2('Height', `${fmtMm(M.heightOf(b, rules()))} mm`), ...figRows(f));
+  $('bfig').replaceChildren(...(many ? [line2('Total storeys', M.storeysOf(b))] : []), line2('Height', `${fmtMm(M.heightOf(b, rules()))} mm`),
+    ...(onTerrain(opt.project) ? [line2('Ground floor level', `${(groundOf(opt.project) + b.base).toFixed(2)} m AOD`), line2('Runs down to the terrain', `${fmtMm(b.foot || 0)} mm`)] : []), ...figRows(f));
 }
 // Courtyards of the selected volume: holes through all its storeys
 function courtsPanel(b, t) {
@@ -708,7 +712,7 @@ const leaveOk = () => snapText() === saved || !opt.buildings.length || confirm('
 function load(o, h) {
   pics.take(o); // the images in the file, kept apart from the option
   stopDraw(); endLen(false); view.part = null; secs?.drop(); secs?.out(false);
-  opt = o; handle = h; sel = null; undo = []; redo = []; saved = snapText();
+  opt = o; handle = h; sel = null; undo = []; redo = []; seatAll(opt); saved = snapText();
   underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
 }
 async function open() {
@@ -1131,7 +1135,7 @@ function catchPoint(groups) {
 function aimMove() {
   const others = sides(false);
   if (!mv) {
-    const s = catchPoint(sides(true)) || catchPoint(others), z = more.length ? 0 : M.tierLevels(find(sel), rules()).get(act(find(sel)).id).from;
+    const s = catchPoint(sides(true)) || catchPoint(others), z = level();
     return s || { p: view.toWorld(...mouse, z), z, kind: null };
   }
   const o = mv.p, w = view.toWorld(...mouse, mv.z), go = (u, l) => [o[0] + u[0] * l, o[1] + u[1] * l], dir = p => (dist(o, p) > 1e-6 ? unit(o, p) : null);
@@ -1217,7 +1221,7 @@ function endPick(deg = null) {
 
 // ---------- rotate about a point ----------
 // As in Revit: the centre, a start line, then the end line or a typed angle. Catches points like Move.
-const level = () => (more.length ? 0 : M.tierLevels(find(sel), rules()).get(act(find(sel)).id).from);
+const level = () => (more.length ? find(sel).base : M.tierLevels(find(sel), rules()).get(act(find(sel)).id).from);
 const norm = a => ((a % 360) + 540) % 360 - 180; // -180 to 180
 function aimRotate() {
   const others = sides(false);
@@ -2184,6 +2188,7 @@ try {
   const k = JSON.parse(localStorage.getItem(KEY));
   if (k) {
     opt = M.readOption(k.opt); saved = k.saved;
+    seatAll(opt); if (k.opt === k.saved) saved = snapText(); // placing the buildings is not a change of the user's
     if (opt.buildings.length) toast('Your last option is back. Underlays need loading again.');
   }
 } catch { opt = M.newOption(); saved = snapText(); }

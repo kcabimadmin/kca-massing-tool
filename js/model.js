@@ -1,6 +1,6 @@
 // The option file. Structure follows the brief, section 4; lengths in metres.
 //   project  - rules snapshot; becomes the separate project file in phase 1
-//   building - name, base level, stack of tiers
+//   building - name, base level and foot (metres it runs down under it to the ground; both from the terrain, seat.js), stack of tiers
 //   tier     - on: id of the tier it sits on (null = ground), outline, storeys, use,
 //              floorHeights (null = project heights), groundZones (uses on part of one or more storeys, ground volumes only;
 //              the name stays from when they were on the ground floor only),
@@ -168,7 +168,7 @@ export function splitBuilding(opt, b) {
   const top = topStoreys(b), all = { buildings: [...opt.buildings] }, out = [];
   for (const t of structuredClone(b.tiers)) {
     if (!t.on) { out.push({ ...structuredClone(b), tiers: [t] }); continue; }
-    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, ...(b.dir ? { dir: b.dir } : {}), ...(b.clearance ? { clearance: { ...b.clearance } } : {}), tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
+    const n = { ...newBuilding(all, [], 1, t.use), base: b.base, ...(b.foot ? { foot: b.foot } : {}), ...(b.dir ? { dir: b.dir } : {}), ...(b.clearance ? { clearance: { ...b.clearance } } : {}), tiers: [{ ...t, on: null, storeys: top.get(t.id) }] };
     all.buildings.push(n); out.push(n);
   }
   return out;
@@ -184,7 +184,7 @@ export function tierLevels(b, rules) {
     const from = under ? get(under).to : b.base;
     const floors = [from];
     for (let i = 0; i < t.storeys; i++) floors.push(floors[i] + (i === 0 && !under ? fh.ground : fh.typical));
-    const r = { from, to: floors[t.storeys], floors };
+    const r = { from, to: floors[t.storeys], floors, foot: under ? from : from - (b.foot || 0) }; // foot: where it starts, down in the ground
     out.set(t.id, r);
     return r;
   };
@@ -381,6 +381,7 @@ export function readOption(text) {
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
   if (o.project.terrain !== undefined) { const t = readTerrain(o.project.terrain); if (t) o.project.terrain = t; else delete o.project.terrain; } // terrain and trees from Forma (terr.js)
+  if (o.project.seat !== false) delete o.project.seat; // false: our buildings on 0, not on the terrain (seat.js)
   if (o.project.trees !== undefined) { o.project.trees = readTrees(o.project.trees); if (!o.project.trees.length) delete o.project.trees; }
   if (o.project.forma !== undefined) { const f = readFormaInfo(o.project.forma); if (f) o.project.forma = f; else delete o.project.forma; } // which Forma export and layers (src.js)
   if (o.project.spaces !== undefined) o.project.spaces = readSpaces(o.project.spaces); // open spaces for the sun test (space.js)
@@ -399,6 +400,7 @@ export function readOption(text) {
         !Array.isArray(b.tiers) || !b.tiers.length) fail();
     if (b.clearance !== undefined && !(typeof b.clearance?.on === 'boolean' && num(b.clearance.m, 0.1, 500))) fail();
     ids.add(b.id);
+    if (b.foot !== undefined && !num(b.foot, 0, 1000)) delete b.foot;
     if (b.dir !== undefined && !o.project.dirs.some(d => d.id === b.dir)) delete b.dir; // its direction is gone: the first one
     const seen = new Set();
     for (const t of b.tiers) {

@@ -23,7 +23,7 @@ export function make3dm(rh, d) {
   };
   const curve = (ring, z) => new rh.PolylineCurve([...ring, ring[0]].map(p => P(p, z)));
   const objects = f.objects, problems = [];
-  for (const v of d.vols) {
+  for (const v of [...d.vols, ...(d.bases || [])]) {
     const [outer, ...holes] = v.rings;
     const ex = rh.Extrusion.create(curve(outer, v.z0), v.z1 - v.z0, true);
     if (!ex) { problems.push(v.id); continue; }
