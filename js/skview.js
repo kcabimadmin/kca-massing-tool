@@ -1,6 +1,6 @@
 // Sketch view: the 3D view as a pen drawing on paper, in the style of the office's competition sketches: white roofs
 // and warm grey walls with a pale wash of the use, storeys as fine lines, pen lines that waver and run a little past
-// the corners, the context in light grey, a green wash and trees on the site. It moves live as the normal 3D, and
+// the corners, the context in light grey, the trees of the context and a green wash on the site. It moves live as the normal 3D, and
 // Export PNG saves it at high resolution. With Sun on, the shadows are laid as a wash.
 // Every line is a strip bent on the graphics card, always in the same way, so it does not shake while the view turns.
 // Line widths are a share of the picture, so the PNG looks as the screen does. Nothing here changes the option.
@@ -56,7 +56,8 @@ export function meshAt(t, e, n) {
   if ([a, b, c, d].some(x => x === null)) return null;
   return t.base + (u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v) / 10;
 }
-// Trees for the look of the drawing: spread over the sites, clear of every building; always the same for a site
+// Trees spread over outlines, clear of every building; always the same for an outline. Not drawn now (Max, 22/12/2026:
+// they filled the site); kept for the green areas to be drawn later, which will say where they go
 export function siteTrees(sites, blocks, most = 500) {
   const out = [], pad = 4;
   let a = 7;
@@ -225,12 +226,10 @@ export function makeSketchView(ctx) {
     };
 
     // Our buildings
-    const blocks = [];
     for (const b of ctx.opt().buildings) {
       const lv = tierLevels(b, view.rules);
       for (const t of b.tiers) {
         const l = lv.get(t.id); if (!l) continue;
-        blocks.push(t.outline.points);
         const tint = id => (set.colours && id !== 'residential' ? rgb(useOf(id).colour) : null), own = tint(t.use);
         const garden = set.green && b.tiers.some(x => x.on === t.id); // the roof of a podium
         fill('solid', View.solid(t, l, o), l.from, n => (garden && n[2] > 0.7 ? ROOFGARDEN : wallColour(n, own)));
@@ -249,7 +248,6 @@ export function makeSketchView(ctx) {
     if (ctx.contextOn()) for (const x of view.crop ? view.crop.context() : p.context || []) {
       if (!(x.points?.length > 2)) continue;
       const z0 = x.base || 0;
-      blocks.push(x.points);
       fill('solid', View.solid({ outline: { points: x.points }, courts: [] }, { from: 0, to: x.h }, o), z0, n => {
         const g = Math.abs(n[2]) > 0.7 ? 0.9 : 0.8 + 0.12 * Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1]);
         return [0.5 * g + 0.48, 0.4925 * g + 0.47, 0.48 * g + 0.45];
@@ -312,10 +310,9 @@ export function makeSketchView(ctx) {
         for (let j = 0; j < k2; j++, n++) stroke('fine', at(j), at(j + 1), STREET, 0.55, 0.7, 0.6, 0);
       }
     }
-    // Trees: the ones of the context, and some on the site for the look of the drawing
+    // Trees: only the ones of the context; none are made up on the site (Max, 22/12/2026)
     const plants = [];
     if (ctx.treesOn()) for (const t of p.trees || []) if (!view.crop || view.crop.inside(t.p)) plants.push({ p: t.p, r: t.r, h: t.h, z: t.aod - g0 });
-    if (set.green) for (const t of siteTrees(sites, blocks)) if (!plants.some(q => Math.hypot(q.p[0] - t.p[0], q.p[1] - t.p[1]) < q.r + t.r)) plants.push({ ...t, z: high(t.p) });
     if (plants.length) {
       const g = crown(), at = [], rs = [];
       plants.forEach((t, i) => { const q = loc(t.p), c = t.z + Math.max(t.h - t.r, t.r * 0.8); at.push(...q, c); rs.push(t.r, i % 89 + 0.37); stroke('fine', [...q, t.z], [...q, c - t.r * 0.5], rgb('#5b4a3a'), 0.65, 1, 0.5, 0); });
