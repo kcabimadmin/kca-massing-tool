@@ -10,6 +10,7 @@ import { tierLevels } from './model.js';
 import { terrainAt } from './terr.js';
 import { along } from './seat.js';
 import { depth } from './crop.js';
+import { TREES, TREE_DEFAULT, shapes, stance, dice } from './mtree.js';
 
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
@@ -203,9 +204,10 @@ export function makeModelView(ctx) {
     const key = { base: 'board', context: 'card', proposal: 'timber' }[role], old = mat[key];
     if (old) { old.map?.dispose(); old.dispose(); }
     mat[key] = matOf(id, role === 'base' ? { side: T.DoubleSide } : {});
-    if (role === 'context') { mat.tree?.dispose(); mat.tree = mat.card.clone(); mat.tree.flatShading = true; } // the trees in the same wood as the context
   };
   for (const k of Object.keys(WOOD_DEFAULT)) setMat(k, pick[k]);
+  mat.tree = new T.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.92, metalness: 0 }); // each tree brings its colour
+  let tree = localStorage.getItem('kca-model-trees'); if (!TREES.some(x => x.id === tree)) tree = TREE_DEFAULT;
   mat.sawn = ['#cdbb9e', '#b8916a'].map(color => new T.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0 })); // cut faces: the context's and ours, darker than the woods
   const backdrop = (() => { // a studio backdrop, lighter at the top
     const c = document.createElement('canvas'); c.width = 4; c.height = 256;
@@ -250,7 +252,7 @@ export function makeModelView(ctx) {
         gl_FragColor = vec4(srgb(c), 1.0);
       }` });
   const edgeMat = [0, 1, 0, 1].map((m, i) => new T.ShaderMaterial({ uniforms: { m: { value: m } }, clipping: i === 1 || i === 2, side: T.DoubleSide, // 1 and 2: what the section box cuts; 3: its cut faces
-    vertexShader: 'varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_vertex>\nvoid main() { vN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);\n#include <clipping_planes_vertex>\nvZ = -mvPosition.z; gl_Position = projectionMatrix * mvPosition; }',
+    vertexShader: 'varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_vertex>\nvoid main() { vec4 q = vec4(position, 1.0);\n#ifdef USE_INSTANCING\nq = instanceMatrix * q;\n#endif\nvN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * q;\n#include <clipping_planes_vertex>\nvZ = -mvPosition.z; gl_Position = projectionMatrix * mvPosition; }',
     fragmentShader: 'uniform float m; varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\nvec3 n = normalize(gl_FrontFacing ? vN : -vN); gl_FragColor = vec4(n * 0.5 + 0.5, m > 0.5 ? vZ : -vZ); }' }));
   let ew = +(localStorage.getItem('kca-model-edge') ?? 1);
   if (!(ew >= 0 && ew <= 4)) ew = 1;
@@ -268,9 +270,9 @@ export function makeModelView(ctx) {
   const b3 = view.build3d.bind(view);
   view.build3d = (...a) => { b3(...a); ver++; };
   function build() {
-    const k = JSON.stringify([ver, hi, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), view.crop?.key, lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
+    const k = JSON.stringify([ver, hi, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), tree, ctx.step(), view.crop?.key, lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
     if (scene && k === key) return scene;
-    if (scene) scene.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.userData.dispose) { m.material.map?.dispose(); m.material.dispose(); } } });
+    if (scene) scene.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.isInstancedMesh) m.dispose(); if (m.userData.dispose) { m.material.map?.dispose(); m.material.dispose(); } } });
     key = k;
     scene = new T.Scene(); scene.background = backdrop;
     scene.add(key1, key1.target, fill, ...skyL, ...skyL.map(l => l.target));
@@ -304,7 +306,7 @@ export function makeModelView(ctx) {
     gg.setAttribute('uv', new T.Float32BufferAttribute(planarUv(pos), 2)); // for the grain of the panel
     add(gg, mat.board);
     const zb = S.zb;
-    for (const m of [mat.board, mat.card, mat.timber, mat.tree]) if (m.map) { const t = span * m.userData.tile; m.map.repeat.set(1 / t, 1 / t); } // the grain at the scale of a model of this size
+    for (const m of [mat.board, mat.card, mat.timber]) if (m.map) { const t = span * m.userData.tile; m.map.repeat.set(1 / t, 1 / t); } // the grain at the scale of a model of this size
     // The underlay (the CAD drawing under the plan) engraved in the tops of the sheets, as by a laser: drawn on a
     // picture of the plinth and laid over the ground
     const ul = lines.under > 0 && view.underlays.filter(u => u.on && u.segs?.length);
@@ -354,23 +356,20 @@ export function makeModelView(ctx) {
       if (tr) { const g = lowest(q); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the lowest sheet under it, the roof where it was
       const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
     }
-    // Trees, as model trees: a ball on a stick
-    const balls = [], sticks = [], many = (p.trees || []).length > 800; // joined in two meshes: there can be thousands
-    if (ctx.treesOn()) for (const t of p.trees || []) {
-      const lq = toLocal(P, t.p);
-      if (Math.abs(lq[0]) > P.hu - t.r || Math.abs(lq[1]) > P.hv - t.r) continue;
-      const w = loc(t.p), z0 = tr ? S.at(...lq) : t.aod - g0, cr = Math.min(t.r, t.h * 0.45), cz = z0 + t.h - cr;
-      const s = new T.IcosahedronGeometry(1, many ? 1 : 2); s.scale(t.r, t.r, cr); s.translate(w[0], w[1], cz); balls.push(s);
-      const k = new T.CylinderGeometry(0.18, 0.22, Math.max(0.5, cz - z0), 6); k.rotateX(Math.PI / 2); k.translate(w[0], w[1], (z0 + cz) / 2); sticks.push(k);
-    }
-    for (const list of [balls, sticks]) if (list.length) {
-      const flat = list.map(q => (q.index ? q.toNonIndexed() : q)), g = new T.BufferGeometry();
-      for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
-        const a = new Float32Array(flat.reduce((s, q) => s + q.getAttribute(name).array.length, 0)); let n = 0;
-        for (const q of flat) { const b = q.getAttribute(name).array; a.set(b, n); n += b.length; }
-        g.setAttribute(name, new T.BufferAttribute(a, size));
-      }
-      add(g, mat.tree);
+    // Trees, of the kind picked under Materials (mtree.js): a few shapes, each repeated for many trees
+    const kind = TREES.find(x => x.id === tree), plants = [];
+    if (ctx.treesOn()) for (const t of p.trees || []) { const q = toLocal(P, t.p); if (Math.abs(q[0]) <= P.hu - t.r && Math.abs(q[1]) <= P.hv - t.r) plants.push({ t, z: tr ? S.at(...q) : t.aod - g0 }); }
+    if (plants.length) {
+      const sh = shapes(kind.kind, plants.length, hi ? 3e6 : 9e5), sets = sh.shapes.map(() => []), M = new T.Matrix4(), Q = new T.Quaternion(), up = new T.Vector3(0, 0, 1), col = new T.Color(), some = dice(plants.length);
+      for (const x of plants) { x.turn = some() * 2 * Math.PI; x.shade = 0.88 + 0.2 * some(); sets[Math.floor(some() * sets.length)].push(x); }
+      const many = (shape, list, colour, place) => {
+        const g = new T.BufferGeometry(); for (const [name, a] of [['position', shape.pos], ['normal', shape.nor], ['color', shape.col]]) g.setAttribute(name, new T.BufferAttribute(a, 3));
+        const m = new T.InstancedMesh(g, mat.tree, list.length); m.castShadow = m.receiveShadow = true; m.userData.tree = true;
+        list.forEach((x, k) => { const [at, by] = place(x, stance(kind.kind, x.t.h, x.t.r), loc(x.t.p)); m.setMatrixAt(k, M.compose(new T.Vector3(...at), Q.setFromAxisAngle(up, x.turn), new T.Vector3(...by))); m.setColorAt(k, col.set(colour).multiplyScalar(x.shade)); });
+        scene.add(m);
+      };
+      sh.shapes.forEach((shape, k) => { if (sets[k].length) many(shape, sets[k], kind.colour, (x, s, w) => (sh.whole ? [[...w, x.z], [s.r, s.r, x.t.h]] : [[...w, x.z + s.mid], [s.r, s.r, s.up]])); });
+      if (sh.stem) many(sh.stem, plants, kind.stem, (x, s, w) => [[...w, x.z], [s.pin, s.pin, s.mid]]);
     }
     const bb = new T.Box3().setFromObject(scene, true);
     sphere = bb.getBoundingSphere(new T.Sphere());
@@ -409,7 +408,7 @@ export function makeModelView(ctx) {
   function edges(t, cam, off) {
     if (!(ew > 0)) return;
     const was = [], bg = scene.background, auto = r.shadowMap.autoUpdate, cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
-    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.cut ? 3 : m.userData.edge ? 1 : m.material === mat.tree ? 2 : 0]; } });
+    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.cut ? 3 : m.userData.edge ? 1 : m.userData.tree ? 2 : 0]; } });
     scene.background = null; r.shadowMap.autoUpdate = false; r.setClearColor(0x000000, 0);
     if (off) cam.setViewOffset(off.W, off.H, off.x, off.y, t.w, t.h);
     r.setRenderTarget(t.edge); r.clear(); r.render(scene, cam);
@@ -513,6 +512,7 @@ export function makeModelView(ctx) {
   function setLine(k, v) { if (!(k in lines)) return; lines[k] = Math.max(0, Math.min(3, +v || 0)); localStorage.setItem('kca-model-lines', JSON.stringify(lines)); view.draw(); }
   function setEdge(v) { ew = Math.max(0, Math.min(4, +v || 0)); localStorage.setItem('kca-model-edge', String(ew)); sig = ''; view.draw(); }
   function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
+  function setTree(id) { if (!TREES.some(x => x.id === id)) return; tree = id; localStorage.setItem('kca-model-trees', id); view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, picture, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, picture, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setTree, get tree() { return tree; }, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }

@@ -27,6 +27,7 @@ import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './are
 import { makeTerrain, seatTrees } from './terr.js';
 import { seatAll, onTerrain, groundOf } from './seat.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
+import { TREES } from './mtree.js';
 import { makeSketchView } from './skview.js';
 import { makeSection } from './section.js';
 import { makeSections } from './secs.js';
@@ -1893,6 +1894,7 @@ $('skset').onclick = () => { $('skset').blur(); skbox($('skbox').hidden); };
 $('skview').onclick = () => { $('skview').blur(); sketchOn(!skview.on); };
 const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
 for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
+{ const s = $('mw-trees'); s.append(...TREES.map(t => new Option(t.name, t.id))); s.value = mview.tree; s.onchange = () => { mview.setTree(s.value); s.blur(); }; } // the kind of model tree
 { const e = $('mw-edge'), v = () => { $('mw-edgev').textContent = +e.value ? `${e.value} px` : 'none'; }; e.value = mview.edge; v(); e.oninput = () => { mview.setEdge(e.value); v(); }; } // the width of the building edges
 { const s = $('mw-png'); s.append(...PNG_SIZES.map(n => new Option(`${n.toLocaleString('en-GB')} px`, n))); s.value = mview.pngSize; s.onchange = () => { mview.setPng(s.value); s.blur(); }; } // the size of Export PNG
 for (const k of ['site', 'under']) { const e = $('mw-' + k), v = () => { $(`mw-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = mview.lines[k]; v(); e.oninput = v; e.onchange = () => mview.setLine(k, e.value); } // the engraved lines: made again when let go
