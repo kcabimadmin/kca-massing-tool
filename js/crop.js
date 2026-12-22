@@ -109,6 +109,7 @@ export function groundCut(faces, high, zb, zt = Infinity, step = 2) {
     for (let i = 0; i <= n; i++) {
       const s = f.len * i / n, q = at(s, 0), h = high([q[0] + f.n[0] * 0.01, q[1] + f.n[1] * 0.01]), z = h === null || h <= zb ? null : Math.min(h, zt);
       if (z !== null && was) { tris.push(at(was[0], zb), at(s, zb), at(s, z), at(was[0], zb), at(s, z), at(was[0], was[1])); lines.push([at(was[0], was[1] + 0.1, 0.04), at(s, z + 0.1, 0.04)], [at(was[0], zb, 0.02), at(s, zb, 0.02)]); }
+      if (!i && z !== null) lines.push([at(-0.04, zb, 0.04), at(-0.04, z + 0.1, 0.04)]); // the upright edge at the corner: each face draws the one it starts at
       was = z === null ? null : [s, z];
     }
   }

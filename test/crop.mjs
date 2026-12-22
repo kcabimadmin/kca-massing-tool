@@ -48,6 +48,8 @@ test('cut faces: closed, the right size, and facing out', () => {
 test('the ground is cut as a solid, down to the box and flat at its top', () => {
   const F = facesOf([E, N, E + 40, N + 40]), c = groundCut(F, () => 3, -2, Infinity, 5);
   near(facesArea(c.tris), 4 * 40 * 5, 1e-3); near(facesArea(groundCut(F, () => 3, -2, 1, 5).tris), 4 * 40 * 3, 1e-3);
+  const up = c.lines.filter(([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6 && Math.abs(b[2] - a[2]) > 1);
+  assert.equal(new Set(up.map(([a]) => a.slice(0, 2).map(Math.round).join())).size, 4); // an upright line at each corner
   const t = { x0: E - 50, y0: N - 50, step: 10, nx: 15, ny: 15, base: 0, z: Array.from({ length: 225 }, (_, i) => (i % 15) * 10) }; // one metre up every 10 m
   near(facesArea(groundTop(t, 0, F, 7)), 20 * 40, 1e-3); // higher than 7 from x = E + 20
 });
