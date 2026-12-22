@@ -74,12 +74,12 @@ export function areaRows(opt) {
 const tableLines = t => (t ? t.uses.length + 3 : 0); // heading, uses, total, homes
 
 // ---------- the frame, the title block, the north arrow, the scale bar and the areas, in paper millimetres ----------
-function fit(g, s, w) { // the words cut to a width
+export function fit(g, s, w) { // the words cut to a width
   if (g.measureText(s).width <= w) return s;
   while (s.length > 1 && g.measureText(s + '…').width > w) s = s.slice(0, -1);
   return s + '…';
 }
-function write(g, s, x, y, size, o = {}) {
+export function write(g, s, x, y, size, o = {}) {
   g.font = `${o.bold ? 700 : 400} ${size}px Helvetica, Arial, sans-serif`;
   g.textAlign = o.align || 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = o.colour || INK;
   g.fillText(o.w ? fit(g, s, o.w) : s, x, y);
@@ -321,7 +321,7 @@ export function makeSheet(ctx) {
 
   // ---------- the PDF ----------
   // The plan as it is drawn in Plan, without the selection, the snaps or the cursor, on the paper at the sheet's scale
-  function plan(page, s, L) {
+  function plan(page, s, L, paper = ctx.paper) {
     const v = view, keys = ['g', 's', 'c', 'rot', 'w', 'h', 'sel', 'also', 'tier', 'whole', 'part', 'hot', 'ghost', 'path', 'spin', 'guide', 'squares', 'snap', 'par', 'draft', 'marquee', 'zoneEdit', 'uses', 'labels', 'tags'], keep = {};
     for (const k of keys) keep[k] = v[k];
     Object.assign(v, { g: page, s: PX * 1000 / s.scale, c: [...s.c], rot: s.rot * Math.PI / 180, w: L.W * PX, h: L.H * PX, sel: null, also: [], tier: null, whole: false, part: null, hot: -1, ghost: null, path: null, spin: null, guide: null, squares: [], snap: null, par: null, draft: null, marquee: null, zoneEdit: null, uses: null, labels: [], tags: [] });
@@ -333,7 +333,7 @@ export function makeSheet(ctx) {
       v.clashes();
       for (const b of v.buildings) v.names(b);
       v.gaps();
-      ctx.paper(); // site boundary, restricted areas, annotations
+      paper(); // site boundary, restricted areas, annotations
     } finally { Object.assign(v, keep); v.draw(); }
   }
   function underlay(g) {
@@ -419,5 +419,5 @@ export function makeSheet(ctx) {
     } catch (e) { if (e.name !== 'AbortError') ctx.toast(`Not saved: ${e.message}`, 8000); }
   }
 
-  return { draw, refresh: fill, get shown() { return shown; }, show, textWidth };
+  return { draw, plan, refresh: fill, get shown() { return shown; }, show, textWidth };
 }

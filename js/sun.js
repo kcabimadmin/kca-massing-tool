@@ -85,6 +85,7 @@ export function makeSun(view, opts) {
 
   return {
     get on() { return on; },
+    get at() { return { ...s }; }, // the day and hour picked, also while it is off
     refresh: () => { if (on) update(); }, // the location or the mode changed
     north: () => (loc()?.north || 0) * Math.PI / 180, // true north from the drawing's Y axis, radians anticlockwise
     locate: loc,

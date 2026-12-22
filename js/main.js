@@ -18,6 +18,7 @@ import { fromBng, isBng, zoneOk, zoneName } from './geo.js';
 import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
+import { makePres } from './pres.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { fetchTrees, MOST_KM2 as TREES_KM2, MOST as TREES_MOST } from './trees.js';
@@ -127,12 +128,14 @@ const library = makeTypes({
   plan: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); select(null); },
   done: id => select(id),
 });
+// The sun at the project at a clock time, or null when the place is not known
+const sunOn = (m, d, h) => { const l = sun.locate?.(); if (!l) return null; const p = sunAt(l, m, d, h); return { vec: p.vec, alt: p.altitude, zone: zoneName(l.zone, m, d, h), loc: l }; };
 // Sheet: a paper frame at a scale over the plan, with the title block, written to PDF (sheet.js)
 const sheet = makeSheet({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, stage: $('stage'), button: $('sheet'),
   idle: () => tool === 'select' && !drag && !busy(), plan: () => mode('plan'), drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
   paper: () => { site.draw(); restrict.draw(); notes.draw(); }, underlays: () => underlays,
-  sunAt: (m, d, h) => { const l = sun.locate?.(); if (!l) return null; const p = sunAt(l, m, d, h); return { vec: p.vec, alt: p.altitude, zone: zoneName(l.zone, m, d, h), loc: l }; }, // for the shadow study
+  sunAt: (m, d, h) => sunOn(m, d, h), // for the shadow study
   underlayPoints: () => { const b = box(true); return b ? [[b[0], b[1]], [b[2], b[3]]] : []; }, say: s => { $('hint').textContent = s; },
 });
 // The plan can be turned so the main direction lies across the screen; a choice of this computer, not of the option
@@ -2147,6 +2150,14 @@ const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dia
 $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); };
 { const u = view.under; view.under = () => { u?.(); drawOrigin(view, opt); }; }
 { const a = view.after; view.after = () => { a?.(); drawLook(); pics.draw(mouse); }; } // the import check being looked at; the image being scaled, moved or turned
+
+// Presentation: the option as a PDF of A3 pages (pres.js)
+makePres({
+  view, opt: () => opt, change: f => change(f), toast, button: $('pres'), plan: (...a) => sheet.plan(...a), sketch: skview, model: mview,
+  drop: () => { stopDraw(); if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  under: () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); spaces.under(); site.under(); restrict.under(); }, marks: withNotes => { site.draw(); restrict.draw(); if (withNotes) notes.draw(); }, siteLine: () => site.draw(),
+  sunAt: sunOn, sunNow: () => { const s = sun.at, q = sunOn(s.month, s.day, s.hour); return q && { vec: q.vec, up: q.alt > 0, text: `${s.day} ${new Date(2000, s.month - 1).toLocaleDateString('en-GB', { month: 'long' })}, ${String(Math.floor(s.hour + 1 / 120)).padStart(2, '0')}:${String(Math.floor((s.hour * 60 + 0.5) % 60)).padStart(2, '0')} ${q.zone}` }; },
+});
 
 // ---------- start ----------
 saved = snapText();

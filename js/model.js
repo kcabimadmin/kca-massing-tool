@@ -388,6 +388,7 @@ export function readOption(text) {
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
   for (const v of o.views) if (v.section) { v.section = readSection(v.section); if (!v.section) delete v.section; } // the section box saved with a view; null: none
   o.notes = readNotes(o.notes);
+  if (o.pres !== undefined && (typeof o.pres !== 'object' || !o.pres)) delete o.pres; // what Presentation exports; pres.js reads it with care
   if (o.project.pictures !== undefined) o.project.pictures = readPictures(o.project.pictures); // images under the plan (pic.js)
   const ids = new Set();
   for (const b of o.buildings) {

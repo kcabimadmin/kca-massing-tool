@@ -1,5 +1,5 @@
 // A small PDF writer that takes the part of the canvas 2D API the plan is drawn with, so the same drawing
-// code that draws the plan on screen writes it as vectors on a sheet (sheet.js). One page; lengths in
+// code that draws the plan on screen writes it as vectors on a sheet (sheet.js). One page, or several with pdfFile(); lengths in
 // millimetres from the top left corner of the paper, as on screen; text in Helvetica.
 const PT = 72 / 25.4; // points per millimetre
 const TAU = 2 * Math.PI;
@@ -40,7 +40,7 @@ export class PdfPage {
   constructor(wmm, hmm) {
     this.wmm = wmm; this.hmm = hmm;
     this.base = [PT, 0, 0, -PT, 0, hmm * PT]; // millimetres, y down, to points, y up
-    this.out = []; this.alphas = new Map();
+    this.out = []; this.alphas = new Map(); this.images = [];
     this.st = { m: [1, 0, 0, 1, 0, 0], strokeStyle: '#000', fillStyle: '#000', lineWidth: 1, globalAlpha: 1, lineCap: 'butt', lineJoin: 'miter', dash: [], font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic' };
     this.stack = []; this.path = []; this.at = null;
     this.canvas = { width: wmm, height: hmm };
@@ -134,38 +134,52 @@ export class PdfPage {
   fillText(s, x, y) { this.text(s, x, y, 'fill'); }
   strokeText(s, x, y) { this.text(s, x, y, 'stroke'); }
 
-  // ---------- the file ----------
-  async bytes(title = 'Drawing') {
-    const enc = new TextEncoder(), latin = s => Uint8Array.from(s, c => c.charCodeAt(0) & 255);
-    let content = latin(this.out.join('\n')), filter = '';
+  // A JPEG { data: Uint8Array, w, h (pixels) } laid on x, y, w, h
+  image(jpg, x, y, w, h) {
+    const a = this.dev(x, y + h), b = this.dev(x + w, y + h), c = this.dev(x, y);
+    this.images.push(jpg);
+    this.out.push('q', this.alpha(1), `${f(b[0] - a[0])} ${f(b[1] - a[1])} ${f(c[0] - a[0])} ${f(c[1] - a[1])} ${f(a[0])} ${f(a[1])} cm /I${this.images.length - 1} Do`, 'Q');
+  }
+  bytes(title = 'Drawing') { return pdfFile([this], title); }
+}
+
+// ---------- the file: one page after another ----------
+export async function pdfFile(pages, title = 'Drawing') {
+  const latin = s => Uint8Array.from(s, c => c.charCodeAt(0) & 255);
+  const str = s => '(' + [...s].map(ansi).map(c => (c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : c < 32 || c > 126 ? '\\' + c.toString(8).padStart(3, '0') : String.fromCharCode(c))).join('') + ')';
+  const objs = [null, null, // the catalogue and the list of pages, filled in at the end
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
+  const add = o => objs.push(o), kids = [], seen = new Map(); // add gives the object's number; a picture on several pages is written once
+  for (const p of pages) {
+    let content = latin(p.out.join('\n')), filter = '';
     if (typeof CompressionStream === 'function') {
       try { content = new Uint8Array(await new Response(new Blob([content]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); filter = '/Filter /FlateDecode '; } catch { /* left as it is */ }
     }
-    const str = s => '(' + [...s].map(ansi).map(c => (c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : c < 32 || c > 126 ? '\\' + c.toString(8).padStart(3, '0') : String.fromCharCode(c))).join('') + ')';
-    const gs = [...this.alphas].map(([a, n]) => `/${n} << /Type /ExtGState /ca ${a} /CA ${a} >>`).join(' ');
-    const objs = [
-      '<< /Type /Catalog /Pages 2 0 R >>',
-      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(this.wmm * PT)} ${f(this.hmm * PT)}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> /ExtGState << ${gs} >> >> >>`,
-      null, // the content stream
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-      `<< /Title ${str(title)} /Producer (KCA Massing Tool) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`,
-    ];
-    const parts = [], offs = [];
-    let len = 0;
-    const put = b => { parts.push(b); len += b.length; };
-    put(latin('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'));
-    objs.forEach((o, i) => {
-      offs.push(len);
-      if (o === null) { put(enc.encode(`${i + 1} 0 obj\n<< ${filter}/Length ${content.length} >>\nstream\n`)); put(content); put(enc.encode('\nendstream\nendobj\n')); }
-      else put(latin(`${i + 1} 0 obj\n${o}\nendobj\n`));
+    const c = add({ head: filter, data: content });
+    const pics = p.images.map((j, i) => {
+      if (!seen.has(j)) seen.set(j, add({ head: `/Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `, data: j.data }));
+      return `/I${i} ${seen.get(j)} 0 R`;
     });
-    const xref = len;
-    put(enc.encode(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
-    const out = new Uint8Array(len);
-    let at = 0;
-    for (const b of parts) { out.set(b, at); at += b.length; }
-    return out;
+    const gs = [...p.alphas].map(([a, n]) => `/${n} << /Type /ExtGState /ca ${a} /CA ${a} >>`).join(' ');
+    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(p.wmm * PT)} ${f(p.hmm * PT)}] /Contents ${c} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << ${gs} >>${pics.length ? ` /XObject << ${pics.join(' ')} >>` : ''} >> >>`));
   }
+  objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[1] = `<< /Type /Pages /Kids [${kids.map(k => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  const info = add(`<< /Title ${str(title)} /Producer (KCA Massing Tool) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`);
+  const parts = [], offs = [];
+  let len = 0;
+  const put = b => { parts.push(b); len += b.length; };
+  put(latin('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'));
+  objs.forEach((o, i) => {
+    offs.push(len);
+    if (typeof o === 'object') { put(latin(`${i + 1} 0 obj\n<< ${o.head}/Length ${o.data.length} >>\nstream\n`)); put(o.data); put(latin('\nendstream\nendobj\n')); }
+    else put(latin(`${i + 1} 0 obj\n${o}\nendobj\n`));
+  });
+  const xref = len;
+  put(latin(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
+  const out = new Uint8Array(len);
+  let at = 0;
+  for (const b of parts) { out.set(b, at); at += b.length; }
+  return out;
 }

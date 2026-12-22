@@ -200,7 +200,7 @@ export function makeSection(ctx) {
   function refresh() { if (view.mode === '3d') view.build3d(); view.draw(); ctx.changed(); }
 
   return {
-    clip, draw, set, fit, cuts, planes, aim, faces, context, extent,
+    clip, draw, set, fit, cuts, frame, planes, aim, faces, context, extent,
     get on() { return !!proj().section?.on; }, get busy() { return !!drag; }, get key() { return JSON.stringify([ek, extent(), box()]); }, get solid() { return solid; },
     before() { if (drag?.stale) { drag.stale = false; build(); } }, // one new cut for each picture, however fast the mouse goes
     meshes: () => group.children.filter(m => m.isMesh && m.userData.id),

@@ -462,13 +462,10 @@ export function makeModelView(ctx) {
   }
 
   // ---------- PNG ----------
-  async function png() {
-    if (!on || busy) return;
-    if (!ctx.opt().buildings.length) return ctx.toast('Nothing to show yet: draw a building first.');
+  // The view as it is now, on a canvas of w x h pixels, in tiles; progress(share done) can stop it by throwing. Also for Presentation (pres.js)
+  async function picture(w, h, progress) {
     busy = true;
-    ctx.toast('Making the model view…', 60000);
-    const most = Math.min(r.capabilities.maxTextureSize, TILE), a = view.w / view.h, L = pngSize;
-    const w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L), scale = w / view.w;
+    const most = Math.min(r.capabilities.maxTextureSize, TILE), scale = w / view.w;
     const M = Math.ceil(Math.max(1, ew) * scale) + 8, step = most - 2 * M; // each tile is drawn a little larger and cut, so the lines meet at the joins
     const nx = Math.ceil(w / step), ny = Math.ceil(h / step), c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d'), t = makeTargets(most, most), out = new T.WebGLRenderTarget(most, most), px = new Uint8Array(most * most * 4);
@@ -483,22 +480,30 @@ export function makeModelView(ctx) {
         rnd = seeded(20261221);
         edges(t, view.cam, off);
         let src = null;
-        for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT, off, true); if (i % 4 === 3) await new Promise(ok => requestAnimationFrame(ok)); }
+        for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT, off, true); if (i % 4 === 3) { await new Promise(ok => requestAnimationFrame(ok)); progress((ty * nx + tx + (i + 1) / PRINT) / (nx * ny)); } }
         present(src, out, t, scale);
         await r.readRenderTargetPixelsAsync(out, M, most - M - th, tw, th, px); // WebGL counts rows from the bottom
         const img = g.createImageData(tw, th);
         for (let k = 0; k < th; k++) img.data.set(px.subarray((th - 1 - k) * tw * 4, (th - k) * tw * 4), k * tw * 4);
         g.putImageData(img, x, y);
-        ctx.toast(`Making the model view… ${Math.round(100 * (ty * nx + tx + 1) / (nx * ny))} %`, 60000);
       }
-      const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
-      await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
-    } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
-    finally {
+      return c;
+    } finally {
       drop(t); out.dispose(); rnd = Math.random; hi = false;
       if (key1.shadow.mapSize.x !== km) { key1.shadow.mapSize.set(km, km); key1.shadow.map?.dispose(); key1.shadow.map = null; }
       r.setRenderTarget(null); busy = false; view.draw();
     }
+  }
+  async function png() {
+    if (!on || busy) return;
+    if (!ctx.opt().buildings.length) return ctx.toast('Nothing to show yet: draw a building first.');
+    ctx.toast('Making the model view…', 60000);
+    const a = view.w / view.h, L = pngSize, w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L);
+    try {
+      const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000)), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+      if (!blob) throw new Error('the picture is too large for this browser');
+      await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
+    } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
   }
 
   function set(v) { on = !!v; view.draw(); }
@@ -507,5 +512,5 @@ export function makeModelView(ctx) {
   function setEdge(v) { ew = Math.max(0, Math.min(4, +v || 0)); localStorage.setItem('kca-model-edge', String(ew)); sig = ''; view.draw(); }
   function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, picture, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }

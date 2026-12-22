@@ -424,7 +424,7 @@ export class View {
         if (signedArea(p) < 0) p = p.reverse();
         const cs = courtsOf(t).map(z => z.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]));
         const g = View.solid(t, l, this.o);
-        const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+        const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: this.tint?.(b, t) ?? useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
@@ -432,7 +432,7 @@ export class View {
         if (off && !faded) { m.material.transparent = true; m.material.opacity = 0.14; m.material.depthWrite = false; }
         m.position.z = l.from;
         m.userData = { id: b.id, tier: t.id };
-        if (!t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
+        if (!this.tint && !t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
           const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
           const zo = faded ? m.material.opacity : this.dim(z.use) && !sel ? 0.14 : 1; // a zone picked out stays solid in a faded volume
           const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0], bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
@@ -533,6 +533,7 @@ export class View {
     requestAnimationFrame(() => { this.queued = false; this.render(); });
   }
   render() {
+    if (this.held) return; // Presentation is making its pages (pres.js)
     this.syncDrape(); this.crop?.before();
     const g = this.g, k = devicePixelRatio;
     g.setTransform(k, 0, 0, k, 0, 0);

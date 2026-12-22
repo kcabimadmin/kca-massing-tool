@@ -17,6 +17,7 @@ Phase 0: the drawing test.
 | `js/main.js` | interface |
 | `js/mview.js`, `js/skview.js` | Model view and Sketch view of the 3D, and their PNG |
 | `js/sheet.js`, `js/pdf.js` | print sheet with title block; PDF writer |
+| `js/pres.js` | Presentation: the option as a PDF of A3 pages |
 | `sw.js` | offline copy; add new files to its list |
 | `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js` |
 
