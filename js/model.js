@@ -8,6 +8,7 @@
 //   outline  - { type: 'drawn', points } now; { type: 'setback', ... } in phase 2
 import { outlineOk, area, overlap, within, shared, bounds, gap, pieces, signedArea, unit } from './geom.js';
 import { readArea } from './area.js';
+import { readSection } from './crop.js';
 import { readNotes } from './notes.js';
 import { readRestricted } from './restrict.js';
 import { readSites } from './site.js';
@@ -372,6 +373,7 @@ export function readOption(text) {
   }
   o.project.restricted = readRestricted(o.project.restricted);
   { const a = readArea(o.project.area); if (a) o.project.area = a; else delete o.project.area; } // the context area (area.js)
+  { const p = o.project, a = readArea(p.extent), s = readSection(p.section); if (a) p.extent = a; else delete p.extent; if (p.crop !== false) delete p.crop; if (s) p.section = s; else delete p.section; } // the model extent and the section box (crop.js)
   { const s = readSites(o.project.sites, o.project.site); delete o.project.site; if (s.length) o.project.sites = s; else delete o.project.sites; } // site boundaries; an older file's one becomes Site A (site.js)
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
@@ -382,6 +384,7 @@ export function readOption(text) {
   if (origin) o.project.origin = origin; else delete o.project.origin;
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
+  for (const v of o.views) if (v.section) { v.section = readSection(v.section); if (!v.section) delete v.section; } // the section box saved with a view; null: none
   o.notes = readNotes(o.notes);
   if (o.project.pictures !== undefined) o.project.pictures = readPictures(o.project.pictures); // images under the plan (pic.js)
   const ids = new Set();

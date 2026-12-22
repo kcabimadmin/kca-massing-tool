@@ -30,6 +30,12 @@ const RED = '#dc2626', CALM = '#0f766e'; // a clearance that is invaded, and one
 const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, 20°
 const FAR = 8000; // the axonometric camera stands this far back; distance does not change its scale
 
+// Three.js does not cut what only shows shadows (ShadowMaterial); this makes it follow the clipping planes too
+export function cutShadow(s) {
+  s.vertexShader = s.vertexShader.replace('void main() {', '#include <clipping_planes_pars_vertex>\nvoid main() {').replace('#include <project_vertex>', '#include <project_vertex>\n#include <clipping_planes_vertex>');
+  s.fragmentShader = s.fragmentShader.replace('void main() {', '#include <clipping_planes_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>');
+}
+
 export class View {
   constructor(gl, ov) {
     this.gl = gl; this.ov = ov; this.g = ov.getContext('2d');
@@ -52,6 +58,7 @@ export class View {
     this.part = null; this.hot = -1; this.guide = null; this.squares = []; this.labels = []; // selected side or corner, highlighted side, guide line, dimensions on screen
     this.r = new T.WebGLRenderer({ canvas: gl, antialias: true, stencil: true });
     this.r.setPixelRatio(devicePixelRatio);
+    this.r.localClippingEnabled = true; this.crop = null; // the model extent and the section box (section.js)
     this.scene = new T.Scene();
     this.scene.background = new T.Color('#f7f8fa');
     this.hemi = new T.HemisphereLight('#ffffff', '#b9c0c9', 2.2);
@@ -365,7 +372,7 @@ export class View {
     const g = this.g;
     for (const { a, b, p, q, d, t, u: v } of this.tight) {
       const z = this.mode === '3d' ? Math.min(tierLevels(a, this.rules).get(t.id).to, tierLevels(b, this.rules).get(v.id).to) : 0; // on the lower roof, where it can be seen
-      if (d < 0.001) continue;
+      if (d < 0.001 || (this.mode === '3d' && this.crop && [p, q].some(v => this.crop.gone(v, z)))) continue;
       if (this.mode === '3d' && [p, q].some(v => new T.Vector3(v[0] - this.o[0], v[1] - this.o[1], z).project(this.cam).z >= 1)) continue;
       const s = this.toScreen(p, z), e = this.toScreen(q, z), l = dist(s, e);
       if (l < 4) continue;
@@ -385,7 +392,7 @@ export class View {
       let faces = zone.map(z => z.map(q => this.toScreen(q)));
       if (this.mode === '3d') {
         const l = tierLevels(a, this.rules).get(t.id), m = tierLevels(b, this.rules).get(u.id), lo = Math.max(l.from, m.from), hi = Math.min(l.to, m.to);
-        let behind = hi <= lo;
+        let behind = hi <= lo || !!this.crop && zone.flat().every(q => this.crop.gone(q, lo) && this.crop.gone(q, hi));
         const put = (q, z) => { const v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], z).project(this.cam); if (v.z >= 1) behind = true; return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h]; };
         faces = zone.flatMap(z => { const p = z.map(q => put(q, lo)), r = z.map(q => put(q, hi)); return [p, r, ...p.map((q, i) => { const k = (i + 1) % p.length; return [q, p[k], r[k], r[i]]; })]; });
         if (behind) continue;
@@ -459,7 +466,8 @@ export class View {
     if (this.noFlat?.()) return; // the terrain takes the shadows (terr.js)
     const { c, r } = this.extent, s = 12 * r + 2000;
     const ground = new T.Mesh(new T.PlaneGeometry(s, s), new T.ShadowMaterial({ opacity: 0.28, depthWrite: false }));
-    ground.position.set(c[0], c[1], low - 0.03); ground.receiveShadow = true; ground.renderOrder = -2;
+    ground.material.onBeforeCompile = cutShadow;
+    ground.position.set(c[0], c[1], low - 0.03); ground.receiveShadow = true; ground.userData.ext = true; ground.renderOrder = -2;
     this.masses.add(ground);
   }
   // Points the sun light along v (towards the sun, drawing axes), or switches it off with null
@@ -482,7 +490,8 @@ export class View {
   pick(x, y) {
     const r = new T.Raycaster();
     r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);
-    return r.intersectObjects(this.masses.children.filter(m => m.isMesh && m.userData.id))[0]?.object.userData ?? null;
+    return r.intersectObjects([...this.masses.children.filter(m => m.isMesh && m.userData.id), ...(this.crop?.meshes() || [])])
+      .find(h => !this.crop?.gone([h.point.x + this.o[0], h.point.y + this.o[1]], h.point.z))?.object.userData ?? null; // not what the section box has cut away
   }
 
   // The dots on top of each volume of the selected building; dragging one adds and takes away
@@ -498,6 +507,7 @@ export class View {
       const look = this.cam === this.axo ? this.cam.getWorldDirection(new T.Vector3()) : c.clone().sub(this.cam.position).normalize();
       const put = v => { v.project(this.cam); return [(v.x + 1) / 2 * this.w, (1 - v.y) / 2 * this.h, v.z]; };
       const p = put(c.clone());
+      if (this.crop?.gone(q, c.z)) continue;
       if (Math.abs(look.z) > 0.98 || p[2] >= 1 || (t.id !== this.tier && this.pick(p[0], p[1])?.tier !== t.id)) continue;
       out.push({ b, t, c, p, u: unit(p, put(c.clone().setZ(c.z + 1))) });
     }
@@ -523,7 +533,7 @@ export class View {
     requestAnimationFrame(() => { this.queued = false; this.render(); });
   }
   render() {
-    this.syncDrape();
+    this.syncDrape(); this.crop?.before();
     const g = this.g, k = devicePixelRatio;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
@@ -533,6 +543,7 @@ export class View {
       if (this.model?.on) return this.model.render(); // Model view (mview.js): a photograph of a physical model, without the drawing aids
       this.masses.visible = true;
       this.aimSun();
+      this.crop?.clip();
       this.r.render(this.scene, this.cam);
       this.cam.updateMatrixWorld();
       this.clashes();
@@ -553,7 +564,7 @@ export class View {
     c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
     c.position.set(this.c[0] - this.o[0], this.c[1] - this.o[1], 2000); c.rotation.set(0, 0, this.rot);
     c.updateProjectionMatrix();
-    this.masses.visible = false;
+    this.masses.visible = false; this.crop?.clip();
     this.r.render(this.scene, c);
     this.texts();
     this.under?.(); // restricted areas, under the buildings
@@ -654,6 +665,7 @@ export class View {
   }
   texts() {
     const g = this.g;
+    g.save(); this.crop?.clip2d(g); // the model extent
     for (const u of this.underlays) if (u.on) {
       for (const t of u.texts) {
         g.fillStyle = u.own ? hex(t.c) : u.colour;
@@ -668,6 +680,7 @@ export class View {
         g.restore();
       }
     }
+    g.restore();
   }
   // The solid of a volume with its courtyards, around the local origin o, from its floor (0) to its top
   static solid(t, l, o) {
@@ -852,7 +865,7 @@ export class View {
       const lv = tierLevels(b, this.rules);
       for (const t of b.tiers) {
         const q = this.place(b, t), v = new T.Vector3(q[0] - this.o[0], q[1] - this.o[1], lv.get(t.id).to).project(this.cam);
-        if (v.z >= 1 || (this.foot && b.id === this.sel && t.id !== this.foot)) continue; // leaves room for the dimensions
+        if (v.z >= 1 || this.crop?.gone(q, lv.get(t.id).to) || (this.foot && b.id === this.sel && t.id !== this.foot)) continue; // leaves room for the dimensions
         const x = (v.x + 1) / 2 * this.w, y = (1 - v.y) / 2 * this.h + (grips.some(q => q.t === t) ? (t.id === this.gripOn || (this.pulling && t.id === this.tier) ? 28 : 17) : -10);
         this.text(this.mark(t) + (t.on ? `+${t.storeys}` : `${b.name} · ${t.storeys}`), x, y, { bold: true, colour: this.tagColour(b, t) });
         this.tag(b, t, x, y, 11);

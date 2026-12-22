@@ -60,7 +60,7 @@ export const isPicture = f => /\.(png|jpe?g|webp|gif|bmp|pdf)$/i.test(f.name);
 //        plan() (to plan view), panel }
 export function makePics(ctx) {
   const { view } = ctx, data = new Map(), tex = new Map(), group = new T.Group(), meshes = new Map(), asked = new Set();
-  view.scene.add(group);
+  group.name = 'pictures'; view.scene.add(group); // the name: for the crop (section.js)
   const list = () => ctx.opt().project.pictures || [];
   const find = id => list().find(p => p.id === id);
   let pick = null; // { kind: 'scale' | 'move' | 'rotate', id, pts }

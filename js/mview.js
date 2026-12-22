@@ -8,6 +8,7 @@ import * as T from '../lib/three.module.js';
 import { View } from './view.js';
 import { tierLevels } from './model.js';
 import { terrainAt } from './terr.js';
+import { depth } from './crop.js';
 
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
@@ -53,6 +54,16 @@ export function plinthOf(rings, a, size = 'medium') {
   const half = Math.max((u1 - u0) / 2, (v1 - v0) / 2, 10), hu = up(Math.max((u1 - u0) / 2, half * 0.6) * k + pad), hv = up(Math.max((v1 - v0) / 2, half * 0.6) * k + pad);
   const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
   return { c: [cu * u[0] + cv * v[0], cu * u[1] + cv * v[1]], a, hu, hv };
+}
+// The plinth made smaller so it stays inside the model extent (faces: crop.js), but never smaller than the scheme
+export function plinthIn(P, rings, faces) {
+  if (!P || !faces) return P;
+  const pts = rings.flat().map(p => toLocal(P, p)), least = [0, 1].map(k => Math.max(...pts.map(q => Math.abs(q[k]))) + 2);
+  for (let k = 1; k >= 0; k -= 0.02) {
+    const Q = { ...P, hu: Math.max(least[0], P.hu * k), hv: Math.max(least[1], P.hv * k) };
+    if ([[1, 1], [1, -1], [-1, 1], [-1, -1]].every(([i, j]) => faces.every(f => depth(f, toReal(Q, [i * Q.hu, j * Q.hv])) >= 0)) || (Q.hu === least[0] && Q.hv === least[1])) return Q;
+  }
+  return P;
 }
 // Real coordinates to the plinth's own (along, across, from its centre), and back
 export const toLocal = (P, p) => { const dx = p[0] - P.c[0], dy = p[1] - P.c[1], c = Math.cos(P.a), s = Math.sin(P.a); return [dx * c + dy * s, -dx * s + dy * c]; };
@@ -194,6 +205,7 @@ export function makeModelView(ctx) {
     if (role === 'context') { mat.tree?.dispose(); mat.tree = mat.card.clone(); mat.tree.flatShading = true; } // the trees in the same wood as the context
   };
   for (const k of Object.keys(WOOD_DEFAULT)) setMat(k, pick[k]);
+  mat.sawn = ['#cdbb9e', '#b8916a'].map(color => new T.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0 })); // cut faces: the context's and ours, darker than the woods
   const backdrop = (() => { // a studio backdrop, lighter at the top
     const c = document.createElement('canvas'); c.width = 4; c.height = 256;
     const g = c.getContext('2d'), l = g.createLinearGradient(0, 0, 0, 256);
@@ -236,9 +248,9 @@ export function makeModelView(ctx) {
         if (ew > 0.0) { float l = 0.6 * edge(vUv, max(1.0, ew * 0.5)) + 0.4 * edge(vUv, max(1.0, ew)); c = mix(c, vec3(0.16, 0.13, 0.11), 0.65 * l * min(1.0, ew)); }
         gl_FragColor = vec4(srgb(c), 1.0);
       }` });
-  const edgeMat = [0, 1].map(m => new T.ShaderMaterial({ uniforms: { m: { value: m } }, side: T.DoubleSide,
-    vertexShader: 'varying vec3 vN; varying float vZ; void main() { vN = normalize(normalMatrix * normal); vec4 v = modelViewMatrix * vec4(position, 1.0); vZ = -v.z; gl_Position = projectionMatrix * v; }',
-    fragmentShader: 'uniform float m; varying vec3 vN; varying float vZ; void main() { vec3 n = normalize(gl_FrontFacing ? vN : -vN); gl_FragColor = vec4(n * 0.5 + 0.5, m > 0.5 ? vZ : -vZ); }' }));
+  const edgeMat = [0, 1, 0, 1].map((m, i) => new T.ShaderMaterial({ uniforms: { m: { value: m } }, clipping: i === 1 || i === 2, side: T.DoubleSide, // 1 and 2: what the section box cuts; 3: its cut faces
+    vertexShader: 'varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_vertex>\nvoid main() { vN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);\n#include <clipping_planes_vertex>\nvZ = -mvPosition.z; gl_Position = projectionMatrix * mvPosition; }',
+    fragmentShader: 'uniform float m; varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\nvec3 n = normalize(gl_FrontFacing ? vN : -vN); gl_FragColor = vec4(n * 0.5 + 0.5, m > 0.5 ? vZ : -vZ); }' }));
   let ew = +(localStorage.getItem('kca-model-edge') ?? 1);
   if (!(ew >= 0 && ew <= 4)) ew = 1;
   // How thick the engraved lines are, as a share of their usual width: the site boundaries and the underlay
@@ -255,13 +267,13 @@ export function makeModelView(ctx) {
   const b3 = view.build3d.bind(view);
   view.build3d = (...a) => { b3(...a); ver++; };
   function build() {
-    const k = JSON.stringify([ver, hi, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
+    const k = JSON.stringify([ver, hi, view.o, size, ctx.axis(), ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), view.crop?.key, lines, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
     if (scene && k === key) return scene;
     if (scene) scene.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.userData.dispose) { m.material.map?.dispose(); m.material.dispose(); } } });
     key = k;
     scene = new T.Scene(); scene.background = backdrop;
     scene.add(key1, key1.target, fill, ...skyL, ...skyL.map(l => l.target));
-    const o = view.o, p = ctx.opt().project, P = plinthOf(rings(), ctx.axis(), size);
+    const o = view.o, p = ctx.opt().project, P = plinthIn(plinthOf(rings(), ctx.axis(), size), rings(), view.crop?.faces());
     if (!P) { sphere = new T.Sphere(new T.Vector3(), 50); return scene; }
     const add = (g, m, edge = false) => { const x = new T.Mesh(g, m); x.castShadow = x.receiveShadow = true; x.userData.edge = edge; scene.add(x); return x; };
     const loc = q => [q[0] - o[0], q[1] - o[1]];
@@ -270,6 +282,14 @@ export function makeModelView(ctx) {
       const lv = tierLevels(b, view.rules);
       for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const m = add(View.solid(t, l, o), mat.timber, true); m.position.z = l.from; }
     }
+    // What the section box cuts, as the model sawn through; the base stays whole
+    const cut = view.crop?.on && view.crop.cuts(), saw = (l, m) => {
+      const q = []; for (let i = 0; i < l.length; i += 3) { const t = l.slice(i, i + 3); if (t.every(v => Math.abs(toLocal(P, v)[0]) <= P.hu + 0.1 && Math.abs(toLocal(P, v)[1]) <= P.hv + 0.1)) for (const v of t) q.push(...loc(v), v[2]); }
+      if (!q.length) return;
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(q, 3)); g.computeVertexNormals(); g.setAttribute('uv', new T.Float32BufferAttribute(planarUv(q), 2));
+      add(g, m, true).userData.cut = true;
+    };
+    for (const x of cut ? cut.ours : []) saw(x.tris, mat.sawn[1]);
     // The ground: the terrain cut to the plinth in sheets, one for each contour, as a model is built; or a flat board at 0
     const tr = ctx.terrainOn() ? p.terrain : null, g0 = p.ground ?? tr?.base ?? 0, span = 2 * Math.max(P.hu, P.hv), board = Math.max(1, span * 0.012);
     const nu = tr ? Math.min(200, Math.max(2, Math.ceil(2 * P.hu / tr.step))) : 1, nv = tr ? Math.min(200, Math.max(2, Math.ceil(2 * P.hv / tr.step))) : 1;
@@ -324,7 +344,8 @@ export function makeModelView(ctx) {
       const m = new T.Mesh(lg, mat.laser); m.receiveShadow = true; scene.add(m);
     }
     // Context buildings, cut at the plinth's edge
-    for (const x of ctx.contextOn() ? p.context || [] : []) {
+    if (cut && ctx.contextOn()) saw(cut.context.tris, mat.sawn[0]);
+    for (const x of ctx.contextOn() ? (view.crop ? view.crop.context() : p.context || []) : []) {
       const q = cutToPlinth(P, x.points);
       if (!q) continue;
       let z0 = x.base || 0, h = x.h;
@@ -386,7 +407,7 @@ export function makeModelView(ctx) {
   function edges(t, cam, off) {
     if (!(ew > 0)) return;
     const was = [], bg = scene.background, auto = r.shadowMap.autoUpdate, cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
-    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.edge ? 1 : 0]; } });
+    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.cut ? 3 : m.userData.edge ? 1 : m.material === mat.tree ? 2 : 0]; } });
     scene.background = null; r.shadowMap.autoUpdate = false; r.setClearColor(0x000000, 0);
     if (off) cam.setViewOffset(off.W, off.H, off.x, off.y, t.w, t.h);
     r.setRenderTarget(t.edge); r.clear(); r.render(scene, cam);
@@ -413,12 +434,13 @@ export function makeModelView(ctx) {
     quad.material = show; r.setRenderTarget(to); r.render(quadScene, quadCam);
   }
 
+  function aimCut() { if (!view.crop) return; view.crop.aim(); for (const m of [mat.timber, mat.card, mat.tree, edgeMat[1], edgeMat[2]]) { m.clippingPlanes = view.crop.planes.sec; m.clipShadows = true; } } // the section box
   // Called by the view instead of its own 3D drawing. While the view moves it shows one steady render; once it
   // has been still for a moment the soft shadows build up, and they are shown only when they no longer flicker.
   // A redraw that changes nothing (the mouse moving over the drawing) keeps what has been built up.
   let sig = '', still = 0, shown = null;
   function render() {
-    build();
+    build(); aimCut();
     const s = r.getDrawingBufferSize(new T.Vector2()), w = s.x, h = s.y;
     if (targets.w !== w || targets.h !== h) { drop(targets); Object.assign(targets, makeTargets(w, h)); sig = ''; }
     view.cam.updateMatrixWorld(); view.scene.updateMatrixWorld(); // the volumes are still picked with the mouse
@@ -452,7 +474,7 @@ export function makeModelView(ctx) {
     const g = c.getContext('2d'), t = makeTargets(most, most), out = new T.WebGLRenderTarget(most, most), px = new Uint8Array(most * most * 4);
     const km = key1.shadow.mapSize.x, big = Math.min(8192, r.capabilities.maxTextureSize);
     try {
-      hi = true; build();
+      hi = true; build(); aimCut();
       if (big > km) { key1.shadow.mapSize.set(big, big); key1.shadow.map?.dispose(); key1.shadow.map = null; } // sharper sun shadows for print
       view.cam.updateMatrixWorld();
       sky = skySet(2 * PRINT);

@@ -5,10 +5,11 @@
 // Every line is a strip bent on the graphics card, always in the same way, so it does not shake while the view turns.
 // Line widths are a share of the picture, so the PNG looks as the screen does. Nothing here changes the option.
 import * as T from '../lib/three.module.js';
-import { View } from './view.js';
+import { View, cutShadow } from './view.js';
 import { tierLevels, useOf, zoneBands, courtsOf } from './model.js';
 import { inside, signedArea } from './geom.js';
 import { contours } from './terr.js';
+import { cutLine } from './crop.js';
 import { savePng, pngName } from './mview.js';
 
 const TILE = 2048; // the largest piece of a PNG rendered at once
@@ -18,6 +19,7 @@ const MOST_LINES = 150000; // underlay and contour lines drawn, at most
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 const lerp = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 const PAPER = rgb('#f5f0e6'), PEN = rgb('#2b2723'), PENCIL = rgb('#6f6860'), CTXLINE = rgb('#a69f95'), STREET = rgb('#7f786d');
+const CUT = rgb('#8d8478'); // what the section box cuts
 const LIT = rgb('#fbf8f1'), SHADE = rgb('#b9b0a2'), GREEN = lerp(PAPER, rgb('#c9d7a8'), 0.55), ROOFGARDEN = rgb('#d3e0b4');
 export const SKETCH = { line: 1, hand: 1, colours: true, green: true, under: true }; // as first shown
 
@@ -83,6 +85,7 @@ const GRAIN = `uniform vec2 goff; uniform float unit;
   float grain() { vec2 p = (gl_FragCoord.xy + goff) / (unit * 2.4), i = floor(p), f = fract(p); return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5; }`;
 const STROKE_V = `attribute vec3 a, b, col; attribute vec4 sty, nn; attribute vec2 way;
   uniform vec2 res; uniform float unit, line, hand; varying vec3 vC; varying float vA, vD, vW;
+  #include <clipping_planes_pars_vertex>
   ${HASH}
   void main() {
     float seed = sty.w, L = distance(a, b); vec3 d = (b - a) / max(L, 1e-6);
@@ -107,14 +110,19 @@ const STROKE_V = `attribute vec3 a, b, col; attribute vec4 sty, nn; attribute ve
     float w = max(sty.x * unit * line * (1.0 + 0.22 * wave(seed + t * f * 1.6)), 0.05), wd = max(w, 1.0);
     vec4 v = mix(va, vb, t);
     float m = 2.0 * unit * (persp ? -v.z : 1.0) * 2.0 / (projectionMatrix[1][1] * res.y) + 0.03; // towards the eye by about two pixels, so its own wall does not hide it
+    vec4 mvPosition = v;
+    #include <clipping_planes_vertex>
     if (persp) v.xyz *= max(0.5, 1.0 + m / v.z); else v.z += m;
     vec4 c = projectionMatrix * v;
     vW = wd; vD = position.y * (wd * 0.5 + 1.0); vA = sty.y * w / wd;
     c.xy += (vec2(-dir.y, dir.x) * (off + vD) + dir * position.z) / (res * 0.5) * c.w;
     gl_Position = c;
   }`;
-const STROKE_F = 'varying vec3 vC; varying float vA, vD, vW; void main() { float k = clamp(vW * 0.5 + 0.5 - abs(vD), 0.0, 1.0) * vA; if (k < 0.004) discard; gl_FragColor = vec4(vC, k); }';
+const CLIP_F = '\n#include <clipping_planes_pars_fragment>\n', CLIPPED = '\n#include <clipping_planes_fragment>\n'; // for the section box (section.js)
+const CLIP_V = '\n#include <clipping_planes_pars_vertex>\n', PLACE = '\nvec4 mvPosition = modelViewMatrix * vec4(position, 1.0);\n#include <clipping_planes_vertex>\n';
+const STROKE_F = 'varying vec3 vC; varying float vA, vD, vW;' + CLIP_F + 'void main() {' + CLIPPED + 'float k = clamp(vW * 0.5 + 0.5 - abs(vD), 0.0, 1.0) * vA; if (k < 0.004) discard; gl_FragColor = vec4(vC, k); }';
 const TREE_V = `attribute vec3 at; attribute vec2 rs; uniform vec2 res; uniform float unit, line; varying vec3 vC;
+  #include <clipping_planes_pars_vertex>
   ${HASH}
   void main() { // a ragged crown that always faces the eye; position: angle number, how far out, 1 for its outline
     float n = mod(position.x, 22.0), g = n / 22.0 * 6.28318, r = rs.x * (1.0 + 0.24 * (hash(n + rs.y * 31.0) - 0.5) + 0.1 * sin(g * 3.0 + rs.y));
@@ -123,6 +131,8 @@ const TREE_V = `attribute vec3 at; attribute vec2 rs; uniform vec2 res; uniform 
     float q = position.y * r + (position.z > 0.5 ? max(0.9 * line * unit, 0.8) * px : 0.0);
     v.xy += vec2(cos(g), sin(g) * 0.92) * q; if (position.z > 0.5) v.z -= 0.05;
     vC = position.z > 0.5 ? vec3(0.31, 0.42, 0.227) : mix(vec3(0.6157, 0.7255, 0.4784), vec3(0.70, 0.79, 0.56), hash(rs.y * 3.3) * 0.5);
+    vec4 mvPosition = v;
+    #include <clipping_planes_vertex>
     gl_Position = projectionMatrix * v;
   }`;
 
@@ -133,24 +143,27 @@ export function makeSketchView(ctx) {
   let on = false, busy = false, scene = null, key = '', ver = 0, sphere = new T.Sphere(new T.Vector3(), 50), reach = sphere;
   const uni = { res: { value: new T.Vector2(1, 1) }, goff: { value: new T.Vector2() }, unit: { value: 1 }, line: { value: 1 }, hand: { value: 1 } };
 
-  const fillMat = (offset, extra = {}) => new T.ShaderMaterial({ uniforms: uni, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset,
-    vertexShader: 'attribute vec3 col; varying vec3 vC; void main() { vC = col; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec3 vC; ${GRAIN} void main() { gl_FragColor = vec4(vC * (1.0 + 0.022 * grain()), 1.0); }`, ...extra });
+  const fillMat = (offset, extra = {}) => new T.ShaderMaterial({ uniforms: uni, clipping: true, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset,
+    vertexShader: 'attribute vec3 col; varying vec3 vC;' + CLIP_V + 'void main() { vC = col;' + PLACE + 'gl_Position = projectionMatrix * mvPosition; }',
+    fragmentShader: `varying vec3 vC; ${GRAIN} ${CLIP_F} void main() { ${CLIPPED} gl_FragColor = vec4(vC * (1.0 + 0.022 * grain()), 1.0); }`, ...extra });
   const mat = {
     paper: new T.ShaderMaterial({ uniforms: uni, depthTest: false, depthWrite: false, vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',
       fragmentShader: `${GRAIN} void main() { gl_FragColor = vec4(vec3(${PAPER.map(v => v.toFixed(4)).join(', ')}) * (1.0 + 0.036 * grain()), 1.0); }` }),
     solid: fillMat(1), zone: fillMat(0), wash: fillMat(3),
     ground: fillMat(4, { uniforms: { ...uni, mask: { value: null }, area: { value: new T.Vector4(0, 0, 1, 1) } }, // the terrain; the sites are painted on it from a picture of them (mask), which covers area: x, y, width, height
-      vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `varying vec2 vP; uniform sampler2D mask; uniform vec4 area; ${GRAIN} void main() { vec2 q = (vP - area.xy) / area.zw; float k = q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0 ? texture2D(mask, q).r : 0.0;
+      vertexShader: 'varying vec2 vP;' + CLIP_V + 'void main() { vP = position.xy;' + PLACE + 'gl_Position = projectionMatrix * mvPosition; }',
+      fragmentShader: `varying vec2 vP; uniform sampler2D mask; uniform vec4 area; ${GRAIN} ${CLIP_F} void main() { ${CLIPPED} vec2 q = (vP - area.xy) / area.zw; float k = q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0 ? texture2D(mask, q).r : 0.0;
         gl_FragColor = vec4(mix(vec3(${PAPER.join(', ')}), vec3(${GREEN.join(', ')}), k) * (1.0 + 0.036 * grain()), 1.0); }` }),
-    stroke: new T.ShaderMaterial({ uniforms: uni, vertexShader: STROKE_V, fragmentShader: STROKE_F, transparent: true, depthWrite: false, side: T.DoubleSide }),
-    tree: new T.ShaderMaterial({ uniforms: uni, vertexShader: TREE_V, fragmentShader: 'varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }', side: T.DoubleSide }),
+    stroke: new T.ShaderMaterial({ uniforms: uni, clipping: true, vertexShader: STROKE_V, fragmentShader: STROKE_F, transparent: true, depthWrite: false, side: T.DoubleSide }),
+    strokeC: new T.ShaderMaterial({ uniforms: uni, vertexShader: STROKE_V, fragmentShader: STROKE_F, transparent: true, depthWrite: false, side: T.DoubleSide }), // the lines on the cut faces, not cut themselves
+    tree: new T.ShaderMaterial({ uniforms: uni, clipping: true, vertexShader: TREE_V, fragmentShader: 'varying vec3 vC;' + CLIP_F + 'void main() {' + CLIPPED + 'gl_FragColor = vec4(vC, 1.0); }', side: T.DoubleSide }),
+    cut: fillMat(1), edge: fillMat(1), // the cut faces of the section box, and the ground's
     shadow: new T.ShadowMaterial({ opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: T.DoubleSide }),
   };
-  mat.shadow.color.setRGB(0.30, 0.27, 0.25, T.LinearSRGBColorSpace);
+  mat.shadowG = mat.shadow.clone(); // on the ground, which the model extent cuts too
+  for (const m of [mat.shadow, mat.shadowG]) m.color.setRGB(0.30, 0.27, 0.25, T.LinearSRGBColorSpace);
   const towards = { value: new T.Vector3(0, 0, 1) }; // the sun
-  mat.shadow.onBeforeCompile = s => { // the colours here are final, on screen and in the PNG; a wall turned from the sun is all in shade, and one it only grazes nearly so
+  mat.shadow.onBeforeCompile = mat.shadowG.onBeforeCompile = s => { cutShadow(s); // the colours here are final, on screen and in the PNG; a wall turned from the sun is all in shade, and one it only grazes nearly so
     s.uniforms.towards = towards;
     s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vNo; void main() { vNo = normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <colorspace_fragment>', '').replace('void main() {', 'varying vec3 vNo; uniform vec3 towards; void main() {')
@@ -185,14 +198,14 @@ export function makeSketchView(ctx) {
 
   // ---------- the drawing ----------
   function build() {
-    const k = JSON.stringify([ver, view.o, set.colours, set.green, set.under, !!view.sunVec, ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), ctx.ground(), view.drapeKey?.(), view.linesVer, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
+    const k = JSON.stringify([ver, view.o, set.colours, set.green, set.under, !!view.sunVec, ctx.terrainOn(), ctx.contextOn(), ctx.treesOn(), ctx.step(), ctx.ground(), view.crop?.key, view.drapeKey?.(), view.linesVer, view.underlays.map(u => [u.name, u.on, u.layers.map(l => (l.on ? 1 : 0)).join('')])]);
     if (scene && k === key) return;
     if (scene) scene.traverse(m => m.geometry?.dispose());
     key = k; scene = new T.Scene(); scene.add(sunL, sunL.target);
     const o = view.o, p = ctx.opt().project, loc = q => [q[0] - o[0], q[1] - o[1]], all = new T.Box3();
     const bg = new T.Mesh(new T.PlaneGeometry(2, 2), mat.paper); bg.frustumCulled = false; bg.renderOrder = -10; scene.add(bg);
     let seed = 0;
-    const sets = { pen: { n: 14, a: [], b: [], col: [], sty: [], nn: [], way: [] }, fine: { n: 4, a: [], b: [], col: [], sty: [], nn: [], way: [] } };
+    const sets = { cut: { n: 4, a: [], b: [], col: [], sty: [], nn: [], way: [] }, pen: { n: 14, a: [], b: [], col: [], sty: [], nn: [], way: [] }, fine: { n: 4, a: [], b: [], col: [], sty: [], nn: [], way: [] } };
     // a line from a to b; w: width in pixels of a 1,500 px picture, over: runs past its ends, e: from prismEdges
     const stroke = (to, a, b, col, w, alpha, hand = 1, over = 1, e = null) => {
       const s = sets[to]; seed = (seed + 0.6180339887) % 97;
@@ -233,7 +246,7 @@ export function makeSketchView(ctx) {
       }
     }
     // The context
-    if (ctx.contextOn()) for (const x of p.context || []) {
+    if (ctx.contextOn()) for (const x of view.crop ? view.crop.context() : p.context || []) {
       if (!(x.points?.length > 2)) continue;
       const z0 = x.base || 0;
       blocks.push(x.points);
@@ -247,8 +260,19 @@ export function makeSketchView(ctx) {
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); if (C) g.setAttribute('col', new T.Float32BufferAttribute(C, 3)); if (idx) g.setIndex(idx); g.computeVertexNormals(); // the shadows need the normals
       const x = new T.Mesh(g, m); scene.add(x); g.computeBoundingBox(); return x;
     };
+    let ground = null; // the last of them, the ground
     const takes = []; // what the shadows fall on
     for (const [k2, f] of Object.entries(fills)) if (f.p.length) { const m = mesh(f.p, f.c, mat[k2]); m.castShadow = k2 === 'solid'; all.union(m.geometry.boundingBox); if (m.castShadow) takes.push(m.geometry); }
+
+    // What the section box and the model extent cut, in solid tones, with a firm outline
+    const F = view.crop?.faces() || null, within = (a, b) => (F ? cutLine(a, b, F) : [a, b]), cut = view.crop?.cuts();
+    if (cut) {
+      const lay = (l, col, m) => { if (!l.length) return; const P = [], C = []; for (const q of l) { P.push(...loc(q), q[2]); C.push(...col); } all.union(mesh(P, C, m).geometry.boundingBox); };
+      const line3 = (l, col, w, to = 'cut') => { for (const [a, b] of l) stroke(to, [...loc(a), a[2]], [...loc(b), b[2]], col, w, 1, 0.4, 0); };
+      for (const x of cut.ours) { lay(x.tris, set.colours && x.use !== 'residential' ? lerp(rgb(useOf(x.use).colour), CUT, 0.45) : CUT, mat.cut); line3(x.lines, PEN, 1.1); }
+      if (ctx.contextOn()) { lay(cut.context.tris, lerp(CUT, PAPER, 0.4), mat.cut); line3(cut.context.lines, PENCIL, 0.7); }
+      lay(cut.ground.tris, lerp(CUT, PAPER, 0.62), mat.cut); line3(cut.ground.lines, PENCIL, 0.8); lay(cut.rim.tris, lerp(CUT, PAPER, 0.62), mat.edge); line3(cut.rim.lines, PENCIL, 0.8, 'fine');
+    }
 
     // The ground: bare paper, or the terrain with its contours; the site in a green wash
     const tr = ctx.terrainOn() ? p.terrain : null, g0 = ctx.ground(), high = q => { const h = tr ? meshAt(tr, q[0], q[1]) : null; return h === null ? 0 : h - g0; };
@@ -259,11 +283,11 @@ export function makeSketchView(ctx) {
         const v = tr.z[j * tr.nx + i], q = [tr.x0 + i * tr.step, tr.y0 + j * tr.step];
         P.push(...loc(q), v === null ? 0 : tr.base + v / 10 - g0 - 0.05);
       }
-      for (let j = 0; j < tr.ny - 1; j++) for (let i = 0; i < tr.nx - 1; i++) { const a = j * tr.nx + i, b = a + 1, c = a + tr.nx, d = c + 1; if ([a, b, c, d].every(q => tr.z[q] !== null)) ix.push(a, b, d, a, d, c); }
-      takes.push(mesh(P, null, mat.ground, ix).geometry);
+      for (let j = 0; j < tr.ny - 1; j++) for (let i = 0; i < tr.nx - 1; i++) { const a = j * tr.nx + i, b = a + 1, c = a + tr.nx, d = c + 1; if (F && F.some(f => [[0, 0], [1, 0], [0, 1], [1, 1]].every(([u, v]) => (tr.x0 + (i + u) * tr.step - f.p[0]) * f.n[0] + (tr.y0 + (j + v) * tr.step - f.p[1]) * f.n[1] < 0))) continue; if ([a, b, c, d].every(q => tr.z[q] !== null)) ix.push(a, b, d, a, d, c); }
+      ground = mesh(P, null, mat.ground, ix).geometry; takes.push(ground);
       paint(set.green ? sites.map(s => s.map(loc)) : []);
       const c = contours(tr, ctx.step()); let n = 0;
-      for (const [ls, w, al] of [[c.major, 0.6, 0.6], [c.lines, 0.4, 0.4]]) for (const q of ls) { if (n++ > MOST_LINES) break; stroke('fine', [...loc([q[0], q[1]]), q[4] - g0], [...loc([q[2], q[3]]), q[4] - g0], CTXLINE, w, al, 0, 0); }
+      for (const [ls, w, al] of [[c.major, 0.6, 0.6], [c.lines, 0.4, 0.4]]) for (const q of ls) { if (n > MOST_LINES) break; const l = within([q[0], q[1]], [q[2], q[3]]); if (!l) continue; n++; stroke('fine', [...loc(l[0]), q[4] - g0], [...loc(l[1]), q[4] - g0], CTXLINE, w, al, 0, 0); }
     }
     for (const s of sites) {
       const n = s.length;
@@ -282,14 +306,15 @@ export function makeSketchView(ctx) {
       let n = 0;
       for (const u of view.underlays) if (u.on && u.segs?.length) for (let i = 0; i < u.segLayer.length && n < MOST_LINES; i++) {
         if (!u.layers[u.segLayer[i]]?.on) continue;
-        const a = [u.segs[i * 4], u.segs[i * 4 + 1]], b = [u.segs[i * 4 + 2], u.segs[i * 4 + 3]], drape = tr && view.drapeKey?.(), k2 = drape ? Math.min(100, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6))) : 1;
+        const l = within([u.segs[i * 4], u.segs[i * 4 + 1]], [u.segs[i * 4 + 2], u.segs[i * 4 + 3]]); if (!l) continue;
+        const [a, b] = l, drape = tr && view.drapeKey?.(), k2 = drape ? Math.min(100, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6))) : 1;
         const at = j => { const q = [a[0] + (b[0] - a[0]) * j / k2, a[1] + (b[1] - a[1]) * j / k2]; return [...loc(q), drape ? high(q) + 0.12 : 0]; };
         for (let j = 0; j < k2; j++, n++) stroke('fine', at(j), at(j + 1), STREET, 0.55, 0.7, 0.6, 0);
       }
     }
     // Trees: the ones of the context, and some on the site for the look of the drawing
     const plants = [];
-    if (ctx.treesOn()) for (const t of p.trees || []) plants.push({ p: t.p, r: t.r, h: t.h, z: t.aod - g0 });
+    if (ctx.treesOn()) for (const t of p.trees || []) if (!view.crop || view.crop.inside(t.p)) plants.push({ p: t.p, r: t.r, h: t.h, z: t.aod - g0 });
     if (set.green) for (const t of siteTrees(sites, blocks)) if (!plants.some(q => Math.hypot(q.p[0] - t.p[0], q.p[1] - t.p[1]) < q.r + t.r)) plants.push({ ...t, z: high(t.p) });
     if (plants.length) {
       const g = crown(), at = [], rs = [];
@@ -300,15 +325,15 @@ export function makeSketchView(ctx) {
     for (const s of Object.values(sets)) if (s.a.length) {
       const g = strip(s.n);
       for (const [k2, w] of [['a', 3], ['b', 3], ['col', 3], ['sty', 4], ['nn', 4], ['way', 2]]) g.setAttribute(k2, new T.InstancedBufferAttribute(new Float32Array(s[k2]), w));
-      const m = new T.Mesh(g, mat.stroke); m.frustumCulled = false; m.renderOrder = s === sets.pen ? 3 : 2; scene.add(m);
+      const m = new T.Mesh(g, s === sets.cut ? mat.strokeC : mat.stroke); m.frustumCulled = false; m.renderOrder = s === sets.pen ? 3 : 2; scene.add(m);
     }
     if (all.isEmpty()) all.set(new T.Vector3(-50, -50, 0), new T.Vector3(50, 50, 20));
     sphere = all.getBoundingSphere(new T.Sphere());
     const x = view.extent; reach = sphere.clone(); // the shadows: sharp round the scheme, none far away in a large context
     if (x && x.r * 5 + 100 < sphere.radius) reach.set(new T.Vector3(x.c[0], x.c[1], x.top / 2), x.r * 5 + 100);
     if (view.sunVec) { // the shadows, over the faces and the ground
-      if (!tr) { const g = new T.PlaneGeometry(sphere.radius * 12, sphere.radius * 12); g.translate(sphere.center.x, sphere.center.y, -0.04); takes.push(g); }
-      for (const g of takes) { const m = new T.Mesh(g, mat.shadow); m.receiveShadow = true; m.renderOrder = 1; m.frustumCulled = false; scene.add(m); }
+      if (!tr) { const g = new T.PlaneGeometry(sphere.radius * 12, sphere.radius * 12); g.translate(sphere.center.x, sphere.center.y, -0.04); ground = g; takes.push(g); }
+      for (const g of takes) { const m = new T.Mesh(g, g === ground ? mat.shadowG : mat.shadow); m.receiveShadow = true; m.renderOrder = 1; m.frustumCulled = false; scene.add(m); }
     }
   }
 
@@ -325,6 +350,7 @@ export function makeSketchView(ctx) {
     uni.res.value.set(tw, th); uni.unit.value = Math.max(w, h) / REF; uni.line.value = set.line; uni.hand.value = set.hand;
     uni.goff.value.set(off ? off.x : 0, off ? h - off.y - th : 0); // the grain of the paper goes on from piece to piece
     if (off) c.setViewOffset(w, h, off.x, off.y, tw, th);
+    if (view.crop) { const P = view.crop.planes; view.crop.aim(); for (const [k, a] of [['solid', P.sec], ['zone', P.sec], ['wash', P.sec], ['stroke', P.sec], ['tree', P.sec], ['shadow', P.sec], ['edge', P.sec], ['ground', P.both], ['shadowG', P.both]]) { mat[k].clippingPlanes = a; mat[k].clipShadows = true; } }
     r.setRenderTarget(target); r.render(scene, c); r.setRenderTarget(null);
     if (off) c.clearViewOffset();
   }

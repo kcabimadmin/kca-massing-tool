@@ -63,10 +63,11 @@ export function near(list, box, r) {
 
 // ---------- in the page ----------
 // ctx: view, opt(), change(f), toast(text), underlays(), prism(points, from, to, origin) a three.js geometry, panel,
-//      hidden() true when they are not to be drawn
+//      hidden() true when they are not to be drawn, shown() the list as the model extent leaves it (section.js)
 export function makeContext(ctx) {
   const { view } = ctx, el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const list = () => ctx.opt().project.context || [];
+  const seen = () => ctx.shown?.() || list();
   const S = p => view.toScreen(p);
   let mesh = null, key = '', panelKey = '', lastH = DEFAULT_H, pickU = '', pickL = '';
 
@@ -75,7 +76,7 @@ export function makeContext(ctx) {
     if (view.mode !== 'plan' || !list().length || ctx.hidden?.()) return;
     const g = view.g, [x0, y0, x1, y1] = bounds([[0, 0], [view.w, 0], [view.w, view.h], [0, view.h]].map(([x, y]) => view.toWorld(x, y))); // the plan can be turned
     g.beginPath();
-    for (const c of list()) {
+    for (const c of seen()) {
       const b = bounds(c.points);
       if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1) continue;
       c.points.forEach((q, i) => { const [x, y] = S(q); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
@@ -85,10 +86,10 @@ export function makeContext(ctx) {
   // In 3D: one light grey mesh for all of them, made again only when they or the local origin change
   function build3d(T) {
     if (!list().length || ctx.hidden?.()) return; // hidden on this computer (terr.js)
-    const k = JSON.stringify([view.o, signature(list())]);
+    const k = JSON.stringify([view.o, signature(seen())]);
     if (!mesh || k !== key) {
       if (mesh) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.children[0].geometry.dispose(); mesh.children[0].material.dispose(); }
-      const parts = list().map(c => { const g = ctx.prism(c.points, c.base, c.base + c.h, view.o); g.translate(0, 0, c.base); return g; });
+      const parts = seen().map(c => { const g = ctx.prism(c.points, c.base, c.base + c.h, view.o); g.translate(0, 0, c.base); return g; });
       const g = new T.BufferGeometry(), pos = [];
       for (const q of parts) { pos.push(...q.getAttribute('position').array); q.dispose(); }
       g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
@@ -97,7 +98,7 @@ export function makeContext(ctx) {
       mesh.userData = { keep: true, context: true }; mesh.children[0].userData = { keep: true };
       key = k;
     }
-    view.masses.add(mesh);
+    if (seen().length) view.masses.add(mesh);
   }
 
   // ---------- panel ----------

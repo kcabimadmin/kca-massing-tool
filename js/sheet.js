@@ -338,6 +338,7 @@ export function makeSheet(ctx) {
   }
   function underlay(g) {
     const v = view, W = v.w, H = v.h;
+    g.save(); v.crop?.clip2d(g); // the model extent
     for (const u of ctx.underlays()) {
       if (!u.on) continue;
       const groups = new Map(), s = u.segs;
@@ -355,6 +356,7 @@ export function makeSheet(ctx) {
         g.strokeStyle = c === '#ffffff' ? '#000000' : c; g.stroke(); // white in CAD prints black
       }
     }
+    g.restore();
   }
   async function exportPdf() {
     if (view.mode !== 'plan') ctx.plan();

@@ -86,6 +86,7 @@ export function makeTerrain(ctx) {
     const t = show.t ? terr() : null; if (!t) return;
     const c = lines(t), g = view.g, g0 = ground(), plan = view.mode === 'plan', dec = show.step < 1 ? 1 : 0;
     for (const [x, y, a, lv] of c.tags) {
+      if (view.crop?.gone([x, y], lv - g0, false)) continue;
       const p = view.toScreen([x, y], plan ? undefined : lv - g0);
       if (!p.every(Number.isFinite) || p[0] < -40 || p[1] < -40 || p[0] > view.w + 40 || p[1] > view.h + 40) continue;
       const q = view.toScreen([x + Math.cos(a), y + Math.sin(a)], plan ? undefined : lv - g0);
@@ -123,9 +124,10 @@ export function makeTerrain(ctx) {
 
   // In 3D: the terrain as one mesh, from the option's ground, with its contours, and the trees as simple crowns on trunks
   function build3d(T) {
-    const T0 = show.t ? terr() : null, TR = show.tr ? trees() : [];
+    const T0 = show.t ? terr() : null, TR = show.tr ? trees().filter(q => !view.crop || view.crop.inside(q.p)) : [];
     if (!T0 && !TR.length) return;
-    const k = JSON.stringify([view.o, ground(), show.t, show.tr, show.step, terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
+    const F = view.crop?.faces() || null, far = (...q) => !!F && F.some(f => q.every(p => (p[0] - f.p[0]) * f.n[0] + (p[1] - f.p[1]) * f.n[1] < 0)); // all of it outside the model extent: left out; what crosses it is cut when drawn
+    const k = JSON.stringify([F && F.map(f => f.p), view.o, ground(), show.t, show.tr, show.step, terr() ? [terr().x0, terr().y0, terr().nx, terr().z.length, terr().base] : 0, trees().length, trees()[0]?.p]);
     if (!parts || k !== meshKey || partsOf?.[0] !== terr() || partsOf?.[1] !== trees()) {
       for (const m of parts || []) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); } // the two faces of the terrain share one geometry: disposing twice is harmless
       parts = []; partsOf = [terr(), trees()];
@@ -136,6 +138,7 @@ export function makeTerrain(ctx) {
         for (let j = 0; j < t.ny - 1; j++) for (let i = 0; i < t.nx - 1; i++) {
           const a = j * t.nx + i, b = a + 1, c = a + t.nx, d = c + 1;
           if ([a, b, c, d].some(q => t.z[q] === null)) continue;
+          const x = t.x0 + i * t.step, y = t.y0 + j * t.step, e = t.step; if (far([x, y], [x + e, y], [x + e, y + e], [x, y + e])) continue;
           idx.push(a, b, d, a, d, c);
         }
         const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -144,7 +147,8 @@ export function makeTerrain(ctx) {
         const u = new T.Mesh(g, new T.MeshBasicMaterial({ color: '#d8d4c8', side: T.BackSide, transparent: true, opacity: 0.25, depthWrite: false }));
         m.userData = { keep: true, terrain: true }; u.userData = { keep: true }; parts.push(m, u);
         // the contours on it, as in plan, a little above so they are not lost in it
-        const c = lines(t), seg = (ls, col, op) => {
+        const c = lines(t), seg = (all, col, op) => {
+          const ls = F ? all.filter(q => !far([q[0], q[1]], [q[2], q[3]])) : all;
           const a = new Float32Array(ls.length * 6);
           ls.forEach((q, n) => { const z = q[4] - g0 + 0.05; a.set([q[0] - o[0], q[1] - o[1], z, q[2] - o[0], q[3] - o[1], z], n * 6); });
           const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.BufferAttribute(a, 3));
@@ -165,7 +169,7 @@ export function makeTerrain(ctx) {
       }
       meshKey = k;
     }
-    for (const m of parts) view.masses.add(m); // each, so the shadows find them as meshes
+    for (const m of parts) { m.userData.ext = true; view.masses.add(m); } // each, so the shadows find them as meshes
   }
 
   function refresh() {

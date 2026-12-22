@@ -278,7 +278,7 @@ export function makeNotes(ctx) {
     if (!plan()) { // in 3D, the spot heights only, on the terrain
       if (!shown) return;
       const g0 = ctx.ground?.() ?? 0;
-      for (const n of list()) if (n.type === 'spot') { const c = view.toScreen(n.p, n.z - g0); if (c.every(Number.isFinite) && c[0] > -50 && c[1] > -50 && c[0] < view.w + 50 && c[1] < view.h + 50 && view.ahead?.(n.p, n.z - g0) !== false) drawSpot(n, INK, false, c); }
+      for (const n of list()) if (n.type === 'spot' && !view.crop?.gone(n.p, n.z - g0, false)) { const c = view.toScreen(n.p, n.z - g0); if (c.every(Number.isFinite) && c[0] > -50 && c[1] > -50 && c[0] < view.w + 50 && c[1] < view.h + 50 && view.ahead?.(n.p, n.z - g0) !== false) drawSpot(n, INK, false, c); }
       return;
     }
     if (shown) for (const n of list()) if (n.id !== editing?.id) drawNote(n, n.id === sel || n.id === hot || n.id === drag?.id ? ON : INK, n.id === sel);
