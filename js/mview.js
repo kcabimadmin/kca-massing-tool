@@ -332,12 +332,22 @@ export function makeModelView(ctx) {
       const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
     }
     // Trees, as model trees: a ball on a stick
+    const balls = [], sticks = [], many = (p.trees || []).length > 800; // joined in two meshes: there can be thousands
     if (ctx.treesOn()) for (const t of p.trees || []) {
       const lq = toLocal(P, t.p);
       if (Math.abs(lq[0]) > P.hu - t.r || Math.abs(lq[1]) > P.hv - t.r) continue;
       const w = loc(t.p), z0 = tr ? S.at(...lq) : t.aod - g0, cr = Math.min(t.r, t.h * 0.45), cz = z0 + t.h - cr;
-      const s = new T.IcosahedronGeometry(1, 2); s.scale(t.r, t.r, cr); s.translate(w[0], w[1], cz); add(s, mat.tree);
-      const k = new T.CylinderGeometry(0.18, 0.22, Math.max(0.5, cz - z0), 6); k.rotateX(Math.PI / 2); k.translate(w[0], w[1], (z0 + cz) / 2); add(k, mat.tree);
+      const s = new T.IcosahedronGeometry(1, many ? 1 : 2); s.scale(t.r, t.r, cr); s.translate(w[0], w[1], cz); balls.push(s);
+      const k = new T.CylinderGeometry(0.18, 0.22, Math.max(0.5, cz - z0), 6); k.rotateX(Math.PI / 2); k.translate(w[0], w[1], (z0 + cz) / 2); sticks.push(k);
+    }
+    for (const list of [balls, sticks]) if (list.length) {
+      const flat = list.map(q => (q.index ? q.toNonIndexed() : q)), g = new T.BufferGeometry();
+      for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+        const a = new Float32Array(flat.reduce((s, q) => s + q.getAttribute(name).array.length, 0)); let n = 0;
+        for (const q of flat) { const b = q.getAttribute(name).array; a.set(b, n); n += b.length; }
+        g.setAttribute(name, new T.BufferAttribute(a, size));
+      }
+      add(g, mat.tree);
     }
     const bb = new T.Box3().setFromObject(scene, true);
     sphere = bb.getBoundingSphere(new T.Sphere());

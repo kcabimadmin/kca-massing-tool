@@ -1,10 +1,11 @@
-// Terrain and trees from Forma (forma.js), as context: seen in plan (contours, tree crowns) and in 3D (the ground
+// Terrain from Forma (forma.js) and trees, from Forma or from open maps (trees.js, Add trees), as context: seen in plan (contours, tree crowns) and in 3D (the ground
 // with its contours, the trees), where they take and cast shadows. Not part of the option's buildings or figures. Kept per option until the project file
 // exists (phase 1). Real coordinates in metres; heights in m AOD, drawn from the option's ground, which is
 // opt.project.ground m AOD (0 in the tool). Our buildings stand at 0: placing them on the terrain is phase 4.
 //   terrain - { x0, y0 (BNG of the first point), step (m), nx, ny, base (m AOD), z: [tenths of a metre above
 //             base, row by row from the south-west; null where there is none], src }
 //   trees   - [{ id, p: [E, N], aod (its foot), h (height), r (crown radius), src }]
+import { CREDIT } from './trees.js';
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const MOST = 1000; // points a side
 export const STEPS = [0.2, 0.5, 1, 2, 5]; // contour intervals offered, metres
@@ -19,7 +20,12 @@ export function readTerrain(t) {
 export function readTrees(list) {
   return (Array.isArray(list) ? list : []).filter(t => typeof t?.id === 'string' && Array.isArray(t.p) && num(t.p[0], -1e9, 1e9) && num(t.p[1], -1e9, 1e9)
     && num(t.aod, -500, 10000) && num(t.h, 0.5, 100) && num(t.r, 0.2, 50))
-    .map(t => ({ id: t.id.slice(0, 40), p: [t.p[0], t.p[1]], aod: t.aod, h: t.h, r: t.r, src: 'forma' }));
+    .map(t => ({ id: t.id.slice(0, 40), p: [t.p[0], t.p[1]], aod: t.aod, h: t.h, r: t.r, src: t.src === 'open' ? 'open' : 'forma' }));
+}
+// Puts the feet of the trees of Add trees, which come with no level, on the terrain there is, or on the site's ground
+export function seatTrees(p) {
+  const g = p.ground ?? p.terrain?.base ?? 0;
+  if (p.trees) p.trees = p.trees.map(t => (t.src === 'open' ? { ...t, aod: Math.round(((p.terrain && terrainAt(p.terrain, t.p[0], t.p[1])) ?? g) * 1000) / 1000 } : t));
 }
 // Height (m AOD) of the terrain at a BNG point, or null
 export function terrainAt(t, e, n) {
@@ -153,7 +159,7 @@ export function makeTerrain(ctx) {
           const s = new T.IcosahedronGeometry(1, 1); s.scale(tr.r, tr.r, cr); s.translate(tr.p[0] - o[0], tr.p[1] - o[1], cz); crowns.push(s);
           const k2 = new T.CylinderGeometry(0.15, 0.2, cz - z0, 6); k2.rotateX(Math.PI / 2); k2.translate(tr.p[0] - o[0], tr.p[1] - o[1], (z0 + cz) / 2); trunks.push(k2);
         }
-        const merge = list => { const g = new T.BufferGeometry(), pos = []; for (const q of list) { const n = q.toNonIndexed(); pos.push(...n.getAttribute('position').array); n.dispose(); q.dispose(); } g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
+        const merge = list => { const g = new T.BufferGeometry(), all = list.map(q => { const n = q.index ? q.toNonIndexed() : q; return n.getAttribute('position').array; }), pos = new Float32Array(all.reduce((s, a) => s + a.length, 0)); let at = 0; for (const a of all) { pos.set(a, at); at += a.length; } g.setAttribute('position', new T.BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
         const c = new T.Mesh(merge(crowns), new T.MeshLambertMaterial({ color: '#9cc18f', flatShading: true })), s = new T.Mesh(merge(trunks), new T.MeshLambertMaterial({ color: '#8a7560' }));
         c.userData = { keep: true }; s.userData = { keep: true }; parts.push(c, s);
       }
@@ -181,9 +187,11 @@ export function makeTerrain(ctx) {
     if (t) rows.push(el('div', { className: 'hrow' }, tick('d', 'Underlays on the terrain in 3D', 'In 3D, lay the lines of the underlays on the terrain, so the terrain does not hide them. Only how they are drawn: the underlays stay flat, and in plan nothing changes. Untick for level 0')));
     if (n) rows.push(el('div', { className: 'hrow' }, tick('tr', `Trees (${f(n)})`, 'Show the trees in plan and 3D. A choice of this computer')));
     if (t || n) {
-      const rm = el('button', { textContent: 'Remove terrain and trees' });
-      rm.onclick = () => { rm.blur(); ctx.change(() => { const p = ctx.opt().project; delete p.terrain; delete p.trees; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; }); ctx.toast('Terrain and trees removed; the Forma buildings stand on the flat ground. Ctrl+Z brings them back.'); };
-      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels, ours on 0 for now. Close contours (0.2 or 0.5 m) only show the grid's detail.` : 'Trees from Forma.' }), el('p', { className: 'hbtns' }, rm));
+      const open = trees().some(q => q.src === 'open'), btns = [];
+      const button = (text, f, said) => { const b = el('button', { textContent: text }); b.onclick = () => { b.blur(); ctx.change(() => { f(ctx.opt().project); }); ctx.toast(said + ' Ctrl+Z brings them back.'); }; btns.push(b); };
+      if (t) button('Remove terrain', p => { delete p.terrain; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; if (p.trees) p.trees = p.trees.map(q => ({ ...q, aod: ground() })); }, 'Terrain removed; the Forma buildings and the trees stand on the flat ground.');
+      if (n) button('Remove trees', p => { delete p.trees; }, 'Trees removed.');
+      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels, ours on 0 for now. Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from Forma.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
     }
     ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'Show:' }), ...rows);
   }

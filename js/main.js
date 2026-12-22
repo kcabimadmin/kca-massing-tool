@@ -20,9 +20,10 @@ import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
+import { fetchTrees, MOST_KM2 as TREES_KM2, MOST as TREES_MOST } from './trees.js';
 import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT } from './parcels.js';
 import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './area.js';
-import { makeTerrain } from './terr.js';
+import { makeTerrain, seatTrees } from './terr.js';
 import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { makeSketchView } from './skview.js';
 import { makePics, isPicture } from './pic.js';
@@ -1939,7 +1940,7 @@ async function addParcels(given = null) {
   if (!isBng(b[0], b[1]) || !isBng(b[2], b[3])) return toast('The context area is not in British National Grid, so there are no Land Registry parcels to fetch. Load the site in real coordinates first.', 9000);
   if (km2(b) > MOST_KM2) return toast(`The context area is ${km2(b).toFixed(1)} km²; parcels are fetched for up to ${MOST_KM2} km² at a time. Draw a smaller one (Underlays › Redraw).`, 9000);
   if (pick.made) change(() => { opt.project.area = b; }); // shown in plan, so it is clear what was fetched
-  fetching = true; $('parcels').disabled = true;
+  fetching = true; $('parcels').disabled = $('trees').disabled = true;
   toast('Fetching the Land Registry parcels…', 60000);
   try {
     const { parcels } = await fetchParcels(b, { progress: n => toast(`Fetching the Land Registry parcels… ${num(n)}`, 60000) });
@@ -1955,9 +1956,36 @@ async function addParcels(given = null) {
     if (first) view.fit(b);
     underPanel(); refresh();
     toast(`${num(parcels.length)} Land Registry parcels for the context area (${sizeText(b)}${pick.made ? ', set round the site: Redraw under Underlays changes it' : ''}), whole where its edge cuts them${old ? ', in place of those before' : ''}. They show the indicative extent of each title, not the legal boundary. To take one as a site boundary, press Add site boundary and click inside it, near a side.`, 12000);
-  } catch (x) { toast(x.message, 9000); } finally { fetching = false; $('parcels').disabled = false; }
+  } catch (x) { toast(x.message, 9000); } finally { fetching = false; $('parcels').disabled = $('trees').disabled = false; }
 }
 $('parcels').onclick = () => { $('parcels').blur(); addParcels(); };
+// Real trees (trees.js) for the context area, from environment.data.gov.uk, in place of the trees there were. Kept
+// with the option, so they need the internet only once. Those inside a site or a context building are left out.
+async function addTrees() {
+  if (fetching) return;
+  if (!readArea(opt.project.area) && !underlays.length && !opt.buildings.length && !(opt.project.sites || []).length && !pics.bounds().length) return toast('Load the site plan (a DXF in real coordinates) or draw the site boundary first, so the tool knows where to look.', 8000);
+  const pick = parcelArea(), b = pick?.a;
+  if (!b) return toast('Draw the context area first (Underlays › Draw area), so the tool knows where to look.', 8000);
+  if (!isBng(b[0], b[1]) || !isBng(b[2], b[3])) return toast('The context area is not in British National Grid, so there are no trees to fetch. Load the site in real coordinates first.', 9000);
+  if (km2(b) > TREES_KM2) return toast(`The context area is ${km2(b).toFixed(1)} km²; trees are fetched for up to ${TREES_KM2} km² at a time. Draw a smaller one (Underlays › Redraw).`, 9000);
+  if (pick.made) change(() => { opt.project.area = b; });
+  fetching = true; $('trees').disabled = $('parcels').disabled = true;
+  toast('Fetching the trees…', 60000);
+  try {
+    const p0 = opt.project, sites = (p0.sites || []).map(q => q.points), solid = [...sites, ...(p0.context || []).map(c => c.points)].map(q => ({ q, b: bounds(q) }));
+    let onSite = 0;
+    const skip = p => { const x = solid.findIndex(s => p[0] > s.b[0] && p[0] < s.b[2] && p[1] > s.b[1] && p[1] < s.b[3] && inside(p, s.q)); if (x >= 0 && x < sites.length) onSite++; return x >= 0; };
+    const r = await fetchTrees(b, { skip });
+    if (opt.project !== p0 && JSON.stringify(readArea(opt.project.area)) !== JSON.stringify(b)) return toast('The option changed while the trees were being fetched, so they were not added. Press Add trees again.', 9000);
+    if (!r.trees.length) return toast(`No trees over 2.5 m found here${r.vom && r.tow ? '. The maps cover England only.' : ', but one of the two maps did not answer: try again later.'}`, 9000);
+    if (r.trees.length > TREES_MOST) return toast(`There are ${num(r.trees.length)} trees in the context area, too many for a smooth 3D view (${num(TREES_MOST)} at most). Draw a smaller one (Underlays › Redraw).`, 9000);
+    const was = (opt.project.trees || []).length;
+    change(() => { opt.project.trees = r.trees; seatTrees(opt.project); });
+    toast(`${num(r.trees.length)} trees for the context area (${sizeText(b)}${pick.made ? ', set round the site: Redraw under Underlays changes it' : ''}), with their heights${was ? `, in place of the ${num(was)} from before` : ''}.${onSite ? ` ${num(onSite)} inside the site boundary left out: see the tree survey for those.` : ''} In groups and woods their number and places are an estimate.`
+      + (r.vom ? '' : ' The LIDAR map did not answer, so woods and some rows are missing: press Add trees again later.') + (r.tow ? '' : ' The Forest Research map did not answer, so some small trees are missing: press Add trees again later.'), 12000);
+  } catch (x) { toast(x.message, 9000); } finally { fetching = false; $('trees').disabled = $('parcels').disabled = false; }
+}
+$('trees').onclick = () => { $('trees').blur(); addTrees(); };
 $('fforma').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   toast('Reading the Forma export…', 20000);
@@ -1969,7 +1997,7 @@ $('fforma').onchange = async e => {
     if (!keep.length) return toast('There are no buildings in this Forma export.', 8000);
     // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
     const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));
-    change(() => { const p = opt.project; p.context = list; p.ground = r.ground; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (r.trees.length) p.trees = r.trees; else delete p.trees; });
+    change(() => { const p = opt.project; p.context = list; p.ground = r.ground; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (!p.trees?.some(t => t.src === 'open')) { if (r.trees.length) p.trees = r.trees; else delete p.trees; } seatTrees(p); }); // the trees of Add trees stay, on the new terrain: Forma has far fewer
     const got = list.length, n = x => x.toLocaleString('en-GB');
     toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}` : r.trees.length ? ` and ${n(r.trees.length)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
       + (gone ? ` ${n(gone)} inside the site boundary left out, as demolished.` : sp ? '' : ' Draw the site boundary first to leave out the buildings on the site.')
