@@ -5,6 +5,7 @@
 // Grid, as the rest of the tool. Kept apart from the page so it can be tested.
 const D2R = Math.PI / 180;
 import { tmInverse, utm, toBng } from './bng.js';
+import { formaLayers } from './src.js';
 
 // ---------- the zip ----------
 // [{ name, data: Uint8Array }] from the bytes of a zip (stored or deflated entries)
@@ -165,12 +166,12 @@ export function terrainGrid(ground, place, most = 250) {
 
 // ---------- all of it ----------
 // From the zip's bytes: { buildings: [{ id, points (BNG m), base, h, aod, src: 'forma' }], trees: [{ id, p, aod,
-// h, r }], terrain (terrainGrid), ground (m AOD at `at`, or at the middle of the export) }. Our buildings stand on
+// h, r }], terrain (terrainGrid), ground (m AOD at `at`, or at the middle of the export), layers (src.js) }. Our buildings stand on
 // the tool's ground, 0, which is `ground` m AOD; a context building's base is its real level from there.
 // at: a BNG point where the ground level is taken, such as the middle of the site boundary.
 export async function readForma(buf, at = null) {
   const files = await unzip(buf), dec = new TextDecoder();
-  const obj = files.find(f => /\.obj$/i.test(f.name)), rd = files.find(f => /readme/i.test(f.name));
+  const obj = files.find(f => /\.obj$/i.test(f.name)), rd = files.find(f => /readme/i.test(f.name)), nt = files.find(f => /notice/i.test(f.name));
   if (!obj) throw new Error('There is no OBJ in this zip. Use the zip that Forma\'s Export writes.');
   const me = rd && readMe(dec.decode(rd.data));
   if (!me) throw new Error('The README in the zip does not say where the model is (a UTM zone and a point). Use the zip that Forma\'s Export writes, as it comes.');
@@ -189,6 +190,7 @@ export async function readForma(buf, at = null) {
     buildings: buildings.map(b => ({ id: 'f' + b.fid, points: b.points.map(([x, z]) => place(x, z).map(r3)), base: terrain ? r3(b.base - gl) : 0, h: r3(b.top - b.base), aod: r3(b.base), src: 'forma' })),
     trees: trees.map((t, i) => ({ id: 'ft' + i, p: place(t.x, t.z).map(r3), aod: r3(t.base), h: r3(t.top - t.base), r: r3(t.r), src: 'forma' })),
     terrain,
-    zone: me.zone
+    zone: me.zone,
+    layers: formaLayers(nt ? dec.decode(nt.data) : '') // which Forma layers, from the credits in NOTICE.txt
   };
 }

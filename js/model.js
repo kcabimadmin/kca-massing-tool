@@ -14,6 +14,7 @@ import { readRestricted } from './restrict.js';
 import { readSites } from './site.js';
 import { readContext } from './ctx.js';
 import { readTerrain, readTrees } from './terr.js';
+import { readFormaInfo } from './src.js';
 import { readSpaces } from './space.js';
 import { readOrigin } from './orig.js';
 
@@ -379,6 +380,7 @@ export function readOption(text) {
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
   if (o.project.terrain !== undefined) { const t = readTerrain(o.project.terrain); if (t) o.project.terrain = t; else delete o.project.terrain; } // terrain and trees from Forma (terr.js)
   if (o.project.trees !== undefined) { o.project.trees = readTrees(o.project.trees); if (!o.project.trees.length) delete o.project.trees; }
+  if (o.project.forma !== undefined) { const f = readFormaInfo(o.project.forma); if (f) o.project.forma = f; else delete o.project.forma; } // which Forma export and layers (src.js)
   if (o.project.spaces !== undefined) o.project.spaces = readSpaces(o.project.spaces); // open spaces for the sun test (space.js)
   const origin = readOrigin(o.project.origin); // export origin { e, n }, real metres (orig.js)
   if (origin) o.project.origin = origin; else delete o.project.origin;

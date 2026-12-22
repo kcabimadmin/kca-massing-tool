@@ -10,7 +10,7 @@ FILES.push('js/cube.js', 'css/cube.css');
 FILES.push('js/sun.js', 'js/sunpos.js', 'js/geo.js', 'js/hours.js', 'js/sunw.js');
 FILES.push('js/ctx.js', 'js/space.js', 'js/shade.js', 'js/vsc.js', 'js/vscw.js');
 FILES.push('js/sheet.js', 'js/pdf.js', 'css/sheet.css');
-FILES.push('js/forma.js', 'js/terr.js');
+FILES.push('js/forma.js', 'js/terr.js', 'js/src.js');
 FILES.push('js/bng.js', 'js/ostn.js', 'js/parcels.js', 'js/area.js', 'js/trees.js');
 FILES.push('js/crop.js', 'js/section.js');
 FILES.push('js/skview.js', 'js/mview.js', 'tex/panel.jpg', 'tex/balsa1.jpg', 'tex/balsa2.jpg', 'tex/balsa3.jpg', 'tex/balsa4.jpg', 'tex/balsa5.jpg');

@@ -6,6 +6,7 @@
 //             base, row by row from the south-west; null where there is none], src }
 //   trees   - [{ id, p: [E, N], aod (its foot), h (height), r (crown radius), src }]
 import { CREDIT } from './trees.js';
+import { sourcesOf } from './src.js';
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const MOST = 1000; // points a side
 export const STEPS = [0.2, 0.5, 1, 2, 5]; // contour intervals offered, metres
@@ -173,7 +174,7 @@ export function makeTerrain(ctx) {
   }
 
   function refresh() {
-    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, k = JSON.stringify([!!t, n, nb, show, ground()]);
+    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, src = sourcesOf(ctx.opt().project), k = JSON.stringify([!!t, n, nb, show, ground(), src.map(q => q.key + q.from)]);
     if (k === panelKey) return;
     panelKey = k;
     if (!t && !n && !nb) return ctx.panel.replaceChildren();
@@ -197,6 +198,9 @@ export function makeTerrain(ctx) {
       if (n) button('Remove trees', p => { delete p.trees; }, 'Trees removed.');
       rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels, ours on 0 for now. Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from Forma.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
     }
+    // where each dataset comes from and how accurate it is (src.js)
+    if (src.length) rows.push(el('details', { className: 'srcs' }, el('summary', { textContent: 'Sources and accuracy' }),
+      ...src.map(q => el('p', { className: 'note' }, el('b', { textContent: `${q.what}: ` }), `${q.name}, ${q.by}${q.from ? ` (${q.from})` : ''}. ${q.acc}`))));
     ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'Show:' }), ...rows);
   }
   // for the underlay lines in 3D (view.syncDrape)

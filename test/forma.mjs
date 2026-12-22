@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { unzip, readMe, utmToBng, placer, outline, readObj, heightAt, readForma } from '../js/forma.js';
 import { zip } from '../js/zip.js';
 import { readTerrain, readTrees, terrainAt, contours } from '../js/terr.js';
+import { SOURCES, formaLayers, readFormaInfo, sourcesOf } from '../js/src.js';
 import { readNotes, fmtZ } from '../js/notes.js';
 
 let n = 0;
@@ -114,6 +115,19 @@ await test('terrain and trees read back from the option file; contours', async (
 await test('spot heights: read back from the option file, written as on a survey', async () => {
   assert.deepEqual(readNotes([{ id: 'a', type: 'spot', p: [1, 2], z: 23.45 }, { id: 'b', type: 'spot', p: [1, 2] }, { id: 'c', type: 'spot', p: [1, 2], z: 1e6 }]).map(x => x.id), ['a']);
   assert.equal(fmtZ(23.456), '+23.46'); assert.equal(fmtZ(-1.2), '−1.20'); assert.equal(fmtZ(0), '+0.00');
+});
+
+await test('sources and accuracy: the Forma layers from NOTICE.txt, and those of an option', async () => {
+  const notice = 'Terrain data: ©UK Environment Agency, 2022.\nhttps://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc\nVegetation data from OpenStreetMap, licensed under the ODbL\n© OpenStreetMap, Esri, Microsoft, Google\nhttps://docs.overturemaps.org/attribution/';
+  assert.deepEqual(formaLayers(notice), { terrain: 'forma-dtm', buildings: 'forma-overture', trees: 'forma-osm-trees' });
+  assert.deepEqual(formaLayers(''), { terrain: 'forma-terrain', buildings: 'forma-buildings', trees: 'forma-trees' });
+  assert.deepEqual(readFormaInfo({ file: 'a.zip', date: '2026-12-22', terrain: 'forma-dtm', buildings: 'x' }), { file: 'a.zip', date: '2026-12-22', terrain: 'forma-dtm' });
+  const p = { forma: { file: 'a.zip', date: '2026-12-22', terrain: 'forma-dtm', buildings: 'forma-overture', trees: 'forma-osm-trees' }, context: [{ src: 'forma' }, { src: 'osm' }], terrain: {}, trees: [{ src: 'open' }] };
+  const s = sourcesOf(p);
+  assert.deepEqual(s.map(q => q.key), ['forma-overture', 'osm-dxf', 'forma-dtm', 'open-trees']);
+  assert.match(s[0].from, /a\.zip, imported 22\/12\/2026/); assert.match(s[0].name, /Overture buildings/); assert.match(s[2].acc, /0\.15 m/);
+  assert.deepEqual(sourcesOf({ context: [{ src: 'forma' }] }).map(q => q.key), ['forma-buildings']); // imported before the layers were kept
+  for (const v of Object.values(SOURCES)) assert.ok(v.what && v.name && v.by && v.acc);
 });
 
 console.log(`\n${n} tests passed`);

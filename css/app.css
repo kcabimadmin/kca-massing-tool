@@ -131,6 +131,11 @@ fieldset label span { width: 125px; }
 dialog td { padding: 3px 12px 3px 0; vertical-align: top; } dialog li { margin: 3px 0; }
 #dnotes { width: 620px; } #dnotes h3 { font-size: 15px; margin: 18px 0 4px; } #dnotes ul { padding-left: 20px; margin: 4px 0; }
 #dnotes .tbd { color: #b45309; font-weight: 600; }
+#tlist .srcs { margin: 6px 0; }
+#tlist .srcs summary { cursor: pointer; font-size: 12px; color: #555; }
+#tlist .srcs p { margin: 4px 0; }
+#dnotes table.src { border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+#dnotes table.src td, #dnotes table.src th { border-top: 1px solid #ddd; padding: 4px 6px; vertical-align: top; text-align: left; }
 kbd { border: 1px solid #b8c0ca; border-radius: 3px; padding: 0 4px; font: inherit; font-size: 12px; background: #f7f8fa; }
 
 /* Building library (types.js) */
