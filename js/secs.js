@@ -27,6 +27,22 @@ export const markOf = name => { const w = name.trim().split(/\s+/).pop(); return
 // Along the line, the way it looks, and its length
 export function axesOf(s) { const l = Math.hypot(s.q[0] - s.p[0], s.q[1] - s.p[1]), u = [(s.q[0] - s.p[0]) / l, (s.q[1] - s.p[1]) / l]; return { u, v: [-u[1], u[0]], l }; }
 export const flip = s => ({ ...s, p: [...s.q], q: [...s.p] });
+// A direction that a line from a to w is close to: the nearest within tol of dirs [{ a (radians), name }], along or
+// square to it, with w moved onto it. The first ones win a tie. null: none is close
+export function along(a, w, dirs, tol = 0.035) {
+  const dx = w[0] - a[0], dy = w[1] - a[1], t = Math.atan2(dy, dx); let best = null;
+  if (Math.hypot(dx, dy) < 1e-6) return null;
+  for (const d of dirs) for (let k = 0; k < 4; k++) {
+    if (d.only && k % 2) continue; // only: not square to it
+    const c = d.a + k * Math.PI / 2, off = Math.abs(Math.atan2(Math.sin(t - c), Math.cos(t - c)));
+    if (off <= tol && (!best || off < best.off - 0.002)) best = { off, c, name: k % 2 ? d.square || `Square to ${d.name}` : d.along || d.name };
+  }
+  if (!best) return null;
+  const u = [Math.cos(best.c), Math.sin(best.c)], n = dx * u[0] + dy * u[1];
+  return { p: [a[0] + u[0] * n, a[1] + u[1] * n], name: best.name };
+}
+// The angle of the line in plan: 0 is east, anticlockwise, to a tenth of a degree
+export const angleOf = s => { const v = Math.round(Math.atan2(s.q[1] - s.p[1], s.q[0] - s.p[0]) * 1800 / Math.PI) / 10; return v < 0 ? v + 360 : v === 0 ? 0 : v; };
 // The compass point it looks to, from grid north
 export const looks = s => { const { v } = axesOf(s); return ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][((Math.round(Math.atan2(v[0], v[1]) / (Math.PI / 4)) % 8) + 8) % 8]; };
 // The box of a section between two heights; earth: where there is no terrain, the ground shows cut too, flat (section.js)
@@ -61,19 +77,26 @@ const INK = '#111827', BLUE = '#1d4ed8', R = 12; // R: the round head, in pixels
 const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
-// ctx: { view, ov (the canvas over the plan), opt(), change(f), toast, hint(), axis() (radians), ortho(), free() (the plan is at rest),
+// ctx: { view, ov (the canvas over the plan), opt(), change(f), toast, hint(), dirs() ([{ a, name }], the one in use first), sides(a, w) (the same, of the buildings near a line), snap() (Snap is on), catch(w) (a corner or midpoint, or null), free() (the plan is at rest),
 //        taken(x, y) (a handle of the selected building is there), before() (ends other tools), solids() (ours and the context, for the heights),
 //        ahead() (outlines a new section looks past), high(p), shown(), show() (annotations), panel (the list's element), bar() (redraw the buttons),
 //        other() (something else is selected), drop() (lets go of it), idle() (3D with nothing selected), to3d(), axo() (the camera is axonometric again), fly(view, v) }
 export function makeSections(ctx) {
   const { view, ov } = ctx, screen = view.g, list = () => ctx.opt().project.sections || [], find = id => list().find(s => s.id === id) || null;
-  let on = false, first = null, cur = null; // drawing: the first point, and where the line would go
+  let on = false, first = null, cur = null, snapped = null; // drawing: the first point, and where the line would go
   let sel = null, hot = null, drag = null, active = null, back = null, boxed = null; // active: the section open in 3D; back: the camera before it
   const here = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   const put = (id, f) => ctx.change(() => { const l = list(), i = l.findIndex(s => s.id === id); if (i >= 0) l[i] = f(l[i]); });
   const world = m => view.toWorld(m[0], m[1], 0);
-  // The second point: square to the design direction with Ortho
-  const aim = (a, w) => { if (!ctx.ortho()) return w; let d = null; for (let k = 0; k < 4; k++) { const t = ctx.axis() + k * Math.PI / 2, u = [Math.cos(t), Math.sin(t)], n = (w[0] - a[0]) * u[0] + (w[1] - a[1]) * u[1]; if (!d || n > d.n) d = { n, u }; } return [a[0] + d.u[0] * d.n, a[1] + d.u[1] * d.n]; };
+  // Where an end goes, from the other end a: anywhere, at any angle. With Snap on, close to a corner or a midpoint it catches it,
+  // and close to one of the directions of the scheme or of a building nearby it follows it. square (Shift): only along
+  // or across the direction in use; own: the line it had, when an end is dragged. Returns { p, name, dir }
+  function aim(a, w, square, own = null) {
+    if (square) return own ? along(a, w, [own], Math.PI) : along(a, w, ctx.dirs().slice(0, 1), Math.PI);
+    if (!ctx.snap()) return { p: w };
+    const c = ctx.catch(w); if (c && Math.hypot(c.p[0] - a[0], c.p[1] - a[1]) >= SHORT) return { p: c.p, name: c.kind, at: true };
+    return along(a, w, [...(own ? [own] : []), ...ctx.dirs(), ...ctx.sides(a, w)]) || { p: w };
+  }
 
   // ---------- the 3D ----------
   function boxNow(s) { return boxOf(s, s.z || heights(s, ctx.solids(), ctx.high)); }
@@ -110,8 +133,8 @@ export function makeSections(ctx) {
   const recut = (b, was) => { const id = active; put(id, s => fromBox(s, b, was)); }; // its box was dragged in 3D
 
   // ---------- drawing one ----------
-  function stop() { if (!on) return; on = false; first = cur = null; ov.style.cursor = ''; ctx.bar(); ctx.hint(); view.draw(); }
-  function start() { ctx.before(); if (!ctx.shown()) ctx.show(); sel = null; on = true; first = cur = null; ov.style.cursor = 'crosshair'; ctx.bar(); ctx.hint(); view.draw(); }
+  function stop() { if (!on) return; on = false; first = cur = snapped = null; ov.style.cursor = ''; ctx.bar(); ctx.hint(); view.draw(); }
+  function start() { ctx.before(); if (!ctx.shown()) ctx.show(); sel = null; on = true; first = cur = snapped = null; ov.style.cursor = 'crosshair'; ctx.bar(); ctx.hint(); view.draw(); }
   function add(p, q) {
     const l = list(), used = new Set(l.map(s => s.id)); let n = l.length + 1; while (used.has(`x${n}`)) n++;
     const s = { id: `x${n}`, name: nextName(l), p: p.map(mm), q: q.map(mm), depth: 50 };
@@ -145,8 +168,8 @@ export function makeSections(ctx) {
     if (on) {
       eat();
       const w = world(m);
-      if (!first) { first = w; cur = w; return ctx.hint(); }
-      const q = aim(first, w);
+      if (!first) { first = ctx.catch(w)?.p ?? w; cur = first; return ctx.hint(); }
+      const q = aim(first, w, e.shiftKey).p;
       if (Math.hypot(q[0] - first[0], q[1] - first[1]) >= SHORT) add(first, q);
       return;
     }
@@ -159,17 +182,17 @@ export function makeSections(ctx) {
   }, true);
   ov.addEventListener('pointermove', e => {
     const m = here(e);
-    if (on) { if (first) { cur = aim(first, world(m)); view.draw(); } return; }
+    if (on) { const w = world(m); if (first) { snapped = aim(first, w, e.shiftKey); cur = snapped.p; } else { const c = ctx.catch(w); snapped = c && { p: c.p, name: c.kind, at: true }; } view.draw(); return; }
     if (drag) {
       e.stopImmediatePropagation();
       if (!drag.can || (!drag.live && near(m, drag.m, 4))) return; // the first click selects, so nothing moves by accident
       const s = drag.was, w = world(m), dx = [w[0] - drag.w[0], w[1] - drag.w[1]], { u, v, l } = axesOf(s), n = structuredClone(s);
-      const along = dx[0] * u[0] + dx[1] * u[1], across = dx[0] * v[0] + dx[1] * v[1], go = (p, d, k) => [mm(p[0] + d[0] * k), mm(p[1] + d[1] * k)];
+      const across = dx[0] * v[0] + dx[1] * v[1], go = (p, d, k) => [mm(p[0] + d[0] * k), mm(p[1] + d[1] * k)];
       if (drag.k === 'deep') n.depth = Math.min(DEEP, Math.max(SHALLOW, Math.round((s.depth + across) * 10) / 10)); // every 100 mm
       else if (drag.k === 'line') { n.p = go(s.p, v, across); n.q = go(s.q, v, across); }
-      else { // an end: along the line, or anywhere with Ortho off
+      else { // an end: anywhere, about the other end, so the line turns; Shift keeps its angle
         const k = drag.i ? 'q' : 'p', o = drag.i ? s.p : s.q;
-        n[k] = ctx.ortho() ? go(s[k], u, drag.i ? Math.max(SHORT - l, along) : Math.min(l - SHORT, along)) : go(s[k], dx, 1);
+        snapped = aim(o, go(s[k], dx, 1), e.shiftKey, { a: Math.atan2(u[1], u[0]), only: true, name: 'Same angle' }); n[k] = snapped.p.map(mm);
         if (Math.hypot(n[k][0] - o[0], n[k][1] - o[1]) < SHORT) return;
       }
       drag.live = n; view.draw(); return;
@@ -183,18 +206,18 @@ export function makeSections(ctx) {
     if (on && e.button === 0) return e.stopImmediatePropagation();
     if (!drag || e.button !== 0) return;
     e.stopImmediatePropagation();
-    const d = drag; drag = null;
+    const d = drag; drag = null; snapped = null;
     if (d.live) return put(d.id, () => d.live);
     if (d.k === 'head') return open(d.id);
     ctx.drop(); sel = d.id; view.draw(); ctx.hint(); // a click on the line selects it
   }, true);
-  ov.addEventListener('pointercancel', () => { drag = null; view.draw(); }, true);
+  ov.addEventListener('pointercancel', () => { drag = snapped = null; view.draw(); }, true);
   addEventListener('keydown', e => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
     const eat = () => { e.stopImmediatePropagation(); e.preventDefault(); };
     if (e.key === 'Escape') {
-      if (drag) { eat(); drag = null; return view.draw(); }
-      if (on) { eat(); if (first) { first = cur = null; ctx.hint(); return view.draw(); } return stop(); }
+      if (drag) { eat(); drag = snapped = null; return view.draw(); }
+      if (on) { eat(); if (first) { first = cur = snapped = null; ctx.hint(); return view.draw(); } return stop(); }
       if (sel) { eat(); sel = null; view.draw(); ctx.hint(); }
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && sel && !drag && view.mode === 'plan') { eat(); remove(sel); }
   }, true);
@@ -218,7 +241,7 @@ export function makeSections(ctx) {
     });
     if (!mark || chosen) { const h = heads[0][0] <= heads[1][0] ? heads[0] : heads[1]; view.text(s.name, h[0], h[1] - (n[1] < -0.5 ? -R - 11 : R + 11), { bold: true, size: 12, colour: col }); }
     if (chosen) {
-      view.text(`${nf.format(axesOf(s).l * 1000)} long`, (a[0] + b[0]) / 2 - n[0] * 42, (a[1] + b[1]) / 2 - n[1] * 42, { size: 12, colour: BLUE });
+      view.text(`${nf.format(axesOf(s).l * 1000)} long · ${angleOf(s)}°`, (a[0] + b[0]) / 2 - n[0] * 42, (a[1] + b[1]) / 2 - n[1] * 42, { size: 12, colour: BLUE });
       view.text(`${nf.format(s.depth * 1000)} deep`, deep[0] + n[0] * 20, deep[1] + n[1] * 20, { size: 12, colour: BLUE });
       if (!o.live) for (const [c, both] of [[deep, false], [f, true]]) { // the depth: one arrow each way on the far side; flip: two arrows side by side
         g.beginPath(); g.arc(c[0], c[1], 9, 0, 2 * Math.PI); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = BLUE; g.lineWidth = 1.5; g.stroke();
@@ -235,6 +258,7 @@ export function makeSections(ctx) {
     for (const s of list()) if (paper || s.id !== sel) one(drag?.live && drag.id === s.id ? drag.live : s, { paper });
     if (paper) return;
     if (sel && find(sel)) one(drag?.live && drag.id === sel ? drag.live : find(sel));
+    if (snapped?.name && (on || drag)) { if (snapped.at) view.marker({ p: snapped.p, kind: snapped.name }); else { const [x, y] = view.toScreen(snapped.p, 0); view.text(snapped.name, x, y - 32, { bold: true, size: 12, colour: '#c2410c' }); } }
     if (on && first && cur && Math.hypot(cur[0] - first[0], cur[1] - first[1]) >= SHORT) { const s = { id: '', name: nextName(list()), p: first, q: cur, depth: 50 }; s.depth = reach(s, ctx.ahead()); one(s, { live: true }); }
   }
 
@@ -265,10 +289,10 @@ export function makeSections(ctx) {
     get on() { return on; }, get active() { return active; }, list,
     look(id, ratio) { const s = find(id); return s && look(s, ratio); }, // for Presentation: the camera, with its box
     hint() {
-      if (on) return first ? 'Click the other end of the section. From left to right it looks up the plan. Shift switches Ortho; Esc starts again.' : 'Click one end of the section line. Esc stops.';
+      if (on) return first ? 'Click the other end, at any angle. With Snap on it catches corners, the directions of the scheme and the sides of the buildings near it. Shift keeps it square. From left to right it looks up the plan.' : 'Click one end of the section line. Esc stops.';
       if (view.mode === '3d') { const s = active && find(active); return s && !view.model?.on && ctx.idle() ? `${s.name}, looking ${looks(s)}. Pick another under Views, or press Close section. Right drag orbits; the blue arrows change where it ends.` : null; }
       if (hot?.includes('head')) return 'Click the head to open this section in 3D.';
-      return sel && find(sel) ? `${find(sel).name}: click a head to open it. Drag the line, a head or the far side; the two arrows flip it. Delete removes it.` : null;
+      return sel && find(sel) ? `${find(sel).name}: click a head to open it. Drag a head to turn or lengthen it (Shift keeps its angle), the line to move it, the far side for its depth. Delete removes it.` : null;
     },
   };
 }

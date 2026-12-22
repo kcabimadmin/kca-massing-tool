@@ -1869,7 +1869,16 @@ view.crop = makeSection({
 });
 // Section lines in plan: each opens the 3D cut along it (secs.js)
 secs = makeSections({
-  view, ov, opt: () => opt, change: f => change(f), toast, hint, axis: mainAxis, ortho: () => ortho(), fly,
+  view, ov, opt: () => opt, change: f => change(f), toast, hint, fly,
+  dirs: () => { const on = M.activeDir(opt.project), l = opt.project.dirs || [on]; return [on, ...l.filter(d => d !== on)].map(d => { const n = d.name === 'Main' ? 'main direction' : d.name; return { a: M.toRad(d), name: n, along: d.name === 'Main' ? 'Main direction' : `Along ${n}` }; }); },
+  sides: (a, w) => { // of the buildings and sites the line crosses, or that its ends are close to
+    const r = 30 / view.px(), out = [], cross = (p, q) => { const s = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); return s(a, w, p) !== s(a, w, q) && s(p, q, a) !== s(p, q, w); };
+    const add = (p, name, within = true) => { const e = edges(p); if (e.some(([p, q]) => cross(p, q) || segDist(a, p, q) < r || segDist(w, p, q) < r) || (within && inside(w, p))) for (const [p, q] of e) if (dist(p, q) > 1) out.push({ a: Math.atan2(q[1] - p[1], q[0] - p[0]), name, along: `Along ${name}` }); };
+    for (const b of opt.buildings) for (const t of b.tiers) add(t.outline.points, b.name);
+    for (const s of opt.project.sites || []) add(s.points, s.name || 'the site', false);
+    return out;
+  },
+  snap: () => snapOn, catch: w => { if (!snapOn) return null; const r = 9 / view.px(), c = snapTo(w, r, nearSegs(w, r)); return c && c.kind !== 'On line' ? c : null; },
   free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
   other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
   before: () => { carea.stop(); cextent.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); if (sel) select(null); }, drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
