@@ -1,17 +1,11 @@
 // Saved 3D views: the list beside Perspective. Each view keeps its camera, axonometric or perspective, its section box and
 // its style (Model, Sketch or colours by use), all put back when it is picked, and Presentation makes its page with them.
-// The three dots of a view change its settings. A view: { name, kind, pos, tgt, half, zoom, section?, style? } (view.getView);
+// The three dots of a view change its settings; the section lines (secs.js) have them too. A view: { name, kind, pos, tgt, half, zoom, section?, style? } (view.getView);
 // one saved before styles were kept has none: picking it leaves the style in use.
 import { STYLES } from './pres.js';
-import { TAN, FAR } from './view.js';
+import { KINDS, asKind } from './cam.js';
+import { camOf, toKind } from './secs.js';
 
-export const KINDS = { axo: 'Axonometric', persp: 'Perspective' };
-// The same view in the other kind of camera, from the same side and at the same size (as View.setAxo does live)
-export function asKind(v, kind) {
-  if (v.kind === kind) return v;
-  const d = Math.hypot(...v.pos.map((p, i) => p - v.tgt[i])) || 1, axo = kind === 'axo', half = axo ? d * TAN : v.half, far = axo ? FAR : v.half / v.zoom / TAN;
-  return { ...v, kind, half, zoom: axo ? 1 : v.zoom, pos: v.tgt.map((t, i) => t + (v.pos[i] - t) / d * far) };
-}
 export const nextName = list => { let k = list.length + 1; while (list.some(v => v.name === `View ${k}`)) k++; return `View ${k}`; };
 // A new name, also where Presentation knows the view by it
 export function rename(opt, v, name) {
@@ -25,7 +19,7 @@ export function rename(opt, v, name) {
 export function makeViews(ctx) {
   const { view } = ctx, list = () => ctx.opt().views || [], button = document.getElementById('views');
   const el = (tag, props = {}, ...kids) => { const { aria, ...p } = props, e = Object.assign(document.createElement(tag), p); for (const [k, v] of Object.entries(aria || {})) e.setAttribute(`aria-${k}`, v); e.append(...kids); return e; };
-  let now = null, set = null, naming = null; // names: the view just picked, until the camera moves; the one whose settings are open; the one being named ('' for a new one)
+  let now = null, set = null, naming = null; // now: the name of the view just picked, until the camera moves; the key of the row whose settings are open, and of the one being named ('new': a new view)
   const box = el('div', { id: 'vlist', hidden: true }); ctx.stage.append(box);
   const find = n => list().find(v => v.name === n), box3 = () => { const p = ctx.opt().project.section; return p?.on ? p : null; };
 
@@ -37,17 +31,27 @@ export function makeViews(ctx) {
     refresh();
   }
   const taken = () => ({ ...view.getView(), section: view.crop.box, style: ctx.style() }); // what is on screen
-  function edit(v, f) { ctx.change(() => f(v)); go(find(v.name)); } // a setting changed: the view is shown with it
+  // The rows: a view and a section line each with what its settings do. A setting changed is shown at once
+  const ofView = v => ({ key: `v:${v.name}`, name: v.name, kind: v.kind, style: v.style, on: now === v.name, go: () => go(v),
+    toKind: k => { ctx.change(() => Object.assign(v, asKind(v, k))); go(find(v.name)); }, toStyle: k => { ctx.change(() => { v.style = k; }); go(find(v.name)); },
+    update: () => { ctx.change(() => Object.assign(v, taken())); now = v.name; },
+    rename: n => { if (n === v.name) return true; if (find(n)) return false; if (now === v.name) now = n; if (set === `v:${v.name}`) set = `v:${n}`; ctx.change(() => rename(ctx.opt(), v, n)); return true; },
+    remove: () => { if (now === v.name) now = null; ctx.change(() => { const l = ctx.opt().views; l.splice(l.indexOf(v), 1); }); ctx.toast(`View "${v.name}" deleted. Ctrl+Z brings it back.`); } });
+  const ofSection = s => { const S = ctx.secs(), put = f => { S.put(s.id, f); now = null; S.open(s.id); }; return { key: `s:${s.id}`, name: s.name, kind: s.kind || 'axo', style: s.style, on: now === null && S.active === s.id, go: () => { now = null; S.open(s.id); refresh(); },
+    toKind: k => put(q => toKind(q, k)), toStyle: k => put(q => ({ ...q, style: k })),
+    update: S.active === s.id ? () => { const v = view.getView(); S.put(s.id, q => ({ ...toKind({ ...q, cam: undefined }, v.kind), style: ctx.style(), cam: camOf(q, v) })); } : null,
+    straight: s.cam ? () => put(({ cam: _, ...q }) => q) : null,
+    rename: n => { if (n !== s.name) S.put(s.id, q => ({ ...q, name: n.slice(0, 40) })); return true; },
+    remove: () => S.remove(s.id) }; };
+  const rowsNow = () => [...list().map(ofView), ...(ctx.secs()?.list() || []).map(ofSection)];
 
   function name(input, keep) {
     const was = naming, n = input.value.trim(); if (was === null) return;
     naming = null;
     if (keep && n) {
-      const other = find(n);
-      if (was) {
-        if (n !== was && other) ctx.toast(`There is already a view named "${n}".`);
-        else if (n !== was) { const v = find(was); if (now === was) now = n; if (set === was) set = n; ctx.change(() => rename(ctx.opt(), v, n)); }
-      } else {
+      if (was !== 'new') { if (rowsNow().find(r => r.key === was)?.rename(n) === false) ctx.toast(`There is already a view named "${n}".`); }
+      else {
+        const other = find(n);
         ctx.change(() => { const o = ctx.opt(); o.views ??= []; if (other) Object.assign(other, taken()); else o.views.push({ name: n, ...taken() }); });
         now = n; ctx.toast(`View "${n}" ${other ? 'updated' : 'saved'}. Save the option to keep it.`);
       }
@@ -61,43 +65,46 @@ export function makeViews(ctx) {
     return i;
   }
   const choice = (label, options, value, f) => { const s = el('select', { aria: { label } }, ...options.map(([k, t]) => new Option(t, k))); s.value = value; s.onchange = () => f(s.value); return el('label', {}, label, s); };
-  function settings(v) {
-    const act = (text, title, f) => el('button', { type: 'button', textContent: text, title, onclick: f });
+  function settings(r) {
+    const act = (text, title, f, more) => el('button', { type: 'button', textContent: text, title, onclick: f, ...more });
     return el('div', { className: 'vset' },
-      choice('Camera', Object.entries(KINDS), v.kind, k => edit(v, q => Object.assign(q, asKind(q, k)))),
-      choice('Style', [...(v.style ? [] : [['', 'As on screen']]), ['model', STYLES.model], ['sketch', STYLES.sketch], ['plain', STYLES.plain]], v.style || '', k => edit(v, q => { q.style = k; })),
+      choice('Camera', Object.entries(KINDS), r.kind, r.toKind),
+      choice('Style', [...(r.style ? [] : [['', 'As on screen']]), ['model', STYLES.model], ['sketch', STYLES.sketch], ['plain', STYLES.plain]], r.style || '', r.toStyle),
+      ...(r.straight ? [el('div', { className: 'vacts' }, act('Look straight on', 'Back to the section seen square to its line', r.straight))] : []),
       el('div', { className: 'vacts' },
-        act('Update', 'Save what is on screen as this view: the camera, the style and the section box', () => { ctx.change(() => Object.assign(v, taken())); now = v.name; refresh(); ctx.toast(`View "${v.name}" updated.`); }),
-        act('Rename', 'Give this view another name', () => { naming = v.name; draw(); }),
-        act('Delete', 'Delete this view', () => { if (now === v.name) now = null; set = null; ctx.change(() => { const l = ctx.opt().views; l.splice(l.indexOf(v), 1); }); ctx.toast(`View "${v.name}" deleted. Ctrl+Z brings it back.`); })));
+        act('Update', r.update ? 'Save what is on screen here: the camera, the style and the section box' : 'Open the section first, then turn it as you want it', () => { r.update(); refresh(); ctx.toast(`"${r.name}" updated.`); }, { disabled: !r.update }),
+        act('Rename', 'Give it another name', () => { naming = r.key; draw(); }),
+        act('Delete', 'Delete it', () => { set = null; r.remove(); })));
   }
   function draw() {
     if (box.hidden) return;
-    const rows = list().map(v => {
-      const open = set === v.name, tag = [v.kind === 'axo' ? 'Axo' : 'Persp', v.style && (v.style === 'plain' ? 'Colours' : STYLES[v.style])].filter(Boolean).join(' · ');
-      const row = el('div', { className: 'vrow' }, naming === v.name ? nameBox(v.name) : el('button', { type: 'button', className: 'vgo', title: v.name, aria: { current: now === v.name }, onclick: () => { show(false); go(v); } }, el('span', { textContent: v.name }), el('small', { textContent: tag })),
-        el('button', { type: 'button', className: 'vdots', textContent: '⋯', title: `Settings of "${v.name}": camera, style, name`, aria: { label: `Settings of ${v.name}`, expanded: open }, onclick: () => { set = open ? null : v.name; draw(); } }));
-      return el('div', { className: open ? 'vone open' : 'vone' }, row, ...(open ? [settings(v)] : []));
-    });
-    const secs = ctx.secs()?.list() || [], active = ctx.secs()?.active;
-    const cut = secs.map(s => el('div', { className: 'vrow' }, el('button', { type: 'button', className: 'vgo', aria: { current: active === s.id }, onclick: () => { show(false); now = null; ctx.secs().open(s.id); refresh(); } }, el('span', { textContent: s.name }))));
-    box.replaceChildren(...rows, ...(cut.length ? [el('p', { textContent: 'Sections' }), ...cut] : []),
-      naming === '' ? el('div', { className: 'vrow' }, nameBox(nextName(list()))) : el('button', { type: 'button', className: 'vsave', textContent: 'Save this view…', title: 'Keeps the camera, axonometric or perspective, the style and the section box', onclick: () => { naming = ''; draw(); } }));
+    const row = r => {
+      const open = set === r.key, tag = [r.kind === 'axo' ? 'Axo' : 'Persp', r.style && (r.style === 'plain' ? 'Colours' : STYLES[r.style])].filter(Boolean).join(' · ');
+      return el('div', { className: open ? 'vone open' : 'vone' }, el('div', { className: 'vrow' },
+        naming === r.key ? nameBox(r.name) : el('button', { type: 'button', className: 'vgo', title: r.name, aria: { current: r.on }, onclick: () => { show(false); r.go(); } }, el('span', { textContent: r.name }), el('small', { textContent: tag })),
+        el('button', { type: 'button', className: 'vdots', textContent: '⋯', title: `Settings of "${r.name}": camera, style, name`, aria: { label: `Settings of ${r.name}`, expanded: open }, onclick: () => { set = open ? null : r.key; draw(); } })), ...(open ? [settings(r)] : []));
+    };
+    const all = rowsNow(), cut = all.filter(r => r.key.startsWith('s:'));
+    box.replaceChildren(...all.filter(r => r.key.startsWith('v:')).map(row), ...(cut.length ? [el('p', { textContent: 'Sections' }), ...cut.map(row)] : []),
+      naming === 'new' ? el('div', { className: 'vrow' }, nameBox(nextName(list()))) : el('button', { type: 'button', className: 'vsave', textContent: 'Save this view…', title: 'Keeps the camera, axonometric or perspective, the style and the section box', onclick: () => { naming = 'new'; draw(); } }));
     const i = box.querySelector('input'); if (i) { i.focus(); i.select(); }
   }
   function show(on) {
     if (on === !box.hidden) return;
     box.hidden = !on; button.setAttribute('aria-expanded', on); naming = null; if (!on) set = null;
     if (!on) return;
+    place(); draw();
+  }
+  function place() { // under its button, which moves as the bar changes with the style
     const a = button.getBoundingClientRect(), s = ctx.stage.getBoundingClientRect();
     box.style.top = `${a.bottom - s.top + 4}px`; box.style.left = `${Math.max(8, Math.min(a.left - s.left, s.width - 288))}px`;
-    draw();
   }
   function refresh() { // also when the option changes: a view may have gone
     if (now !== null && !find(now)) now = null;
-    if (set !== null && !find(set)) set = null;
+    if (set !== null && !rowsNow().some(r => r.key === set)) set = null;
     const s = ctx.secs(), sec = now === null && s?.active ? s.list().find(x => x.id === s.active) : null;
     button.textContent = `${now ?? sec?.name ?? 'Views'} ▾`;
+    if (!box.hidden) place();
     if (naming === null) draw();
   }
   button.onclick = () => { button.blur(); show(box.hidden); };

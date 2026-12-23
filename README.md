@@ -19,6 +19,7 @@ Phase 0: the drawing test.
 | `js/mview.js`, `js/skview.js` | Model view and Sketch view of the 3D, and their PNG |
 | `js/sheet.js`, `js/pdf.js` | print sheet with title block; PDF writer |
 | `js/crop.js`, `js/section.js`, `js/secs.js` | model extent, section box, section lines in plan |
+| `js/cam.js` | the axonometric and the perspective camera, and from one to the other |
 | `js/views.js` | the list of saved 3D views, each with its camera, style and section box |
 | `js/pres.js` | Presentation: the option as a PDF of A3 pages |
 | `js/web.js`, `web/page.html` | Presentation as an interactive page: the 3D and the tables in one HTML file |

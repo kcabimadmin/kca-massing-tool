@@ -1,9 +1,10 @@
 // node test/views.mjs   Saved 3D views: the other kind of camera, names, and the style each takes to Presentation
 import assert from 'node:assert/strict';
-import { asKind, nextName, rename } from '../js/views.js';
+import { nextName, rename } from '../js/views.js';
+import { asKind, TAN } from '../js/cam.js';
+import { readSections, viewOf, camOf, fromCam, toKind, flip } from '../js/secs.js';
 import { viewRows, readPres } from '../js/pres.js';
 import { readOption, newOption, rateRows } from '../js/model.js';
-import { TAN } from '../js/view.js';
 
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
@@ -28,6 +29,17 @@ test('style: Presentation takes the one saved with the view; an old view keeps w
 test('option file: the style is kept, and anything else in its place is dropped', () => {
   const o = newOption(); o.views = [persp, { ...persp, name: 'B', style: 'neon' }];
   const r = readOption(JSON.stringify(o)); assert.equal(r.views[0].style, 'model'); assert.ok(!('style' in r.views[1]));
+});
+test('sections: straight on in either camera; one turned by hand is kept from its line', () => {
+  const s = { id: 'x1', name: 'Section A', p: [0, 0], q: [100, 0], depth: 50 }, box = { u: [0, 100], v: [0, 50], z: [0, 40] };
+  const a = viewOf(s, box, 2), b = viewOf(toKind(s, 'persp'), box, 2);
+  assert.equal(a.kind, 'axo'); assert.equal(b.kind, 'persp'); near(b.pos[0], 50); near(b.tgt[1], 0); assert.ok(b.pos[1] < 0); near(-b.pos[1] * TAN, a.half);
+  const v = { kind: 'persp', pos: [80, -200, 90], tgt: [50, 10, 5], half: 30, zoom: 1 }, k = { ...toKind(s, 'persp'), style: 'model', cam: camOf(s, v) };
+  fromCam(k).pos.forEach((q, i) => near(q, v.pos[i], 1e-3)); fromCam(flip(k)).pos.forEach((q, i) => near(q, [20, 200, 90][i], 1e-3)); // flipped: from the other side
+  assert.deepEqual(readSections([k]), [k]); assert.equal(viewOf(k, box, 2).section, box);
+  assert.deepEqual(readSections([{ ...s, kind: 'fish', style: 'neon', cam: { pos: 3 } }]), [s]);
+  const back = toKind(toKind(k, 'axo'), 'persp'); back.cam.pos.forEach((q, i) => near(q, k.cam.pos[i], 0.01));
+  assert.equal(viewRows({ views: [], project: { sections: [k] } }, readPres({ views: { 'section x1': { on: true, style: 'sketch' } } })).at(-1).style, 'model');
 });
 test('percentages: said as set in Settings', () => {
   const r = structuredClone(newOption().project.rules); r.rates.gia = 0.925; r.homeSizes = [90, 77];

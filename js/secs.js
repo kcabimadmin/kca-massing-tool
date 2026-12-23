@@ -2,20 +2,23 @@
 // there is no 2D drawing of its own. Kept with the option as opt.project.sections = [{ id, name, p, q, depth, z? }]:
 // the line from p to q (E, N, metres), looking to its left (drawn from left to right, it looks up the page), as far as
 // depth metres. z = [bottom, top] in metres from our ground, only once dragged; without it, all there is.
+// Optional, as for a saved view (views.js): kind 'persp' (without it, axonometric), style, and cam, the camera when it is
+// not straight on: { pos, tgt, half, zoom }, placed from the line, so it goes with it when the line moves or is flipped.
 // The cut is the one of the section box (crop.js, section.js): the box of the open section takes its place.
 import { segDist } from './geom.js';
 import { facesOf, cutRing, holds } from './crop.js';
+import { FAR, asKind } from './cam.js';
 
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const mm = v => Math.round(v * 1000) / 1000;
 export const SHORT = 1, SHALLOW = 0.5, DEEP = 5000; // metres: the shortest line, the least and the greatest depth
-const FAR = 8000; // the camera stands this far back, as the axonometric of view.js
 
+const camOk = c => !!c && [c.pos, c.tgt].every(p => Array.isArray(p) && p.length === 3 && p.every(v => num(v, -1e6, 1e6))) && num(c.half, 0.01, 1e7) && num(c.zoom, 1e-6, 1e6) && Math.hypot(...c.pos.map((v, i) => v - c.tgt[i])) > 0.01;
 // Sound sections, from a file or nothing
 export function readSections(l) {
   const ids = new Set(), pt = p => Array.isArray(p) && p.length === 2 && p.every(v => num(v, -1e9, 1e9));
   return (Array.isArray(l) ? l : []).slice(0, 200).filter(s => s && typeof s.id === 'string' && s.id && !ids.has(s.id) && pt(s.p) && pt(s.q) && Math.hypot(s.q[0] - s.p[0], s.q[1] - s.p[1]) >= SHORT - 1e-6 && num(s.depth, SHALLOW, DEEP) && ids.add(s.id))
-    .map(s => ({ id: s.id, name: (typeof s.name === 'string' && s.name.trim().slice(0, 40)) || 'Section', p: [...s.p], q: [...s.q], depth: s.depth, ...(Array.isArray(s.z) && s.z.length === 2 && s.z.every(v => num(v, -1e4, 1e4)) && s.z[1] - s.z[0] >= 0.5 ? { z: [...s.z] } : {}) }));
+    .map(s => ({ id: s.id, name: (typeof s.name === 'string' && s.name.trim().slice(0, 40)) || 'Section', p: [...s.p], q: [...s.q], depth: s.depth, ...(Array.isArray(s.z) && s.z.length === 2 && s.z.every(v => num(v, -1e4, 1e4)) && s.z[1] - s.z[0] >= 0.5 ? { z: [...s.z] } : {}), ...(s.kind === 'persp' ? { kind: 'persp' } : {}), ...(['model', 'sketch', 'plain'].includes(s.style) ? { style: s.style } : {}), ...(camOk(s.cam) ? { cam: { pos: [...s.cam.pos], tgt: [...s.cam.tgt], half: s.cam.half, zoom: s.cam.zoom } } : {}) }));
 }
 // The next free name: Section A, B, ... Z, AA, AB, ...
 export function nextName(list) {
@@ -73,6 +76,14 @@ export function lookAt(s, box, ratio) {
   return { kind: 'axo', pos: [c[0] - v[0] * FAR, c[1] - v[1] * FAR, z], tgt: [...c, z], half: Math.max(h / 2, w / 2 / ratio) * 1.12, zoom: 1, section: box };
 }
 
+// A camera kept with the section, from the middle of its line: along it, the way it looks, and up. And back
+export function camOf(s, v) { const { u, v: n } = axesOf(s), c = [(s.p[0] + s.q[0]) / 2, (s.p[1] + s.q[1]) / 2], at = p => { const x = p[0] - c[0], y = p[1] - c[1]; return [x * u[0] + y * u[1], x * n[0] + y * n[1], p[2]].map(mm); }; return { pos: at(v.pos), tgt: at(v.tgt), half: v.half, zoom: v.zoom }; }
+export function fromCam(s) { const { u, v: n } = axesOf(s), c = [(s.p[0] + s.q[0]) / 2, (s.p[1] + s.q[1]) / 2], at = p => [c[0] + p[0] * u[0] + p[1] * n[0], c[1] + p[0] * u[1] + p[1] * n[1], p[2]]; return { kind: s.kind || 'axo', pos: at(s.cam.pos), tgt: at(s.cam.tgt), half: s.cam.half, zoom: s.cam.zoom }; }
+// The section as its page and the 3D show it: its own camera, or straight on
+export const viewOf = (s, box, ratio) => (s.cam ? { ...fromCam(s), section: box } : asKind(lookAt(s, box, ratio), s.kind || 'axo'));
+// The section with the other kind of camera
+export function toKind(s, kind) { const { kind: _, ...r } = s; if (s.cam) r.cam = camOf(s, asKind(fromCam(s), kind)); return kind === 'persp' ? { ...r, kind } : r; }
+
 const INK = '#111827', BLUE = '#1d4ed8', R = 12; // R: the round head, in pixels
 const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -80,11 +91,11 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 // ctx: { view, ov (the canvas over the plan), opt(), change(f), toast, hint(), dirs() ([{ a, name }], the one in use first), sides(a, w) (the same, of the buildings near a line), snap() (Snap is on), catch(w) (a corner or midpoint, or null), free() (the plan is at rest),
 //        taken(x, y) (a handle of the selected building is there), before() (ends other tools), solids() (ours and the context, for the heights),
 //        ahead() (outlines a new section looks past), high(p), shown(), show() (annotations), panel (the list's element), bar() (redraw the buttons),
-//        other() (something else is selected), drop() (lets go of it), idle() (3D with nothing selected), to3d(), axo() (the camera is axonometric again), fly(view, v) }
+//        other() (something else is selected), drop() (lets go of it), idle() (3D with nothing selected), to3d(), axo() (the camera is axonometric again), fly(view, v), style() and setStyle(id) (Model, Sketch or colours by use) }
 export function makeSections(ctx) {
   const { view, ov } = ctx, screen = view.g, list = () => ctx.opt().project.sections || [], find = id => list().find(s => s.id === id) || null;
   let on = false, first = null, cur = null, snapped = null; // drawing: the first point, and where the line would go
-  let sel = null, hot = null, drag = null, active = null, back = null, boxed = null; // active: the section open in 3D; back: the camera before it
+  let sel = null, hot = null, drag = null, active = null, back = null, dressed = null, boxed = null; // active: the section open in 3D; back: the camera before it; dressed: [the style before it, its own]
   const here = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
   const put = (id, f) => ctx.change(() => { const l = list(), i = l.findIndex(s => s.id === id); if (i >= 0) l[i] = f(l[i]); });
   const world = m => view.toWorld(m[0], m[1], 0);
@@ -110,7 +121,7 @@ export function makeSections(ctx) {
     const pivot = view.pivot.bind(view);
     view.pivot = () => { const s = !view.sel && cut(); if (!s) return pivot(); const c = Math.cos(s.a), n = Math.sin(s.a), i = (s.u[0] + s.u[1]) / 2, j = (s.v[0] + s.v[1]) / 2, q = pivot(); return q.set(s.o[0] + i * c - j * n - view.o[0], s.o[1] + i * n + j * c - view.o[1], (s.z[0] + s.z[1]) / 2); };
   }
-  const look = (s, ratio) => lookAt(s, boxNow(s), ratio);
+  const look = (s, ratio) => viewOf(s, boxNow(s), ratio);
   function open(id) {
     const s = find(id); if (!s) return;
     stop(); sel = null; hot = null; ov.style.cursor = '';
@@ -118,6 +129,7 @@ export function makeSections(ctx) {
     const flat = view.mode !== '3d';
     active = id; boxed = null;
     if (flat) ctx.to3d(); else view.build3d();
+    if (s.style) { dressed = [dressed ? dressed[0] : ctx.style(), s.style]; ctx.setStyle(s.style); }
     const v = look(s, view.w / view.h);
     if (flat) view.setView(v); else ctx.fly(view, v);
     ctx.axo(); ctx.bar(); ctx.hint(); panel();
@@ -128,7 +140,8 @@ export function makeSections(ctx) {
     active = boxed = null;
     if (view.mode === '3d') view.build3d();
     if (camera && back) { view.setView(back); ctx.axo(); }
-    back = null; ctx.bar(); ctx.hint(); panel(); view.draw();
+    if (camera && dressed && ctx.style() === dressed[1]) ctx.setStyle(dressed[0]); // the style it had too, unless another was pressed
+    back = dressed = null; ctx.bar(); ctx.hint(); panel(); view.draw();
   }
   const recut = (b, was) => { const id = active; put(id, s => fromBox(s, b, was)); }; // its box was dragged in 3D
 
@@ -284,7 +297,7 @@ export function makeSections(ctx) {
     panel();
   }
   return {
-    draw, start, stop, open, out, cut, recut, refresh, panel,
+    draw, start, stop, open, out, cut, recut, refresh, panel, put, remove,
     drop() { stop(); if (sel) { sel = null; view.draw(); } },
     get on() { return on; }, get active() { return active; }, list,
     look(id, ratio) { const s = find(id); return s && look(s, ratio); }, // for Presentation: the camera, with its box

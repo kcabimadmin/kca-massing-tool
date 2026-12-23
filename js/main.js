@@ -1882,10 +1882,13 @@ function sidesNear(a, w) { // of the buildings and sites the line crosses, or th
   for (const s of opt.project.sites || []) add(s.points, s.name || 'the site', false);
   return out;
 }
+// The style of the 3D: Model, Sketch or colours by use, kept with each saved view and section
+const styleNow = () => (mview.on ? 'model' : skview.on ? 'sketch' : 'plain');
+const setStyle = s => { if (s === 'model') { if (!mview.on) modelOn(true); } else if (s === 'sketch') { if (!skview.on) sketchOn(true); } else { if (mview.on) modelOn(false); if (skview.on) sketchOn(false); } };
 // Section lines in plan: each opens the 3D cut along it (secs.js)
 secs = makeSections({
   view, ov, opt: () => opt, change: f => change(f), toast, hint, fly,
-  dirs: designDirs, sides: sidesNear,
+  style: styleNow, setStyle, dirs: designDirs, sides: sidesNear,
   snap: () => snapOn, catch: w => { if (!snapOn) return null; const r = 9 / view.px(), c = snapTo(w, r, nearSegs(w, r)); return c && c.kind !== 'On line' ? c : null; },
   free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
   other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
@@ -1920,8 +1923,7 @@ $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 // The saved 3D views, each with its camera, section box and style (views.js)
-views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: () => (mview.on ? 'model' : skview.on ? 'sketch' : 'plain'),
-  setStyle: s => { if (s === 'model') { if (!mview.on) modelOn(true); } else if (s === 'sketch') { if (!skview.on) sketchOn(true); } else { if (mview.on) modelOn(false); if (skview.on) sketchOn(false); } } });
+views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: styleNow, setStyle });
 $('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };
 $('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
 // The frame of Export PNG over the 3D, as a render program's safe frame: what is outside it is dimmed and left out of the PNG

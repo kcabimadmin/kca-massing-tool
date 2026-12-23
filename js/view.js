@@ -4,6 +4,7 @@ import * as T from '../lib/three.module.js';
 import { OrbitControls } from '../lib/orbit.js';
 import { clearPoint, signedArea, dist, unit, isFlat, around, inside, onEdge } from './geom.js';
 import { tierLevels, topStoreys, heightOf, useOf, zoneParts, zoneShape, zoneBands, overlaps, tooClose, clearOf, courtsOf, cleanCourts, solidPieces } from './model.js';
+import { TAN, FAR } from './cam.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 export const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -27,8 +28,6 @@ export const hex = c => '#' + c.toString(16).padStart(6, '0');
 export const ARROW = [12, 54]; // pixels from the corner
 
 const RED = '#dc2626', CALM = '#0f766e'; // a clearance that is invaded, and one that is not
-export const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, 20°
-export const FAR = 8000; // the axonometric camera stands this far back; distance does not change its scale
 
 // Three.js does not cut what only shows shadows (ShadowMaterial); this makes it follow the clipping planes too
 export function cutShadow(s) {
