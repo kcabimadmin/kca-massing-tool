@@ -6,8 +6,8 @@
 import { figures, USES, useOf, topStoreys, storeysOf, heightOf, levelName, overlaps } from './model.js';
 import { volumes, bases } from './exp.js';
 import { bySite } from './site.js';
-import { groundOf, along, footOf } from './seat.js';
-import { meshAt } from './terr.js';
+import { groundOf, footOf } from './seat.js';
+import { meshAt, layLine } from './terr.js';
 import { sourcesOf } from './src.js';
 import { area, bounds } from './geom.js';
 
@@ -65,7 +65,7 @@ export function webData(opt, { context = true, near = opt.project.context || [],
     homes: rules.homeSizes, uses: USES.map(({ id, name, colour }) => ({ id, name, colour })),
     volumes: vols.map(v => ({ id: v.id, b: v.building, use: v.use, levels: v.span, storeys: v.storeys, z0: r3(v.z0), z1: r3(v.z1), first: r3(v.first), typical: v.typical, area: r2(v.area), gea: r2(v.gea), gia: r2(v.gia), nia: r2(v.nia), homes: v.homes.map(r2), polys: v.polys.map(q => q.map(r => r.map(xy))) })),
     bases: bases(opt).map(v => ({ b: v.building, use: v.use, z0: r3(v.z0), z1: r3(v.z1), polys: v.polys.map(q => q.map(r => r.map(xy))) })),
-    sites: sites.map(s => ({ name: s.name, line: along(s.points, t ? 5 : 1e9).map(q => [...xy(q), t ? r2((meshAt(t, q[0], q[1]) ?? g0) - g0) : 0]) })),
+    sites: sites.map(s => ({ name: s.name, line: s.points.map(q => [...xy(q), 0]) })),
     views: (opt.views || []).map(v => ({ name: v.name, kind: v.kind, pos: [...xy(v.pos), r3(v.pos[2])], tgt: [...xy(v.tgt), r3(v.tgt[2])], half: v.half, zoom: v.zoom })),
     figures: [...F.homes.map(h => [`Homes at ${nf.format(h.m2)} m² NIA`, h.n, 0, '']), ['Total GEA', F.total.gea, 0, 'm²'], ['Total GIA', F.total.gia, 0, 'm²'], ['Total NIA', F.total.nia, 0, 'm²'],
       ...(F.byUse.parking.gea > 0.5 ? [['Parking GEA, not in the total', F.byUse.parking.gea, 0, 'm²']] : []), ['Footprint', F.footprint, 0, 'm²'],
@@ -87,6 +87,9 @@ export function webData(opt, { context = true, near = opt.project.context || [],
     if (nx > 1 && ny > 1) {
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = i0 + i * k, b = j0 + j * k, v = t.z[b * t.nx + a]; z.push(v === null || !inside([t.x0 + a * t.step, t.y0 + b * t.step]) ? null : r2(t.base + v / 10 - g0)); }
       C.terrain = { p: xy([t.x0 + i0 * t.step, t.y0 + j0 * t.step]), step: t.step * k, nx, ny, z };
+      // the site boundaries, on the ground as the page draws it
+      const drawn = { x0: t.x0 + i0 * t.step, y0: t.y0 + j0 * t.step, step: t.step * k, nx, ny, base: 0, z: z.map(v => (v === null ? null : v * 10)) }, flat = (e, n) => (meshAt(t, e, n) ?? g0) - g0;
+      sites.forEach((s, i) => { D.sites[i].line = s.points.flatMap((a, m) => layLine(drawn, 0, a, s.points[(m + 1) % s.points.length], 0.05, flat).map(([q]) => [...xy(q), r2(q[2])])); });
     }
   }
   if (!C.buildings.length && !C.trees.length && !C.terrain) { D.context = null; return D; }

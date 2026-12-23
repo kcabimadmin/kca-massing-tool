@@ -5,6 +5,7 @@
 //   drawn   - name; points: any outline (an easement, a tunnel, a protected tree)
 // Any volume of a building inside one, also one that overhangs, is reported. Nothing is stopped.
 import { dist, unit, area, pieces, segDist, outlineOk, pathOk, innerPoint, overlap, bounds, moveSide } from './geom.js';
+import { layLine, layArea } from './terr.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000)); // as view.js, which cannot be loaded outside the browser
@@ -173,11 +174,12 @@ export function makeRestrict(ctx) {
     if (tool) preview();
     if (tool && snap?.kind && !siding) view.marker(snap);
   }
-  // On the ground in 3D, under the buildings: grey and hatched
+  // On the ground in 3D, which is the terrain where it is shown, under the buildings: grey and hatched
   let tex = null;
+  const laid = new Map(); // the areas laid on the terrain, kept while neither changes
   function build3d(three) {
     T = three;
-    if (!list().length) return;
+    if (!list().length) return laid.clear();
     if (!tex) {
       const c = document.createElement('canvas'), g = c.getContext('2d');
       c.width = c.height = 32;
@@ -187,13 +189,22 @@ export function makeRestrict(ctx) {
       g.stroke();
       tex = new T.CanvasTexture(c); tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(1 / 3, 1 / 3); // a line every 3 m
     }
-    const z = 0.03, at = q => [q[0] - view.o[0], q[1] - view.o[1]];
+    const up = 0.06, at = q => [q[0] - view.o[0], q[1] - view.o[1], (q[2] || 0) + up], on = view.land?.();
+    const surface = (r, s) => { // its triangles, on the terrain
+      const k = JSON.stringify(s), was = laid.get(r.id);
+      if (was && was.k === k && was.t === on?.t && was.g0 === on?.g0) return was.p;
+      const c = s.map(q => new T.Vector2(q[0] - s[0][0], q[1] - s[0][1])), tris = T.ShapeUtils.triangulateShape(c, []).map(f => f.map(i => s[i])), p = on ? layArea(on.t, on.g0, tris) : tris.flat();
+      laid.set(r.id, { k, t: on?.t, g0: on?.g0, p });
+      return p;
+    };
     for (const r of list()) {
-      const s = shapeOf(r), m = new T.Mesh(new T.ShapeGeometry(new T.Shape(s.map(q => new T.Vector2(...at(q))))),
+      const s = shapeOf(r), q3 = surface(r, s).map(at), g = new T.BufferGeometry();
+      g.setAttribute('position', new T.Float32BufferAttribute(q3.flat(), 3)); g.setAttribute('uv', new T.Float32BufferAttribute(q3.flatMap(q => [q[0], q[1]]), 2));
+      const m = new T.Mesh(g,
         new T.MeshBasicMaterial({ map: tex, color: r.id === sel ? '#9db4f0' : '#ffffff', transparent: true, depthWrite: false, side: T.DoubleSide }));
-      m.position.z = z; m.renderOrder = -2;
+      m.renderOrder = -2;
       const e = [];
-      s.forEach((q, i) => e.push(...at(q), z, ...at(s[(i + 1) % s.length]), z));
+      s.forEach((q, i) => { const b = s[(i + 1) % s.length]; for (const [a, c] of on ? layLine(on.t, on.g0, q, b) : [[q, b]]) e.push(...at(a), ...at(c)); });
       const l = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(e, 3)), new T.LineBasicMaterial({ color: r.id === sel ? ON : GREY }));
       view.masses.add(m, l);
     }

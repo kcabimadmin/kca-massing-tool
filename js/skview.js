@@ -7,7 +7,7 @@
 import * as T from '../lib/three.module.js';
 import { View, cutShadow } from './view.js';
 import { tierLevels, useOf, zoneBands, courtsOf } from './model.js';
-import { meshAt } from './terr.js';
+import { meshAt, layLine } from './terr.js';
 import { footOf } from './seat.js';
 import { inside, signedArea } from './geom.js';
 import { contours } from './terr.js';
@@ -289,9 +289,9 @@ export function makeSketchView(ctx) {
         const P = [], C = []; for (let i = 0; i < q.length; i += 3) { P.push(q[i], q[i + 1], -0.05); C.push(...GREEN); }
         const m = mesh(P, C, mat.wash, ix); all.union(m.geometry.boundingBox); g.dispose();
       }
-      s.forEach((a, i) => { // its outline, in short pieces over the terrain
-        const b = s[(i + 1) % n], k2 = tr ? Math.min(100, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6))) : 1, at = j => { const q = [a[0] + (b[0] - a[0]) * j / k2, a[1] + (b[1] - a[1]) * j / k2]; return [...loc(q), high(q) + 0.15]; };
-        for (let j = 0; j < k2; j++) stroke('pen', at(j), at(j + 1), PENCIL, 0.8, 0.9, tr ? 0.4 : 1, tr ? 0 : 0.6);
+      s.forEach((a, i) => { // its outline, on the terrain
+        const b = s[(i + 1) % n];
+        for (const [p, q] of tr ? layLine(tr, g0, a, b, 0.1) : [[a, b]]) stroke('pen', [...loc(p), (p[2] || 0) + 0.15], [...loc(q), (q[2] || 0) + 0.15], PENCIL, 0.8, 0.9, tr ? 0.4 : 1, tr ? 0 : 0.6);
       });
     }
     // The underlay, as thin street lines

@@ -4,6 +4,7 @@ import * as M from '../js/model.js';
 import { seatAll, groundUnder, footOf, beneath } from '../js/seat.js';
 import { makeCells } from '../js/hours.js';
 import * as X from '../js/exp.js';
+import { layLine, layArea, meshAt } from '../js/terr.js';
 let n = 0; const test = (name, f) => { f(); n++; console.log('ok ', name); };
 const E = 516000, N = 183000, rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
 // one metre up every 10 m to the east, from 20 m AOD; our 0 is 22 m AOD
@@ -58,5 +59,23 @@ test('exports: under a ground floor with several uses, a base for each, in its u
   const o = option(A), t = o.buildings[0].tiers[0]; t.groundZones = [{ id: 'z', type: 'drawn', points: rect(E + 50, N + 50, 8, 10), use: 'retail', from: 0, storeys: 1 }, { id: 'y', type: 'drawn', points: rect(E + 60, N + 50, 5, 10), use: 'community', from: 1, storeys: 1 }];
   seatAll(o); const b = X.bases(o), a = u => b.filter(q => q.use === u).length;
   assert.deepEqual(b.map(q => q.id), ['B01-a-BASE-1', 'B01-a-BASE-2']); assert.equal(a('retail'), 1); assert.equal(a('residential'), 1);
+});
+// rough ground, with a hole in it
+const rough = () => { const t = slope((i, j) => (i * 37 + j * 53) % 40); t.z[15 * 21 + 15] = null; return t; };
+test('a line laid on the terrain is never under it, and ends where it was drawn', () => {
+  const t = rough(), a = [E + 12.3, N + 8.1], b = [E + 121.7, N + 96.4];
+  for (const tol of [0.005, 0.1]) {
+    const l = layLine(t, 22, a, b, tol); assert.deepEqual(l[0][0].slice(0, 2), a); assert.ok(Math.hypot(l.at(-1)[1][0] - b[0], l.at(-1)[1][1] - b[1]) < 1e-6);
+    for (const [p, q] of l) for (let k = 0.01; k < 1; k += 0.07) { const m = p.map((v, i) => v + (q[i] - v) * k); assert.ok(Math.abs(m[2] - (meshAt(t, m[0], m[1]) - 22)) <= tol + 1e-6); }
+  }
+  const out = layLine(t, 22, [E - 50, N + 5], [E - 10, N + 5]); assert.equal(out.length, 1); assert.equal(out[0][0][2], 0); // off the terrain, at 0
+  assert.equal(layLine(slope(() => 0), 20, a, b).length, 1); // level ground: one line
+});
+test('an area laid on the terrain keeps its size and lies on it, also past its edge and over a hole', () => {
+  const t = rough(), size = l => { let s = 0; for (let i = 0; i < l.length; i += 3) s += Math.abs((l[i + 1][0] - l[i][0]) * (l[i + 2][1] - l[i][1]) - (l[i + 1][1] - l[i][1]) * (l[i + 2][0] - l[i][0])) / 2; return s; };
+  for (const tri of [[[E + 12, N + 8], [E + 90, N + 31], [E + 40, N + 77]], [[E + 40, N + 77], [E + 90, N + 31], [E + 12, N + 8]], [[E - 40, N - 20], [E + 260, N + 30], [E + 100, N + 270]]]) {
+    const l = layArea(t, 22, [tri]); assert.ok(Math.abs(size(l) - size(tri)) < 1e-3);
+    for (let i = 0; i < l.length; i += 3) { const c = [0, 1, 2].map(k => (l[i][k] + l[i + 1][k] + l[i + 2][k]) / 3), h = meshAt(t, c[0], c[1]); assert.ok(Math.abs(c[2] - (h === null ? 0 : h - 22)) < 1e-6); }
+  }
 });
 console.log(`${n} tests passed`);

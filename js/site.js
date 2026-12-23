@@ -9,6 +9,7 @@
 // Any volume of a building that goes outside it is reported, with how far and how much. Nothing is stopped.
 import { dist, area, pieces, segDist, outlineOk, bounds, moveSide, unit, TOL } from './geom.js';
 import { parcelAt } from './parcels.js';
+import { layLine } from './terr.js';
 
 const mm = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const fmtMm = m => mm.format(Math.round(m * 1000));
@@ -219,13 +220,13 @@ export function makeSite(ctx) {
     }
     handles();
   }
-  // On the ground in 3D: the red lines
+  // On the ground in 3D, which is the terrain where it is shown: the red lines
   function build3d(three) {
     T = three;
-    const z = 0.05, at = q => [q[0] - view.o[0], q[1] - view.o[1]];
+    const up = 0.1, at = q => [q[0] - view.o[0], q[1] - view.o[1], (q[2] || 0) + up], on = view.land?.();
     for (const s of list()) {
       const e = [];
-      s.points.forEach((q, i) => e.push(...at(q), z, ...at(s.points[(i + 1) % s.points.length]), z));
+      for (const [a, b] of edges(s.points)) for (const [p, q] of on ? layLine(on.t, on.g0, a, b) : [[a, b]]) e.push(...at(p), ...at(q));
       const l = new T.LineSegments(new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(e, 3)), new T.LineBasicMaterial({ color: s.id === sel ? ON : LINE }));
       l.renderOrder = -1;
       view.masses.add(l);

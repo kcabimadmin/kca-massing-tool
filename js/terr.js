@@ -45,6 +45,65 @@ export function meshAt(t, e, n) {
   if ([a, b, c, d].some(x => x === null)) return null;
   return t.base + (u >= v ? a + (b - a) * u + (d - b) * v : a + (d - c) * u + (c - a) * v) / 10;
 }
+// One of the two triangles of a cell of the mesh, as height(e, n) in m AOD; null where there is no terrain. right: the one
+// to the south-east of its diagonal
+function facet(t, i, j, right) {
+  if (i < 0 || j < 0 || i >= t.nx - 1 || j >= t.ny - 1) return null;
+  const k = j * t.nx + i, a = t.z[k], b = t.z[k + 1], c = t.z[k + t.nx], d = t.z[k + t.nx + 1];
+  if (a === null || b === null || c === null || d === null) return null;
+  const [p, q] = right ? [b - a, d - b] : [d - c, c - a];
+  return (e, n) => t.base + (a + p * ((e - t.x0) / t.step - i) + q * ((n - t.y0) / t.step - j)) / 10;
+}
+// A straight line laid on the terrain as its mesh is drawn: cut wherever it crosses a side of a triangle, so no part of it goes
+// under the ground. Returns [[p, q], ...], points [E, N, z above g0]. Cuts that change the height by less than `tol` are left
+// out. flat(e, n): the height above g0 where there is no terrain.
+export function layLine(t, g0, a, b, tol = 0.005, flat = () => 0) {
+  const F = q => [(q[0] - t.x0) / t.step, (q[1] - t.y0) / t.step], [ax, ay] = F(a), [bx, by] = F(b), cut = [0, 1];
+  const cross = (s, e, lo, hi) => { if (Math.abs(e - s) < 1e-9) return; for (let v = Math.max(lo, Math.ceil(Math.min(s, e))); v <= Math.min(hi, Math.max(s, e)); v++) cut.push((v - s) / (e - s)); };
+  cross(ax, bx, 0, t.nx - 1); cross(ay, by, 0, t.ny - 1); cross(ax - ay, bx - by, 1 - t.ny, t.nx - 1); // the diagonals
+  const ks = cut.filter(k => k >= 0 && k <= 1).sort((x, y) => x - y).filter((k, i, l) => !i || k - l[i - 1] > 1e-9), at = k => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const runs = []; // unbroken lengths, as [k, z]
+  for (let i = 1; i < ks.length; i++) {
+    const k = (ks[i - 1] + ks[i]) / 2, x = ax + (bx - ax) * k, y = ay + (by - ay) * k, h = facet(t, Math.floor(x), Math.floor(y), x - Math.floor(x) >= y - Math.floor(y));
+    const [p, q] = [ks[i - 1], ks[i]].map(v => [v, h ? h(...at(v)) - g0 : flat(...at(v))]), last = runs.at(-1);
+    if (last && Math.abs(last.at(-1)[1] - p[1]) < 1e-6) last.push(q); else runs.push([p, q]);
+  }
+  const thin = l => { // only the points that matter
+    const [p, q] = [l[0], l.at(-1)]; let far = 0, at = 0;
+    for (let i = 1; i < l.length - 1; i++) { const d = Math.abs(l[i][1] - p[1] - (q[1] - p[1]) * (l[i][0] - p[0]) / (q[0] - p[0])); if (d > far) { far = d; at = i; } }
+    return far <= tol ? [p, q] : [...thin(l.slice(0, at + 1)).slice(0, -1), ...thin(l.slice(at))];
+  };
+  return runs.flatMap(l => { const r = thin(l).map(([k, z]) => [...at(k), z]); return r.slice(1).map((q, i) => [r[i], q]); });
+}
+// The triangles tris ([[p, q, r], ...] in E, N) laid on the terrain in the same way, as [E, N, z above g0] three by three; at 0
+// where there is no terrain
+export function layArea(t, g0, tris) {
+  const out = [], side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const steps = (lo, hi, o, n) => { const l = [lo]; for (let i = Math.max(0, Math.ceil((lo - o) / t.step)); i < n && o + i * t.step < hi; i++) if (o + i * t.step > lo) l.push(o + i * t.step); l.push(hi); return l; };
+  for (let s of tris) {
+    if (Math.abs(side(...s)) < 1e-9) continue;
+    if (side(...s) < 0) s = [s[0], s[2], s[1]];
+    const xs = steps(Math.min(...s.map(q => q[0])), Math.max(...s.map(q => q[0])), t.x0, t.nx), ys = steps(Math.min(...s.map(q => q[1])), Math.max(...s.map(q => q[1])), t.y0, t.ny);
+    for (let v = 1; v < ys.length; v++) for (let u = 1; u < xs.length; u++) {
+      const i = Math.floor(((xs[u - 1] + xs[u]) / 2 - t.x0) / t.step), j = Math.floor(((ys[v - 1] + ys[v]) / 2 - t.y0) / t.step);
+      let p = [[xs[u - 1], ys[v - 1]], [xs[u], ys[v - 1]], [xs[u], ys[v]], [xs[u - 1], ys[v]]];
+      for (let k = 0; k < 3 && p.length; k++) p = half(p, q => side(s[k], s[(k + 1) % 3], q));
+      if (p.length < 3) continue;
+      const diag = q => (q[0] - t.x0) / t.step - i - ((q[1] - t.y0) / t.step - j);
+      for (const right of facet(t, i, j, true) ? [true, false] : [null]) {
+        const f = right === null ? p : half(p, q => (right ? 1 : -1) * diag(q)), h = right === null ? () => g0 : facet(t, i, j, right);
+        for (let k = 2; k < f.length; k++) for (const q of [f[0], f[k - 1], f[k]]) out.push([q[0], q[1], h(...q) - g0]);
+      }
+    }
+  }
+  return out;
+}
+// The part of a convex outline where f is not negative
+function half(p, f) {
+  const out = [];
+  p.forEach((a, i) => { const b = p[(i + 1) % p.length], u = f(a), v = f(b); if (u >= 0) out.push(a); if ((u > 0 && v < 0) || (u < 0 && v > 0)) { const k = u / (u - v); out.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]); } });
+  return out;
+}
 // Contour lines every `every` metres: { lines: [[x0, y0, x1, y1, level (m AOD)], ...] in BNG, major: the same, every fifth line },
 // by marching squares over the grid
 export function contours(t, every = 1) {
@@ -238,7 +297,9 @@ export function makeTerrain(ctx) {
   // for the underlay lines in 3D (view.syncDrape)
   const drapeAt = (e, n) => { const t = terr(), h = t && terrainAt(t, e, n); return h == null ? null : h - ground(); };
   const drapeKey = () => { const t = show.t && show.d && terr(); return t ? [t.x0, t.y0, t.nx, t.base, t.z.length, ground(), t.z[t.z.length >> 1]] : null; };
+  // the terrain as it is drawn in 3D and our 0, for our own lines on the ground (site.js, restrict.js), or null
+  const land = () => { const t = show.t && terr(); return t ? { t, g0: ground() } : null; };
   // the height of the terrain at a BNG point, m AOD, or null (spot heights, the cursor)
   const heightAt = p => { const t = terr(); return t ? terrainAt(t, p[0], p[1]) : null; };
-  return { under, build3d, refresh, drapeAt, drapeKey, heightAt, ground, after: () => { if (view.mode === '3d') labels(); }, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
+  return { under, build3d, refresh, drapeAt, drapeKey, land, heightAt, ground, after: () => { if (view.mode === '3d') labels(); }, get shown() { return show.t && !!terr(); }, get buildings() { return show.b; }, get treesShown() { return show.tr; } };
 }
