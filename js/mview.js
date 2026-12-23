@@ -144,7 +144,8 @@ export function groove(ring, at, w) {
   pts.push(pts[0]);
   const strip = (a, b, z) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2;
     const A = [a[0] + nx, a[1] + ny, z], B = [b[0] + nx, b[1] + ny, z], C = [b[0] - nx, b[1] - ny, z], D = [a[0] - nx, a[1] - ny, z]; out.push(A, B, C, A, C, D); };
-  const riser = (a, b, m, za, zz) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
+  const riser = (a, b, m0, za, zz) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
+    const lo = za < zz ? a : b, m = [m0[0] + (lo[0] - m0[0]) / l * 0.06, m0[1] + (lo[1] - m0[1]) / l * 0.06]; // just in front of the sheet's edge, on the lower side, so it shows
     out.push([m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, zz]); };
   const seg = (a, b, za, zz, d) => { // split where the sheet changes, so the groove stays on top of each sheet up to its edge
     if (Math.abs(za - zz) < 1e-6) return strip(a, b, za);
@@ -268,16 +269,16 @@ export function makeModelView(ctx) {
       }` });
   // The edges one pixel wide, from the normals and distances: a crease (the normal turns) or a step in the distance
   // beyond what the surface's own slope gives, next to our buildings or the context; specks with no neighbours are left out
-  const thin = new T.ShaderMaterial({ uniforms: { e: { value: null }, px: { value: new T.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
-    fragmentShader: `uniform sampler2D e; uniform vec2 px; varying vec2 vUv;
+  const thin = new T.ShaderMaterial({ uniforms: { e: { value: null }, px: { value: new T.Vector2() }, po: { value: 0 }, ps: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D e; uniform vec2 px; uniform float po, ps; varying vec2 vUv; // po, ps: a pixel's size in metres, fixed (axonometric) and per metre away (perspective)
       vec4 at(vec2 uv) { return texture2D(e, uv); }
       float z(vec4 p) { return abs(p.a) < 1e-6 ? 1e9 : abs(p.a); }
       float ours(vec4 p) { return step(1e-6, p.a); } // our buildings and the context carry a positive distance
       float pair(vec4 a, vec4 b, vec4 c) { // between b and c, with a the pixel before b
         if (ours(b) + ours(c) < 0.5) return 0.0;
         float zb = z(b), zc = z(c), za = z(a), guess = zb + clamp(zb - za, -0.5 * zb, 0.5 * zb);
-        float dz = abs(zc - guess) / min(zb, zc), dn = 1.0 - dot(b.rgb * 2.0 - 1.0, c.rgb * 2.0 - 1.0);
-        return max(step(0.3, dn), step(0.02, dz));
+        float near = min(zb, zc), dz = abs(zc - guess), dn = 1.0 - dot(b.rgb * 2.0 - 1.0, c.rgb * 2.0 - 1.0);
+        return max(step(0.3, dn), step(max(0.25, 3.0 * (po + ps * near)), dz)); // a step in metres, not as a share of the distance: also a roof against the ground behind it, however far the camera
       }
       float E(vec2 uv) { vec4 b = at(uv); return max(pair(at(uv - vec2(px.x, 0.0)), b, at(uv + vec2(px.x, 0.0))), pair(at(uv - vec2(0.0, px.y)), b, at(uv + vec2(0.0, px.y)))); }
       void main() {
@@ -434,7 +435,7 @@ export function makeModelView(ctx) {
   }
   function makeTargets(w, h) {
     const t = { w, h, pass: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true }), acc: [0, 1].map(() => new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: false })),
-      edge: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter }),
+      edge: new T.WebGLRenderTarget(w, h, { type: r.extensions.has('EXT_color_buffer_float') ? T.FloatType : T.HalfFloatType, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter }), // full floats: the distances are compared to a few centimetres
       line: new T.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }) };
     return t;
   }
@@ -451,6 +452,9 @@ export function makeModelView(ctx) {
     for (const [m, x] of was) m.material = x;
     scene.background = bg; r.shadowMap.autoUpdate = auto; r.setClearColor(cc, ca);
     thin.uniforms.e.value = t.edge.texture; thin.uniforms.px.value.set(1 / t.w, 1 / t.h);
+    const Hf = off ? off.H : t.h; // pixels over the whole picture's height
+    thin.uniforms.po.value = cam.isOrthographicCamera ? (cam.top - cam.bottom) / cam.zoom / Hf : 0;
+    thin.uniforms.ps.value = cam.isPerspectiveCamera ? 2 * Math.tan(cam.fov * Math.PI / 360) / cam.zoom / Hf : 0;
     quad.material = thin; r.setRenderTarget(t.line); r.render(quadScene, quadCam);
   }
   // One more render into the average; i: its number, from 0
