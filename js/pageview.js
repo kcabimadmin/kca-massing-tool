@@ -15,8 +15,19 @@ import { bounds } from './geom.js';
 
 const $ = id => document.getElementById(id), STEPS = [0.25, 0.5, 1, 2, 5, 10];
 
+// On a phone the PNG is put on screen to hold and save: viewers of files do not let a page download
+function showPng(blob, name, what) {
+  const box = document.createElement('div'), img = new Image(), say = document.createElement('span'), b = document.createElement('button'), src = URL.createObjectURL(blob);
+  box.id = 'shot'; img.src = src; img.alt = name; say.textContent = `Hold the picture to save it (${what}).`; b.textContent = 'Close'; box.append(img, say, b);
+  b.onclick = () => { box.remove(); URL.revokeObjectURL(src); };
+  $('toast').hidden = true; $('stage').append(box);
+}
+
 // D: what viewData() made, with kind and sun; files: the wood photographs, by their name in the tool
 export function start(D, files) {
+  // On a phone: no more pixels than it can hold (some screens have three to each one drawn), and a PNG its canvas can make
+  const phone = matchMedia('(pointer: coarse)').matches;
+  if (phone) { const k = Math.min(2, devicePixelRatio); Object.defineProperty(window, 'devicePixelRatio', { get: () => k, configurable: true }); }
   const opt = D.opt, p = opt.project, model = D.kind === 'model', shown = { terrain: true, buildings: true, trees: true, step: D.step };
   T.DefaultLoadingManager.setURLModifier(u => files[u] || (u.startsWith('tex/') ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : u)); // the sketch carries no woods
   $('hname').textContent = D.name; $('hproj').textContent = [p.name, p.job].filter(Boolean).join(' · '); $('hdate').textContent = D.date;
@@ -28,7 +39,7 @@ export function start(D, files) {
   view.drapeKey = () => (terrain() ? [ground()] : null);
   view.setBuildings(opt.buildings, p.rules);
   let framing = null;
-  const ctx = { frame: () => framing.id, view, opt: () => opt, terrainOn: () => shown.terrain && !!p.terrain, contextOn: () => shown.buildings, treesOn: () => shown.trees, step: () => shown.step, axis, toast };
+  const ctx = { frame: () => framing.id, view, opt: () => opt, terrainOn: () => shown.terrain && !!p.terrain, contextOn: () => shown.buildings, treesOn: () => shown.trees, step: () => shown.step, axis, toast, ...(phone ? { save: showPng } : {}) };
   const mview = makeModelView(ctx), skview = makeSketchView({ ...ctx, ground, pngSize: () => mview.pngSize }), now = view.model = model ? mview : skview;
   view.crop = makeSection({ view, opt: () => opt, change: f => f(), toast, ground, terrain, context: () => (shown.buildings ? view.crop.context() : []), axis, chosen: () => [], free: () => false, changed() { } });
   const box = () => bounds(opt.buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)));
@@ -38,6 +49,7 @@ export function start(D, files) {
   // The bar
   const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
   $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
+  if (phone) mview.setPng(4000);
   const { woods, skbox } = makeLooks($, mview, skview), panel = on => { $('ctxbox').hidden = !on; $('ctxt').setAttribute('aria-expanded', on); };
   $('mplinth').hidden = $('mwood').hidden = !model; $('skset').hidden = model; $('mpng').hidden = false;
   framing = makeFrame($, view, () => true);

@@ -608,7 +608,7 @@ export function makeModelView(ctx) {
     try {
       const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000), bare, crop), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('the picture is too large for this browser');
-      await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
+      await (ctx.save || savePng)(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
   }
 

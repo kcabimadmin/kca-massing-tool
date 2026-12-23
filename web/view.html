@@ -16,7 +16,15 @@ header b { font-size: 15px; } header span { color: var(--soft); } header .fill {
 #wait { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; background: #f7f8fa; color: var(--soft); text-align: center; padding: 20px; }
 .mbox { top: var(--under, 52px); max-height: calc(100% - 100px); overflow: auto; }
 #toast { top: auto; bottom: 90px; }
-@media (max-width: 700px) { #bar { display: none; } header { flex-wrap: wrap; gap: 2px 12px; } #cube { display: none; } }
+html, body { height: 100dvh; }
+#shot { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 14px; background: rgba(20, 20, 24, .85); color: #fff; }
+#shot img { max-width: 100%; max-height: 80%; -webkit-touch-callout: default; user-select: auto; } #shot button { color: var(--ink); }
+@media (max-width: 700px) {
+  #bar, #cube { display: none; } header { flex-wrap: wrap; gap: 2px 12px; }
+  #lens { left: 0; right: 0; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; padding: 0 8px 4px; pointer-events: auto; scrollbar-width: none; } #lens > * { flex: none; }
+  #lens button, #lens select { min-height: 38px; } .mbox { max-width: calc(100% - 24px); } .mbox input[type=range] { height: 28px; } .mbox input[type=checkbox] { width: 20px; height: 20px; }
+  #sunbar { bottom: 12px; width: calc(100% - 16px); max-width: none; gap: 6px; } #sunbar button, #sunbar select, #sunbar input { min-height: 34px; } #stime { flex: 1 1 140px; width: auto; }
+}
 </style>
 </head>
 <body>
@@ -48,17 +56,15 @@ const TEX = /*TEX*/null;
 (async () => {
   const say = t => { const w = document.getElementById('wait'); if (w) w.textContent = t; };
   try {
-    if (!window.DecompressionStream || !HTMLScriptElement.supports?.('importmap')) return say('This page needs a recent version of Edge, Chrome, Firefox or Safari.');
-    const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), url = (data, type) => URL.createObjectURL(new Blob([data], { type }));
+    if (!window.DecompressionStream) return say('This page needs a recent version of Edge, Chrome, Firefox or Safari.');
+    const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
     const { code, look, data } = JSON.parse(await new Response(new Blob([bytes(document.getElementById('pack').textContent)]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
     // The settings start as they were in the tool, and what is changed here lasts while the page is open
     const kept = new Map(Object.entries(look)), store = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); } };
     Object.defineProperty(window, 'localStorage', { value: store, configurable: true });
-    const map = document.createElement('script'); map.type = 'importmap';
-    map.textContent = JSON.stringify({ imports: Object.fromEntries(Object.entries(code).map(([k, v]) => [`kca/${k}`, url(v, 'text/javascript')])) });
-    document.head.append(map);
-    const { start } = await import('kca/js/pageview.js');
-    start(data, Object.fromEntries(Object.entries(TEX).map(([k, v]) => [k, url(bytes(v), 'image/jpeg')])));
+    const script = document.createElement('script'); script.textContent = code; document.head.append(script); // runs at once
+    if (!window.kca) throw new Error('its code did not run in this browser');
+    kca.start(data, Object.fromEntries(Object.entries(TEX).map(([k, v]) => [k, `data:image/jpeg;base64,${v}`])));
     document.getElementById('wait').remove();
   } catch (e) { console.error(e); say(`The 3D could not be opened: ${e.message}`); }
 })();

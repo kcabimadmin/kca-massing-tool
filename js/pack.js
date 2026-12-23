@@ -12,17 +12,35 @@ export const LOOK = /^kca-(plinth|model-(?!frame$)[a-z]+|sketch|sun)$/; // the s
 const FROM = /^((?:import|export)\b[^'"`;]*?\bfrom\s*|import\s*|\}\s*from\s*)(['"])(\.{1,2}\/[^'"]+)\2/gm; // what a file imports when it loads
 export const importsOf = text => [...text.matchAll(FROM)].map(m => m[3]);
 export const joinPath = (from, to) => { const p = from.split('/').slice(0, -1); for (const s of to.split('/')) if (s === '..') p.pop(); else if (s !== '.') p.push(s); return p.join('/'); };
-// A file and all it needs, each with its imports by full name (kca/js/view.js), which the page knows. get(path): its text
-export async function gather(entry, get) {
-  const out = {}, go = async path => {
-    if (path in out) return;
-    out[path] = ''; // also stops loops
-    const text = await get(path), need = importsOf(text).map(q => joinPath(path, q));
-    out[path] = text.replace(FROM, (_, a, q, to) => `${a}${q}kca/${joinPath(path, to)}${q}`);
-    await Promise.all(need.map(go));
-  };
+// A file and all it needs, as one plain script that leaves what the file exports in window.kca. Not as modules: the
+// browsers of some phones cannot load those from inside a page. Each file becomes a function that runs once, after the
+// ones it imports, so no two may import each other. get(path): the text of a file;
+// names(path): what it exports, from the browser itself, which has it loaded
+export async function gather(entry, get, names) {
+  const text = {}, has = {}, go = async p => { if (p in text) return; text[p] = ''; text[p] = (await get(p)).replace(/\r\n/g, '\n'); await Promise.all(importsOf(text[p]).map(q => go(joinPath(p, q)))); };
   await go(entry);
-  return out;
+  await Promise.all(Object.keys(text).map(async p => { has[p] = await names(p); }));
+  const order = [], open = new Set(), sort = p => {
+    if (order.includes(p)) return;
+    if (open.has(p)) throw new Error(`${p} is in a loop of imports`);
+    open.add(p); for (const q of importsOf(text[p])) sort(joinPath(p, q)); order.push(p);
+  };
+  sort(entry);
+  return { files: order, script: `(() => {\nconst kcaFiles = {};\n${order.map(p => `kcaFiles['${p}'] = ${plain(p, text[p], has[p])};`).join('\n')}\nwindow.kca = kcaFiles['${entry}'];\n})();` };
+}
+const NAMES = /^(import|export)\s*(\{[^}]*\}|\*\s*as\s+\w+)\s*(?:from\s*(['"])(\.{1,2}\/[^'"]+)\3)?\s*;?/gm; // import { a, b as c } from, import * as T from, export { a, b as c }, and the same from another file
+function plain(path, text, has) {
+  const top = [], out = [], listed = new Set(), pairs = l => l.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean).map(s => { const [a, b = a] = s.split(/\s+as\s+/); return [a, b]; });
+  let body = text.replace(NAMES, (_, kind, names, q, from) => {
+    const file = from && `kcaFiles['${joinPath(path, from)}']`;
+    if (kind === 'import') top.push(names[0] === '*' ? `const ${names.split(/\s+/).pop()} = ${file};` : `const { ${pairs(names).map(([a, b]) => (a === b ? a : `${a}: ${b}`)).join(', ')} } = ${file};`);
+    else for (const [a, b] of pairs(names)) listed.add(b) && out.push(`${b}: ${file ? `${file}.${a}` : a}`);
+    return '';
+  });
+  body = body.replace(/^export\s+(?=(?:async\s+)?(?:function\*?|class|const)\s)/gm, '');
+  out.push(...has.filter(k => !listed.has(k)));
+  const left = body.match(/^(import|export)\b.*/m); if (left) throw new Error(`${path}: cannot be put in a page: ${left[0].slice(0, 80)}`);
+  return `(() => { 'use strict';\n${top.join('\n')}\n${body}\nreturn { ${out.join(', ')} };\n})()`;
 }
 
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(s); };
@@ -62,12 +80,12 @@ export const fillPage = (shell, { title, css, bar, menus, pack, tex }) => shell.
 export async function viewPages(D, sun) {
   const root = new URL('../', import.meta.url), bad = () => new Error('part of the page could not be loaded; reload the tool and try again');
   const load = async p => { const r = await fetch(new URL(p, root)); if (!r.ok) throw bad(); return r; }, text = async p => (await load(p)).text();
-  const [index, shell, app, cube, code] = await Promise.all([text('./'), text('web/view.html'), text('css/app.css'), text('css/cube.css'), gather('js/pageview.js', text)]);
+  const [index, shell, app, cube, code] = await Promise.all([text('./'), text('web/view.html'), text('css/app.css'), text('css/cube.css'), gather('js/pageview.js', text, async p => Object.keys(await import(new URL(p, root).href)))]);
   const doc = new DOMParser().parseFromString(index, 'text/html'), html = ids => ids.map(id => { const e = doc.getElementById(id); if (!e) throw bad(); return e.outerHTML; }).join('\n');
   const { WOODS } = await import('./mview.js'), tex = {};
   await Promise.all(WOODS.filter(w => w.file).map(async w => { tex[w.file] = b64(new Uint8Array(await (await load(w.file)).arrayBuffer())); }));
   const look = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (LOOK.test(k)) look[k] = localStorage.getItem(k); }
   return Promise.all(Object.keys(VIEWS).map(async kind => ({ kind, html: fillPage(shell, {
     title: `${D.name} – ${VIEWS[kind][0]}`, css: `${app}\n${cube}`, bar: html(BAR), menus: html(MENUS), tex: kind === 'model' ? tex : {},
-    pack: b64(await squeeze(JSON.stringify({ code, look, data: { ...D, kind, sun: sun || kind === 'model' } }))) }) })));
+    pack: b64(await squeeze(JSON.stringify({ code: code.script, look, data: { ...D, kind, sun: sun || kind === 'model' } }))) }) })));
 }
