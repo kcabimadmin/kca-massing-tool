@@ -30,7 +30,7 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #f7f8fa; }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #ov { cursor: default; } #ov.draw { cursor: crosshair; } #ov.grab { cursor: move; }
-#bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 20px; padding: 5px 12px; background: rgba(255,255,255,.93); border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); pointer-events: none; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 20px; padding: 5px 12px; background: rgba(255,255,255,.93); border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); pointer-events: none; z-index: 2; }
 #xy { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #dim, #rdim { position: absolute; display: flex; gap: 10px; padding: 6px 8px; background: #fff; border: 1px solid var(--on); border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15); pointer-events: none; font-size: 13px; }
 #views { margin-left: 8px; min-height: 32px; border-radius: 4px; padding: 0 6px; font: inherit; } #vname { margin-left: 8px; width: 150px; } #vdel { margin-left: 4px; padding: 0 9px; }
@@ -44,7 +44,7 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #keep[aria-pressed=true] { background: var(--on); color: #fff; }
 #keep svg { width: 10px; height: 12px; overflow: visible; } #keep[aria-pressed=false] .shackle { transform: translate(0, -2px); }
 #keep span { max-width: 0; overflow: hidden; transition: max-width .15s, margin .15s; } #keep:hover span, #keep:focus-visible span { max-width: 150px; margin: 0 4px 0 6px; }
-#sunbar { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); font-size: 13px; max-width: calc(100% - 24px); flex-wrap: wrap; }
+#sunbar { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); font-size: 13px; max-width: calc(100% - 24px); flex-wrap: wrap; z-index: 2; }
 #sunbar .seg button { padding: 3px 9px; } #sunbar > button { padding: 3px 9px; }
 #sday { width: 52px; } #stime { width: 220px; accent-color: #d99a00; padding: 0; border: 0; }
 #sclock { min-width: 72px; font-variant-numeric: tabular-nums; } #snote { color: var(--soft); }
@@ -67,7 +67,7 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #vols { margin: 6px 0; }
 #empty { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; color: var(--soft); }
 #empty button { color: var(--ink); }
-#toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
+#toast { position: absolute; z-index: 6; left: 50%; top: 96px; transform: translateX(-50%); max-width: 80%; background: #1f2937; color: #fff; border-radius: 6px; padding: 8px 14px; pointer-events: none; }
 
 aside { width: 400px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
 aside { flex: none; } /* one width for every tab, so the plan does not jump; the sun hours columns fit in Buildings */
