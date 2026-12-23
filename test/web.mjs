@@ -1,6 +1,7 @@
 // node test/web.mjs   Interactive page: the tables add up to the figures of the tool, the context near the scheme, and nothing typed can break the page
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import * as K from '../js/pack.js';
 import * as W from '../js/web.js';
 import * as M from '../js/model.js';
 import { volumes } from '../js/exp.js';
@@ -61,4 +62,28 @@ test('page: whatever is typed stays data', () => {
   assert.ok(!/(src|href)="|https?:\/\/(?!schemas\.|www\.w3)/.test(page)); // nothing from the internet
 });
 test('choices: the PDF at first, and kept', () => { assert.equal(readPres(null).make, 'pdf'); const r = readPres({ make: 'web', context: false }); assert.deepEqual([r.make, r.context], ['web', false]); assert.equal(readPres({ make: 'x' }).make, 'pdf'); });
+test('pages of the Model and the Sketch: only what is drawn, and lines in centimetres', () => {
+  const o = option(), P = o.project; P.restricted = [{ secret: 1 }]; P.gone = [{ secret: 1 }]; P.pictures = [{ secret: 1 }]; o.notes = [{ secret: 1 }]; o.pres = { secret: 1 }; P.ground = 12;
+  P.trees = [{ id: 't', p: [E, N], aod: 13, h: 8, r: 3, src: 'open' }, { id: 'u', p: [E - 200, N], aod: 13, h: 8, r: 3, src: 'open' }]; P.context = [{ id: 'a', points: rect(E - 50, N, 20, 10), base: 1, h: 9, src: 'forma' }];
+  const D = K.viewData(o, { when, inside: q => q[0] > E - 100, step: 2, lines: [1] }); assert.ok(!JSON.stringify(D).includes('secret')); assert.equal(D.opt.project.trees.length, 1); assert.equal(D.opt.project.ground, 12); assert.equal(D.step, 2);
+  const none = K.viewData(o, { when, context: false, lines: [1] }); assert.equal(none.opt.project.context, undefined); assert.equal(none.opt.project.trees, undefined); assert.deepEqual(none.lines, []);
+  const u = { on: true, layers: [{ on: true }, { on: false }], segLayer: [0, 1, 0], segs: [E, N, E + 10.123, N + 5, E, N, E + 1, N, E - 900, N, E - 910, N] };
+  const [l, ...more] = K.linesOf([u, { ...u, on: false }], q => q[0] > E - 100); assert.equal(more.length, 0); assert.equal(l.q.length, 4); near(l.o[0] + l.q[2] / 100, E + 10.123, 0.006); near(l.o[1] + l.q[3] / 100, N + 5, 0.006);
+});
+await (async () => { // the code inside the pages: all that pageview.js loads, by full name, and all of it kept for offline use
+  const code = await K.gather('js/pageview.js', async f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')), sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  test('pages of the Model and the Sketch: they carry all their code', () => {
+    for (const f of ['js/view.js', 'js/mview.js', 'js/skview.js', 'lib/three.core.js']) assert.ok(code[f], f);
+    for (const [f, t] of Object.entries(code)) {
+      assert.ok(sw.includes(`'${f}'`), `${f} is not in sw.js`);
+      assert.ok(!/^\s*(import|export|\})[^'"`;]*from\s*['"]\.|^\s*import\s*['"]\./m.test(t), `an import left in ${f}`);
+      for (const m of t.matchAll(/from\s*'kca\/([^']+)'/g)) assert.ok(code[m[1]], `${m[1]} is missing`);
+    }
+  });
+})();
+test('pages of the Model and the Sketch: the shell', () => {
+  const shell = fs.readFileSync(new URL('../web/view.html', import.meta.url), 'utf8'), html = K.fillPage(shell, { title: '</title><script>$&', css: 'a{}', bar: '<i id="b"></i>', menus: '<i id="m"></i>', pack: 'QUJD', tex: {} });
+  assert.ok(html.includes('<title>&#60;/title&#62;&#60;script&#62;$&#38;</title>') && html.includes('id="pack">QUJD<') && html.includes('id="b"') && html.includes('id="m"')); assert.ok(!/(src|href)="|https?:/.test(shell));
+  const index = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'); for (const id of ['frame', 'mwoods', 'skbox', 'sunbar', 'toast', 'mplinth', 'mwood', 'skset', 'mframe', 'mpng']) assert.ok(index.includes(`id="${id}"`), id);
+});
 console.log(`${n} tests passed`);

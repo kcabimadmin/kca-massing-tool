@@ -28,8 +28,8 @@ import { fetchParcels, lines as parcelLines, NAME as PARCELS, MOST_KM2, CREDIT }
 import { makeArea, readArea, suggest as suggestArea, km2, sizeText } from './area.js';
 import { makeTerrain, seatTrees } from './terr.js';
 import { seatAll, onTerrain, groundOf } from './seat.js';
-import { makeModelView, WOODS, PNG_SIZES, FRAMES, frameOf, frameRect } from './mview.js';
-import { TREES } from './mtree.js';
+import { makeModelView } from './mview.js';
+import { makeLooks, makeFrame } from './looks.js';
 import { makeSketchView } from './skview.js';
 import { makeSection } from './section.js';
 import { makeSections, along as onDir } from './secs.js';
@@ -54,6 +54,7 @@ let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the
 const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
 let views = null; // the saved 3D views (views.js)
+let framing = null; // the frame of Export PNG (looks.js)
 let pickAxis = null; // the points clicked to take a design direction from the drawing
 let zsel = null; // the ground floor zone or courtyard being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
@@ -1861,8 +1862,7 @@ const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); 
 for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => views?.moved(), { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
-let frame = frameOf(localStorage.getItem('kca-model-frame'))[0]; // the frame of Export PNG, per computer
-const styleOf = { frame: () => frame, view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }; // step: the contour interval picked under Context (terr.js)
+const styleOf = { frame: () => framing.id, view, opt: () => opt, terrainOn: () => terrB.shown, contextOn: () => terrB.buildings ?? true, treesOn: () => terrB.treesShown ?? terrB.shown, step: () => { try { return +JSON.parse(localStorage.getItem('kca-context-show') || '{}').step || 1; } catch { return 1; } }, axis: mainAxis, toast }; // step: the contour interval picked under Context (terr.js)
 const mview = makeModelView(styleOf);
 // Sketch view: the 3D view as a pen drawing (skview.js); one of the two at a time
 const skview = makeSketchView({ ...styleOf, ground: terrB.ground, pngSize: () => mview.pngSize });
@@ -1906,30 +1906,14 @@ $('secfit').onclick = () => { $('secfit').blur(); view.crop.fit(); };
 let sunByModel = false; // Model view is lit by the real sun: it turns Sun on, and off again if it did
 const modelOn = v => { if (v) { sketchOn(false); view.model = mview; } if (v && !sun.on) { $('sun').click(); sunByModel = true; } else if (!v && sunByModel) { if (sun.on) $('sun').click(); sunByModel = false; } mview.set(v); $('mview').setAttribute('aria-pressed', v); $('mplinth').hidden = $('mpng').hidden = $('mwood').hidden = !v; if (!v) woods(false); secBar(); hint(); showFrame(); };
 const sketchOn = v => { if (v) { modelOn(false); view.model = skview; } skview.set(v); $('skview').setAttribute('aria-pressed', v); $('skset').hidden = $('mpng').hidden = !v; if (!v) skbox(false); secBar(); hint(); showFrame(); };
-const skbox = show => { $('skbox').hidden = !show; $('skset').setAttribute('aria-expanded', show); if (show) $('sk-png').value = mview.pngSize; };
-for (const k of ['line', 'hand']) { const e = $('sk-' + k), v = () => { $(`sk-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = skview.choices[k]; v(); e.oninput = () => { skview.choose(k, e.value); v(); }; }
-for (const k of ['colours', 'green', 'under']) { const e = $('sk-' + k); e.checked = skview.choices[k]; e.onchange = () => { skview.choose(k, e.checked); e.blur(); }; }
-{ const s = $('sk-png'); s.append(...PNG_SIZES.map(n => new Option(`${n.toLocaleString('en-GB')} px`, n))); s.onchange = () => { mview.setPng(s.value); $('mw-png').value = mview.pngSize; s.blur(); }; } // one PNG size for both
-$('skset').onclick = () => { $('skset').blur(); skbox($('skbox').hidden); };
+const { woods, skbox } = makeLooks($, mview, skview); // the Materials and Style menus
 $('skview').onclick = () => { $('skview').blur(); sketchOn(!skview.on); };
-const woods = show => { $('mwoods').hidden = !show; $('mwood').setAttribute('aria-expanded', show); };
-for (const role of ['base', 'context', 'proposal']) { const s = $('mw-' + role); s.append(...WOODS.map(w => new Option(w.name, w.id))); s.value = mview.woods[role]; s.onchange = () => { mview.setWood(role, s.value); s.blur(); }; }
-{ const s = $('mw-trees'); s.append(...TREES.map(t => new Option(t.name, t.id))); s.value = mview.tree; s.onchange = () => { mview.setTree(s.value); s.blur(); }; } // the kind of model tree
-{ const e = $('mw-edge'), v = () => { $('mw-edgev').textContent = +e.value ? `${e.value} px` : 'none'; }; e.value = mview.edge; v(); e.oninput = () => { mview.setEdge(e.value); v(); }; } // the width of the building edges
-{ const c = $('mw-bare'); c.checked = mview.bare; c.onchange = () => mview.setBare(c.checked); } // Export PNG with no backdrop
-{ const s = $('mw-png'); s.append(...PNG_SIZES.map(n => new Option(`${n.toLocaleString('en-GB')} px`, n))); s.value = mview.pngSize; s.onchange = () => { mview.setPng(s.value); s.blur(); }; } // the size of Export PNG
-for (const k of ['site', 'under', 'contact']) { const e = $('mw-' + k), v = () => { $(`mw-${k}v`).textContent = +e.value ? `${Math.round(e.value * 100)} %` : 'none'; }; e.value = mview.lines[k]; v(); e.oninput = v; e.onchange = () => mview.setLine(k, e.value); } // the engraved lines: made again when let go
-$('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
-$('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 // The saved 3D views, each with its camera, section box and style (views.js)
 views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: styleNow, setStyle });
-$('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };
 $('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
-// The frame of Export PNG over the 3D, as a render program's safe frame: what is outside it is dimmed and left out of the PNG
-function showFrame() { if (!$('mframe').options.length) return; const f = $('frame'), r = frameOf(frame)[2], on = !$('mpng').hidden && !$('lens').hidden && !!r; $('mframe').hidden = $('mpng').hidden; f.hidden = !on; if (!on) return; const q = frameRect(r, view.w, view.h); Object.assign(f.style, { left: `${q.x}px`, top: `${q.y}px`, width: `${q.w}px`, height: `${q.h}px` }); }
-{ const s = $('mframe'); s.append(...FRAMES.map(([id, name]) => new Option(name, id))); s.value = frame; s.onchange = () => { frame = frameOf(s.value)[0]; localStorage.setItem('kca-model-frame', frame); showFrame(); s.blur(); }; }
-new ResizeObserver(showFrame).observe($('stage'));
+framing = makeFrame($, view, () => !$('mpng').hidden && !$('lens').hidden);
+function showFrame() { framing?.show(); }
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
@@ -2209,7 +2193,7 @@ $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); }
 
 // Presentation: the option as a PDF of A3 pages (pres.js)
 makePres({
-  view, opt: () => opt, change: f => change(f), toast, button: $('pres'), plan: (...a) => sheet.plan(...a), sketch: skview, model: mview,
+  view, opt: () => opt, change: f => change(f), toast, button: $('pres'), step: styleOf.step, plan: (...a) => sheet.plan(...a), sketch: skview, model: mview,
   drop: () => { stopDraw(); if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
   under: () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); spaces.under(); site.under(); restrict.under(); }, marks: (withNotes, withSections) => { site.draw(); restrict.draw(); if (withNotes) notes.draw(); if (withNotes || withSections) secs.draw(true); }, sectionLook: (id, ratio) => secs.look(id, ratio), siteLine: () => site.draw(),
   sunAt: sunOn, sunNow: () => { const s = sun.at, q = sunOn(s.month, s.day, s.hour); return q && { vec: q.vec, up: q.alt > 0, text: `${s.day} ${new Date(2000, s.month - 1).toLocaleDateString('en-GB', { month: 'long' })}, ${String(Math.floor(s.hour + 1 / 120)).padStart(2, '0')}:${String(Math.floor((s.hour * 60 + 0.5) % 60)).padStart(2, '0')} ${q.zone}` }; },

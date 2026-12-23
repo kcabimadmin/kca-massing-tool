@@ -2,7 +2,7 @@
 // in 3D, heights in 3D, ground floor uses, a page for each saved 3D view, areas by building and the shadow study.
 // The team ticks the pages. Plans, tables and text are vectors; the 3D is a picture, drawn by Sketch view (skview.js),
 // Model view (mview.js) or the normal 3D. What is picked is kept in the option as opt.pres; the project name, client
-// and job number are those of the sheet (opt.project). All made in the browser. It can also be an interactive web page (web.js). Paper lengths in millimetres, y down.
+// and job number are those of the sheet (opt.project). All made in the browser. It can also be a folder of interactive web pages: the 3D with the tables (web.js), and the Model and the Sketch (pack.js). Paper lengths in millimetres, y down.
 import * as T from '../lib/three.module.js';
 import { PdfPage, pdfFile, textWidth } from './pdf.js';
 import { barLength, write } from './sheet.js';
@@ -11,6 +11,7 @@ import { bySite, byName } from './site.js';
 import { area } from './geom.js';
 import { zip } from './zip.js';
 import { webData, webPage } from './web.js';
+import { VIEWS, viewData, viewPages, linesOf } from './pack.js';
 
 const W = 420, H = 297, X0 = 14, X1 = 406, TOP = 31, END = 281, SIDE = 312; // A3 landscape; SIDE: where the column of figures starts
 const PX = 4; // "pixels" of the view per paper millimetre, as in the sheet
@@ -19,7 +20,7 @@ const TAN = Math.tan(Math.PI / 9); // half the perspective's field of view, as i
 const nf = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }), num = v => nf.format(Math.round(v));
 const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
 
-export const MAKES = { pdf: ['PDF of A3 pages', 'to print or to send for comments'], web: ['Interactive page', 'the 3D to turn and the tables beside it, in one file that opens in any browser'] };
+export const MAKES = { pdf: ['PDF of A3 pages', 'to print or to send for comments'], web: ['Interactive pages', 'the 3D with the tables, the Model and the Sketch, to turn in any browser: three files in one folder'] };
 export const STYLES = { sketch: 'Sketch', model: 'Model', plain: 'Colours by use' };
 export const HOME = ''; // the view with no name: Home, or the whole scheme from the front left corner
 export const PAGES = [
@@ -127,8 +128,8 @@ export function makePres(ctx) {
     el('p', { className: 'note', textContent: 'Made from this option as it is now. What you pick here is kept with the option.' }),
     el('fieldset', {}, el('legend', { textContent: 'Export as' }), ...Object.entries(MAKES).map(([k, [t, s]]) => way(makes[k], t, s))),
     el('fieldset', {}, el('legend', { textContent: 'Titles' }), ...[field('Title', f.title), field('Subtitle', f.subtitle)].map(pdfOnly), field('Project', f.project), field('Client', f.client), field('Job number', f.job), pdfOnly(field('Cover picture', el('span', { className: 'pair' }, coverView, coverStyle)))),
-    webOnly(el('fieldset', {}, el('legend', { textContent: 'Interactive page' }), way(context, 'Context', 'terrain, neighbouring buildings and trees near the scheme, within the model extent'),
-      el('p', { className: 'note', textContent: 'Tables: areas by use, by building, uses by building and, with several, by site. A click on a volume picks out its row, and the other way round; the tables also download as Excel. Saved 3D views come with it. Anyone with the file has the areas and the massing, so send it as you would a drawing.' }))),
+    webOnly(el('fieldset', {}, el('legend', { textContent: 'Interactive pages' }), way(context, 'Context', 'terrain, neighbouring buildings and trees, within the model extent; the lines of the underlays too in the Model and the Sketch'),
+      el('p', { className: 'note', textContent: 'Tables: areas by use, by building, uses by building and, with several, by site. A click on a volume picks out its row, and the other way round; the tables also download as Excel. The Model and the Sketch have their Materials and Style menus, the sun and Export PNG, and start as they are set on this computer. Saved 3D views and sections come with them. Anyone with the files has the areas and the massing, so send them as you would a drawing.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Pages' }), ...PAGES.map(([k, t, s]) => way(ticks[k], t, s)))),
     pdfOnly(el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'The style is the one kept with the view or section, as in Views: changed here, it changes there. To add a page, turn the 3D to the view you want and pick Views › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Drawings' }), field('Plans', main), way(notes, 'Dimensions and notes on the plans', ''), way(sun, 'Shadows in Sketch and Colours by use', sunText))),
@@ -137,7 +138,7 @@ export function makePres(ctx) {
   document.body.append(dlg);
   dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (!working) go.click(); };
   const pv = all.querySelector('.pv'), dim = () => { pv.hidden = !ticks.views.checked; };
-  const label = () => { const w = kind() === 'web'; dlg.classList.toggle('web', w); go.textContent = w ? 'Export page' : shots.checked && window.showDirectoryPicker ? 'Choose a folder and export' : 'Export PDF'; };
+  const label = () => { const w = kind() === 'web'; dlg.classList.toggle('web', w); go.textContent = w ? window.showDirectoryPicker ? 'Choose a folder and export' : 'Export pages' : shots.checked && window.showDirectoryPicker ? 'Choose a folder and export' : 'Export PDF'; };
   coverView.onchange = () => { if (keeper(coverView.value)?.style) coverStyle.value = lines.find(l => l.name === coverView.value).style.value; }; // the cover starts with the view's own style
   ticks.views.onchange = dim; for (const i of Object.values(makes)) i.onchange = label;
   const keeper = name => (opt().views || []).find(v => v.name === name) || (opt().project.sections || []).find(s => name === `section ${s.id}`); // what a row stands for
@@ -460,30 +461,42 @@ export function makePres(ctx) {
   // ---------- export ----------
   const clean = s => s.replace(/[\\/:*?"<>|]/g, '-').trim();
   async function put(dir, name, data) { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(data); await w.close(); }
-  // The interactive page (web.js): one file, with the page, its 3D and the option inside
-  async function runWeb(day) {
-    const file = `${clean(opt().name) || 'Option'}_Interactive_${day}.html`;
-    let handle = null;
-    if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ suggestedName: file, types: [{ description: 'Web page', accept: { 'text/html': ['.html'] } }] }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
-    ctx.drop();
-    const P = keep(), [page, three] = await Promise.all(['../web/page.html', '../lib/three.web.js'].map(async u => { const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) throw new Error('part of the page could not be loaded; reload the tool and try again'); return r.text(); }));
-    const crop = view.crop, blob = new Blob([webPage(page, three, webData(opt(), { context: P.context, ...(crop ? { near: crop.context(), inside: q => crop.inside(q) } : {}) }))], { type: 'text/html' });
-    if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); }
-    else { const a = el('a', { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); }
-    ctx.toast(`Saved ${handle ? handle.name : `${file} to your downloads folder`} (${(blob.size / 1e6).toFixed(1)} MB). Double-click it to open it.`, 7000);
-    dlg.close();
+  // A folder of the name given, inside the one picked. null: not picked, or not to be replaced
+  async function folder(root) {
+    let up; try { up = await showDirectoryPicker({ id: 'kca-export', mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return null; throw e; }
+    let there = null; try { there = await up.getDirectoryHandle(root); } catch { /* a new one */ }
+    if (there && !confirm(`There is already a folder ${root} there. Replace the files in it?`)) return null;
+    return there || up.getDirectoryHandle(root, { create: true });
   }
+  const download = (blob, name) => { const a = el('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
+  // The interactive pages, in one folder: the 3D with the tables (web.js), and the Model and the Sketch to turn (pack.js)
+  async function runWeb(d, day) {
+    const name = clean(opt().name) || 'Option', root = `${name}_Interactive_${day}`;
+    let dir = null; if (window.showDirectoryPicker && !(dir = await folder(root))) return;
+    ctx.drop();
+    const P = keep(), o = opt(), crop = view.crop, inside = crop ? q => crop.inside(q) : () => true;
+    working = true; stop = false; all.inert = true; go.hidden = true; work.hidden = false; cancel.textContent = 'Stop'; said.textContent = 'Making the pages…'; bar.removeAttribute('value');
+    try {
+      const get = async u => { const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) throw new Error('part of the page could not be loaded; reload the tool and try again'); return r.text(); };
+      const views = viewRows(o, P).filter(v => v.name !== HOME).map(v => { const s = lookOf(v.name, view.w / view.h).v; return { ...s, name: v.title }; });
+      const [page, three, two] = await Promise.all([get('../web/page.html'), get('../lib/three.web.js'),
+        viewPages(viewData(o, { context: P.context, views, lines: P.context ? linesOf(view.underlays, inside) : [], step: ctx.step?.() ?? 1, inside, when: d }), !!view.sunVec)]);
+      const files = [{ name: `${root}.html`, text: webPage(page, three, webData(o, { context: P.context, when: d, ...(crop ? { near: crop.context(), inside } : {}) })) }, ...two.map(({ kind, html }) => ({ name: `${name}_${VIEWS[kind][0]}_${day}.html`, text: html }))].map(f => ({ name: f.name, data: new TextEncoder().encode(f.text) }));
+      if (stop) return ctx.toast('Stopped: nothing was saved.');
+      const size = `${(files.reduce((s, f) => s + f.data.length, 0) / 1e6).toFixed(1)} MB`;
+      if (dir) { for (const f of files) await put(dir, f.name, f.data); ctx.toast(`Saved the folder ${root}: the interactive page, the Model and the Sketch (${size}). Double-click any of them to open it.`, 8000); }
+      else { download(zip(files.map(f => ({ path: `${root}/${f.name}`, data: f.data })), d), `${root}.zip`); ctx.toast(`Saved ${root}.zip to your downloads folder (${size}). Extract it, then double-click any of the three pages.`, 8000); }
+    } finally { done(); }
+  }
+  const done = () => { working = false; all.inert = false; go.hidden = false; work.hidden = true; cancel.textContent = 'Cancel'; dlg.close(); };
   async function run() {
     const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (kind() === 'web') return runWeb(day);
+    if (kind() === 'web') return runWeb(d, day);
     const root = `${clean(opt().name) || 'Option'}_Presentation_${day}`, file = `${root}.pdf`, apart = shots.checked;
     let dir = null, handle = null;
     try { // where, first: browsers only ask straight after the click
       if (apart && window.showDirectoryPicker) {
-        const up = await showDirectoryPicker({ id: 'kca-export', mode: 'readwrite' });
-        let there = null; try { there = await up.getDirectoryHandle(root); } catch { /* a new one */ }
-        if (there && !confirm(`There is already a folder ${root} there. Replace the files in it?`)) return;
-        dir = there || await up.getDirectoryHandle(root, { create: true });
+        if (!(dir = await folder(root))) return;
       } else if (!apart && window.showSaveFilePicker) handle = await showSaveFilePicker({ suggestedName: file, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
     } catch (e) { if (e.name === 'AbortError') return; throw e; }
     ctx.drop();
@@ -499,7 +512,7 @@ export function makePres(ctx) {
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); ctx.toast(`Saved to your downloads folder: ${much}.`, 7000);
       }
     } catch (e) { ctx.toast(e.message === 'stop' ? 'Stopped: nothing was saved.' : `The presentation could not be made: ${e.message}`, e.message === 'stop' ? 4000 : 9000); if (e.message !== 'stop') console.error(e); }
-    finally { working = false; all.inert = false; go.hidden = false; work.hidden = true; cancel.textContent = 'Cancel'; dlg.close(); }
+    finally { done(); }
   }
   go.onclick = () => run().catch(e => ctx.toast(`Not exported: ${e.message}`, 9000));
   return { open, make, get working() { return working; } };

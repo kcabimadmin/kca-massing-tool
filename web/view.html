@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><!--TITLE--></title>
+<style>/*CSS*/</style>
+<style>
+header { padding: 8px 14px; gap: 14px; align-items: baseline; }
+header b { font-size: 15px; } header span { color: var(--soft); } header .fill { flex: 1; }
+#stage { min-height: 0; }
+#gl { cursor: grab; } #gl.held { cursor: grabbing; }
+#lens > * { margin-left: 4px !important; border-radius: 5px !important; }
+#lens #axo { border-radius: 5px 0 0 5px !important; } #lens #persp { margin-left: 0 !important; border-radius: 0 5px 5px 0 !important; }
+#lens select { max-width: 210px; }
+#wait { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; background: #f7f8fa; color: var(--soft); text-align: center; padding: 20px; }
+.mbox { top: var(--under, 52px); max-height: calc(100% - 100px); overflow: auto; }
+#toast { top: auto; bottom: 90px; }
+@media (max-width: 700px) { #bar { display: none; } header { flex-wrap: wrap; gap: 2px 12px; } #cube { display: none; } }
+</style>
+</head>
+<body>
+<header><b id="hname"></b><span id="hproj"></span><span class="fill"></span><span id="hdate"></span></header>
+<main>
+  <section id="stage">
+    <canvas id="gl"></canvas><canvas id="ov"></canvas>
+    <div id="lens" class="seg" role="group" aria-label="View">
+      <button id="axo" aria-pressed="true">Axonometric</button><button id="persp" aria-pressed="false">Perspective</button>
+      <select id="saved" aria-label="Saved views" title="The views saved with the option, and its sections"></select>
+      <button id="ctxt" aria-expanded="false" title="What is shown round the scheme">Context</button>
+      <button id="sun" aria-pressed="false" title="The sun and its shadows, at a date and time">Sun</button>
+      <!--BAR-->
+    </div>
+    <div id="ctxbox" class="mbox" hidden><b>Context</b>
+      <label>Terrain <input id="cx-terrain" type="checkbox" checked></label>
+      <label>Existing buildings <input id="cx-buildings" type="checkbox" checked></label>
+      <label>Trees <input id="cx-trees" type="checkbox" checked></label>
+      <label title="The height between contours: the sheets of the model, the lines of the sketch">Contours every <select id="cx-step"></select></label>
+    </div>
+    <!--MENUS-->
+    <div id="bar"><span id="hint"></span></div>
+    <div id="wait">Opening the 3D…</div>
+  </section>
+</main>
+<script type="text/plain" id="pack">/*PACK*/</script>
+<script>
+const TEX = /*TEX*/null;
+(async () => {
+  const say = t => { const w = document.getElementById('wait'); if (w) w.textContent = t; };
+  try {
+    if (!window.DecompressionStream || !HTMLScriptElement.supports?.('importmap')) return say('This page needs a recent version of Edge, Chrome, Firefox or Safari.');
+    const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), url = (data, type) => URL.createObjectURL(new Blob([data], { type }));
+    const { code, look, data } = JSON.parse(await new Response(new Blob([bytes(document.getElementById('pack').textContent)]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    // The settings start as they were in the tool, and what is changed here lasts while the page is open
+    const kept = new Map(Object.entries(look)), store = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); } };
+    Object.defineProperty(window, 'localStorage', { value: store, configurable: true });
+    const map = document.createElement('script'); map.type = 'importmap';
+    map.textContent = JSON.stringify({ imports: Object.fromEntries(Object.entries(code).map(([k, v]) => [`kca/${k}`, url(v, 'text/javascript')])) });
+    document.head.append(map);
+    const { start } = await import('kca/js/pageview.js');
+    start(data, Object.fromEntries(Object.entries(TEX).map(([k, v]) => [k, url(bytes(v), 'image/jpeg')])));
+    document.getElementById('wait').remove();
+  } catch (e) { console.error(e); say(`The 3D could not be opened: ${e.message}`); }
+})();
+</script>
+</body>
+</html>
