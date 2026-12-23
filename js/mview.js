@@ -144,18 +144,25 @@ export function groove(ring, at, w) {
   pts.push(pts[0]);
   const strip = (a, b, z) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2;
     const A = [a[0] + nx, a[1] + ny, z], B = [b[0] + nx, b[1] + ny, z], C = [b[0] - nx, b[1] - ny, z], D = [a[0] - nx, a[1] - ny, z]; out.push(A, B, C, A, C, D); };
-  const riser = (a, b, m0, za, zz) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
-    const lo = za < zz ? a : b, m = [m0[0] + (lo[0] - m0[0]) / l * 0.06, m0[1] + (lo[1] - m0[1]) / l * 0.06]; // just in front of the sheet's edge, on the lower side, so it shows
-    out.push([m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, zz]); };
+  const tri = (p, q, r) => { if ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0) out.push(p, r, q); else out.push(p, q, r); }; // turning the same way as the strips
+  const cross = (p, q, z0) => { let lo = 0, hi = 1; for (let i = 0; i < 16; i++) { const t = (lo + hi) / 2; if (Math.abs(at(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t) - z0) < 1e-6) lo = t; else hi = t; } return (lo + hi) / 2; };
   const seg = (a, b, za, zz, d) => { // split where the sheet changes, so the groove stays on top of each sheet up to its edge
     if (Math.abs(za - zz) < 1e-6) return strip(a, b, za);
-    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (d >= 10) { strip(a, m, za); strip(m, b, zz); return riser(a, b, m, za, zz); } // within a millimetre or so
-    const zm = at(...m); seg(a, m, za, zm, d + 1); seg(m, b, zm, zz, d + 1);
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], zm = at(...m);
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, n = [-(b[1] - a[1]) / l * w / 2, (b[0] - a[0]) / l * w / 2];
+    const side = sg => [[a[0] + sg * n[0], a[1] + sg * n[1]], [b[0] + sg * n[0], b[1] + sg * n[1]]];
+    const one = (Math.abs(zm - za) < 1e-6 || Math.abs(zm - zz) < 1e-6) && [1, -1].every(sg => { const [p, q] = side(sg); return Math.abs(at(...p) - za) < 1e-6 && Math.abs(at(...q) - zz) < 1e-6; });
+    if (!one && d < 8) { seg(a, m, za, zm, d + 1); seg(m, b, zm, zz, d + 1); return; }
+    // one step: the groove ends on each sheet along the sheet's edge, as cut by the laser, and runs down that edge
+    const lo = za < zz ? -1 : 1, X = [1, -1].map(sg => { const [p, q] = side(sg), t = one ? cross(p, q, za) : 0.5; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; });
+    const [L, R] = X, [aL, bL] = side(1), [aR, bR] = side(-1), e = [(b[0] - a[0]) / l * 0.03 * lo, (b[1] - a[1]) / l * 0.03 * lo]; // the riser just in front of the edge, on the lower side
+    tri([aL[0], aL[1], za], [L[0], L[1], za], [R[0], R[1], za]); tri([aL[0], aL[1], za], [R[0], R[1], za], [aR[0], aR[1], za]);
+    tri([L[0], L[1], zz], [bL[0], bL[1], zz], [bR[0], bR[1], zz]); tri([L[0], L[1], zz], [bR[0], bR[1], zz], [R[0], R[1], zz]);
+    const Le = [L[0] + e[0], L[1] + e[1]], Re = [R[0] + e[0], R[1] + e[1]];
+    out.push([Le[0], Le[1], za], [Re[0], Re[1], za], [Re[0], Re[1], zz], [Le[0], Le[1], za], [Re[0], Re[1], zz], [Le[0], Le[1], zz]);
   };
   for (let k = 0; k + 1 < pts.length; k++) seg(pts[k], pts[k + 1], at(...pts[k]), at(...pts[k + 1]), 0);
   // The corners mitred, so the groove turns as one cut (bevelled where the corner is very sharp)
-  const tri = (p, q, r) => { if ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0) out.push(p, r, q); else out.push(p, q, r); }; // turning the same way as the strips
   const ring2 = ring.filter((q, k) => Math.hypot(q[0] - ring[(k + 1) % ring.length][0], q[1] - ring[(k + 1) % ring.length][1]) > 1e-6), h = w / 2;
   for (let k = 0; k < ring2.length; k++) {
     const a = ring2[(k + ring2.length - 1) % ring2.length], c = ring2[k], b = ring2[(k + 1) % ring2.length];
