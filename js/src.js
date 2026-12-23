@@ -25,7 +25,7 @@ export const SOURCES = {
   },
   'forma-osm-trees': {
     what: 'Trees', name: 'Forma layer OpenStreetMap trees', by: 'OpenStreetMap (via Forma)',
-    acc: 'Only the trees someone mapped in OpenStreetMap; no accuracy is published. Forma gives them all the same size (on the Perivale export, 9.6 m high): not measured. Add trees brings the real ones.'
+    acc: 'Only the trees someone mapped in OpenStreetMap; no accuracy is published. Forma gives them all the same size (on the Perivale export, 9.6 m high): not measured. Add trees brings the real ones. No longer imported since 23/12/2026.'
   },
   'forma-trees': {
     what: 'Trees', name: 'Forma trees (the export does not say which layer)', by: 'Forma',

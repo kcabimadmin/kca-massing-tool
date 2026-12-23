@@ -2013,7 +2013,8 @@ $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.
 $('under').onclick = $('under2').onclick = () => $('fdxf').click();
 $('impdxf').onclick = () => $('fimp').click();
 $('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) loadDxf(f, true); };
-// Context from a Forma export (the zip as it comes): buildings, terrain and trees, in place of the context before.
+// Context from a Forma export (the zip as it comes): buildings and terrain, in place of the context before. Its few trees
+// are not taken (Max, 23/12/2026): Add trees brings the real ones.
 // The tool's ground, 0, is set to Forma's terrain at the site (opt.project.ground, m AOD).
 $('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
 // Land Registry parcels (parcels.js) for what the plan shows, from planning.data.gov.uk: an underlay of their own,
@@ -2123,9 +2124,9 @@ $('fforma').onchange = async e => {
     // All come in, also those on the site; those that stand where a demolished one stood stay demolished (ctx.js)
     const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, all = readContext(r.buildings.map(c => ({ ...c, src: 'forma' })));
     const dem = ctxB.again(all, opt.project.gone || []), list = dem.keep;
-    change(() => { const p = opt.project; p.context = list; if (dem.gone.length) p.gone = dem.gone; else delete p.gone; p.ground = r.ground; p.forma = { file: f.name, date: new Date().toISOString().slice(0, 10), ...r.layers }; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (!p.trees?.some(t => t.src === 'open')) { if (r.trees.length) p.trees = r.trees; else delete p.trees; } seatTrees(p); }); // the trees of Add trees stay, on the new terrain: Forma has far fewer
-    const got = all.length, n = x => x.toLocaleString('en-GB'), ft = opt.project.trees?.some(t => t.src === 'open') ? 0 : r.trees.length, on = ss.length ? onSites(list, ss).length : 0; // Forma's trees, when they came in
-    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${ft ? ` and ${n(ft)} trees` : ''}` : ft ? ` and ${n(ft)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
+    change(() => { const p = opt.project; p.context = list; if (dem.gone.length) p.gone = dem.gone; else delete p.gone; p.ground = r.ground; p.forma = { file: f.name, date: new Date().toISOString().slice(0, 10), ...r.layers }; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; seatTrees(p); }); // the trees there are stay, on the new terrain
+    const got = all.length, n = x => x.toLocaleString('en-GB'), on = ss.length ? onSites(list, ss).length : 0, nt = (opt.project.trees || []).length;
+    toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? ' and the terrain' : ''}.${nt ? '' : ' For the trees, press Add trees.'}${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
       + (dem.gone.length ? ` ${n(dem.gone.length)} stay demolished, as before.` : '') + (on ? ` ${n(on)} stand on the site: to demolish them, Demolish all on the sites or Demolish, under Context buildings.` : '')
       + (got < r.buildings.length ? ` ${n(r.buildings.length - got)} with a faulty outline left out.` : ''), 12000);
   } catch (x) { toast(x.message, 9000); }

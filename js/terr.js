@@ -271,7 +271,7 @@ export function makeTerrain(ctx) {
       const button = (text, f, said) => { const b = el('button', { textContent: text }); b.onclick = () => { b.blur(); ctx.change(() => { f(ctx.opt().project); }); ctx.toast(said + ' Ctrl+Z brings them back.'); }; btns.push(b); };
       if (t) button('Remove terrain', p => { delete p.terrain; for (const c of p.context || []) if (c.src === 'forma') c.base = 0; if (p.trees) p.trees = p.trees.map(q => ({ ...q, aod: ground() })); }, 'Terrain removed; the Forma buildings and the trees stand on the flat ground.');
       if (n) button('Remove trees', p => { delete p.trees; }, 'Trees removed.');
-      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels. ${seated ? 'Each of ours has its ground floor where the first corner of its footprint touches the terrain, the highest one, and runs down from there until all its corners are in the ground; that part is not a storey and has no area.' : 'Ours stand on 0.'} Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from Forma.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
+      rows.push(el('p', { className: 'note', textContent: t ? `Terrain every ${t.step} m from Forma. Our ground, 0, is at ${ground().toFixed(2)} m AOD, the terrain at the site; context buildings stand at their real levels. ${seated ? 'Each of ours has its ground floor where the first corner of its footprint touches the terrain, the highest one, and runs down from there until all its corners are in the ground; that part is not a storey and has no area.' : 'Ours stand on 0.'} Close contours (0.2 or 0.5 m) only show the grid's detail.` : open ? '' : 'Trees from an older Forma import: Add trees brings the real ones in their place.' }), ...(open ? [el('p', { className: 'note', textContent: `Trees from LIDAR and Forest Research maps: real places and heights, but in groups and woods their number and places are an estimate. Not a tree survey. ${CREDIT}` })] : []), el('p', { className: 'hbtns' }, ...btns));
     }
     // where each dataset comes from and how accurate it is (src.js)
     if (src.length) rows.push(el('details', { className: 'srcs' }, el('summary', { textContent: 'Sources and accuracy' }),
@@ -282,13 +282,13 @@ export function makeTerrain(ctx) {
     if (fb || t || ft) {
       const when = fi.date ? `, imported ${fi.date.split('-').reverse().join('/')}` : '';
       const off = (text, title, f, said) => { const b = el('button', { textContent: text, title }); b.onclick = () => { b.blur(); ctx.change(() => f(ctx.opt().project)); ctx.toast(said + ' Ctrl+Z brings it back.', 8000); }; return b; };
-      const all = off('Remove Forma import', 'Take off everything that came from this Forma export: its buildings, the terrain and its trees. Trees from Add trees, parcels and underlays stay', p => {
+      const all = off('Remove Forma import', 'Take off everything that came from this Forma export: its buildings and the terrain (and the trees of an older Forma import). Trees from Add trees, parcels and underlays stay', p => {
         p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context;
         p.gone = (p.gone || []).filter(c => c.src !== 'forma'); if (!p.gone.length) delete p.gone; // and its demolished ones
         delete p.terrain; delete p.forma;
         if (p.trees) { p.trees = p.trees.filter(q => q.src === 'open'); if (!p.trees.length) delete p.trees; }
         seatTrees(p); // the trees of Add trees, on the flat ground
-      }, 'Forma import removed: its buildings, the terrain and its trees. Our buildings stand on 0 again.');
+      }, 'Forma import removed: its buildings and the terrain. Our buildings stand on 0 again.');
       const btns = [all];
       if (fb && (t || ft)) btns.push(off('Remove buildings only', 'Take off the Forma buildings and keep the terrain and the trees', p => { p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context; p.gone = (p.gone || []).filter(c => c.src !== 'forma'); if (!p.gone.length) delete p.gone; }, 'Forma buildings removed; the terrain and the trees stay.'));
       top.push(el('p', { className: 'note' }, el('b', { textContent: 'Forma: ' }), `${fi.file || 'imported before the file name was kept'}${when}` + ` (${[fb && `${f(fb)} buildings`, t && 'terrain', ft && `${f(ft)} trees`].filter(Boolean).join(', ')}).`), el('p', { className: 'hbtns' }, ...btns));
