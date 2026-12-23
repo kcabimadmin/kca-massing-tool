@@ -144,13 +144,31 @@ export function groove(ring, at, w) {
   pts.push(pts[0]);
   const strip = (a, b, z) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2;
     const A = [a[0] + nx, a[1] + ny, z], B = [b[0] + nx, b[1] + ny, z], C = [b[0] - nx, b[1] - ny, z], D = [a[0] - nx, a[1] - ny, z]; out.push(A, B, C, A, C, D); };
-  for (let k = 0; k + 1 < pts.length; k++) {
-    const a = pts[k], b = pts[k + 1], za = at(...a), zz = at(...b);
-    if (Math.abs(za - zz) < 1e-6) { strip(a, b, za); continue; }
+  const riser = (a, b, m, za, zz) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
+    out.push([m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, zz]); };
+  const seg = (a, b, za, zz, d) => { // split where the sheet changes, so the groove stays on top of each sheet up to its edge
+    if (Math.abs(za - zz) < 1e-6) return strip(a, b, za);
     const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    strip(a, m, za); strip(m, b, zz);
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l * w / 2, ny = (b[0] - a[0]) / l * w / 2; // down or up the edge of a sheet
-    out.push([m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, za], [m[0] - nx, m[1] - ny, zz], [m[0] + nx, m[1] + ny, zz]);
+    if (d >= 10) { strip(a, m, za); strip(m, b, zz); return riser(a, b, m, za, zz); } // within a millimetre or so
+    const zm = at(...m); seg(a, m, za, zm, d + 1); seg(m, b, zm, zz, d + 1);
+  };
+  for (let k = 0; k + 1 < pts.length; k++) seg(pts[k], pts[k + 1], at(...pts[k]), at(...pts[k + 1]), 0);
+  // The corners mitred, so the groove turns as one cut (bevelled where the corner is very sharp)
+  const tri = (p, q, r) => { if ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0) out.push(p, r, q); else out.push(p, q, r); }; // turning the same way as the strips
+  const ring2 = ring.filter((q, k) => Math.hypot(q[0] - ring[(k + 1) % ring.length][0], q[1] - ring[(k + 1) % ring.length][1]) > 1e-6), h = w / 2;
+  for (let k = 0; k < ring2.length; k++) {
+    const a = ring2[(k + ring2.length - 1) % ring2.length], c = ring2[k], b = ring2[(k + 1) % ring2.length];
+    const l1 = Math.hypot(c[0] - a[0], c[1] - a[1]), l2 = Math.hypot(b[0] - c[0], b[1] - c[1]);
+    const n1 = [-(c[1] - a[1]) / l1, (c[0] - a[0]) / l1], n2 = [-(b[1] - c[1]) / l2, (b[0] - c[0]) / l2];
+    const bl = Math.hypot(n1[0] + n2[0], n1[1] + n2[1]); if (bl < 1e-6) continue; // turning straight back
+    const bi = [(n1[0] + n2[0]) / bl, (n1[1] + n2[1]) / bl], cs = bi[0] * n1[0] + bi[1] * n1[1]; if (cs > 0.9999) continue; // straight on
+    const z = at(...c), C = [c[0], c[1], z];
+    for (const sg of [1, -1]) {
+      const P1 = [c[0] + sg * n1[0] * h, c[1] + sg * n1[1] * h, z], P2 = [c[0] + sg * n2[0] * h, c[1] + sg * n2[1] * h, z];
+      if (cs < 0.3) { tri(C, P1, P2); continue; }
+      const Mi = [c[0] + sg * bi[0] * h / cs, c[1] + sg * bi[1] * h / cs, z];
+      tri(C, P1, Mi); tri(C, Mi, P2);
+    }
   }
   return out;
 }
@@ -230,27 +248,42 @@ export function makeModelView(ctx) {
     fragmentShader: 'uniform sampler2D a, b; uniform float w; varying vec2 vUv; void main() { gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), w); }' });
   // The edges of the buildings: drawn where the normal or the distance jumps, in a render of normals and
   // distances (edgeMat), over the buildings and their outline; ew: their width in pixels, 0 for none
-  const show = new T.ShaderMaterial({ uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+  const show = new T.ShaderMaterial({ defines: { R: 1 }, uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D a, e; uniform float k, ew; uniform vec2 px; varying vec2 vUv;
       vec3 tone(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-      float jump(vec4 p, vec4 q) {
-        float mp = step(0.0, p.a) * step(1e-6, abs(p.a)), mq = step(0.0, q.a) * step(1e-6, abs(q.a)); // our buildings and the context carry a positive distance
-        if (mp + mq < 0.5) return 0.0;
-        float zp = abs(p.a), zq = abs(q.a); if (zp < 1e-6) zp = 1e9; if (zq < 1e-6) zq = 1e9; // nothing there: far away
-        float dz = abs(zp - zq) / min(zp, zq), dn = 1.0 - dot(p.rgb * 2.0 - 1.0, q.rgb * 2.0 - 1.0);
-        return max(step(0.25, dn), step(0.015, dz));
-      }
-      float edge(vec2 uv, float r) {
-        vec4 c = texture2D(e, uv); float m = 0.0;
-        for (int i = 0; i < 8; i++) { float t = float(i) * 0.785398; m = max(m, jump(c, texture2D(e, uv + floor(vec2(cos(t), sin(t)) * r + 0.5) * px))); } // whole pixels, so the line does not break up
-        return m;
+      float ink(vec2 uv) { // how far this pixel is from the nearest edge, as a share of the line: 1 on the line, 0 off it
+        float best = 1e9;
+        for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) {
+          vec2 o = vec2(float(x), float(y)); float q = dot(o, o);
+          if (q < best && texture2D(e, uv + o * px).r > 0.5) best = q;
+        }
+        return clamp(ew * 0.5 + 0.5 - sqrt(best), 0.0, 1.0);
       }
       void main() {
         vec3 c = tone(texture2D(a, vUv).rgb * k); vec2 d = vUv - 0.5; c *= 1.0 - 0.18 * dot(d, d) * 2.0;
         c = srgb(c);
-        if (ew > 0.0) { float l = 0.6 * edge(vUv, max(1.0, ew * 0.5)) + 0.4 * edge(vUv, max(1.0, ew)); c = mix(c, vec3(0.09, 0.07, 0.05), 0.85 * l * min(1.0, ew)); } // the ink on the screen colours (after sRGB), so it reads dark also on dark woods
+        if (ew > 0.0) c = mix(c, vec3(0.09, 0.07, 0.05), 0.85 * ink(vUv) * min(1.0, ew)); // a solid line of even width, on the screen colours (after sRGB) so it reads dark also on dark woods
         gl_FragColor = vec4(c, 1.0);
+      }` });
+  // The edges one pixel wide, from the normals and distances: a crease (the normal turns) or a step in the distance
+  // beyond what the surface's own slope gives, next to our buildings or the context; specks with no neighbours are left out
+  const thin = new T.ShaderMaterial({ uniforms: { e: { value: null }, px: { value: new T.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D e; uniform vec2 px; varying vec2 vUv;
+      vec4 at(vec2 uv) { return texture2D(e, uv); }
+      float z(vec4 p) { return abs(p.a) < 1e-6 ? 1e9 : abs(p.a); }
+      float ours(vec4 p) { return step(1e-6, p.a); } // our buildings and the context carry a positive distance
+      float pair(vec4 a, vec4 b, vec4 c) { // between b and c, with a the pixel before b
+        if (ours(b) + ours(c) < 0.5) return 0.0;
+        float zb = z(b), zc = z(c), za = z(a), guess = zb + clamp(zb - za, -0.5 * zb, 0.5 * zb);
+        float dz = abs(zc - guess) / min(zb, zc), dn = 1.0 - dot(b.rgb * 2.0 - 1.0, c.rgb * 2.0 - 1.0);
+        return max(step(0.3, dn), step(0.02, dz));
+      }
+      float E(vec2 uv) { vec4 b = at(uv); return max(pair(at(uv - vec2(px.x, 0.0)), b, at(uv + vec2(px.x, 0.0))), pair(at(uv - vec2(0.0, px.y)), b, at(uv + vec2(0.0, px.y)))); }
+      void main() {
+        float m = E(vUv), n = 0.0;
+        if (m > 0.5) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0) n += E(vUv + vec2(float(x), float(y)) * px);
+        gl_FragColor = vec4(vec3(step(1.5, n) * m), 1.0);
       }` });
   const edgeMat = [0, 1, 0, 1].map((m, i) => new T.ShaderMaterial({ uniforms: { m: { value: m } }, clipping: i === 1 || i === 2, side: T.DoubleSide, // 1 and 2: what the section box cuts; 3: its cut faces
     vertexShader: 'varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_vertex>\nvoid main() { vec4 q = vec4(position, 1.0);\n#ifdef USE_INSTANCING\nq = instanceMatrix * q;\n#endif\nvN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * q;\n#include <clipping_planes_vertex>\nvZ = -mvPosition.z; gl_Position = projectionMatrix * mvPosition; }',
@@ -401,10 +434,11 @@ export function makeModelView(ctx) {
   }
   function makeTargets(w, h) {
     const t = { w, h, pass: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true }), acc: [0, 1].map(() => new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: false })),
-      edge: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter }) };
+      edge: new T.WebGLRenderTarget(w, h, { type: T.HalfFloatType, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter }),
+      line: new T.WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter }) };
     return t;
   }
-  function drop(t) { t.pass?.dispose(); t.acc.forEach(a => a?.dispose()); t.edge?.dispose(); }
+  function drop(t) { t.pass?.dispose(); t.acc.forEach(a => a?.dispose()); t.edge?.dispose(); t.line?.dispose(); }
   // Normals and distances, for the edges: once for each view, without shadows or the backdrop
   function edges(t, cam, off) {
     if (!(ew > 0)) return;
@@ -416,6 +450,8 @@ export function makeModelView(ctx) {
     if (off) cam.clearViewOffset();
     for (const [m, x] of was) m.material = x;
     scene.background = bg; r.shadowMap.autoUpdate = auto; r.setClearColor(cc, ca);
+    thin.uniforms.e.value = t.edge.texture; thin.uniforms.px.value.set(1 / t.w, 1 / t.h);
+    quad.material = thin; r.setRenderTarget(t.line); r.render(quadScene, quadCam);
   }
   // One more render into the average; i: its number, from 0
   function pass(t, i, cam, total, off, keepSky) {
@@ -432,7 +468,9 @@ export function makeModelView(ctx) {
     return t.acc[(i + 1) % 2];
   }
   function present(src, to = null, t = targets, scale = devicePixelRatio) {
-    show.uniforms.a.value = src.texture; show.uniforms.e.value = t.edge.texture; show.uniforms.px.value.set(1 / t.w, 1 / t.h); show.uniforms.ew.value = ew * scale;
+    const w = ew * scale, rad = Math.max(1, Math.ceil(w * 0.5 + 0.5)); // the line's width in pixels, and how far to look for it
+    if (show.defines.R !== rad) { show.defines.R = rad; show.needsUpdate = true; }
+    show.uniforms.a.value = src.texture; show.uniforms.e.value = t.line.texture; show.uniforms.px.value.set(1 / t.w, 1 / t.h); show.uniforms.ew.value = w;
     quad.material = show; r.setRenderTarget(to); r.render(quadScene, quadCam);
   }
 

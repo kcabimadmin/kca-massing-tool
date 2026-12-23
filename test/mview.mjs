@@ -49,7 +49,8 @@ test('terrain in sheets: one per contour, on whole contours, with a flat board w
 test('site boundary engraved: a strip that follows the sheets up and down', () => {
   const ring = [[0, 0], [10, 0], [10, 10], [0, 10]];
   const f = groove(ring, () => 0, 0.5);
-  assert.equal(f.length, 40 * 6); // a strip every metre round 40 m
+  assert.equal(f.length, 40 * 6 + 4 * 2 * 2 * 3); // a strip every metre round 40 m, and each corner mitred on both sides
+  assert.ok(f.some(q => Math.abs(q[0] - 10.25) < 1e-9 && Math.abs(q[1] + 0.25) < 1e-9)); // the outer corner meets in a point
   assert.ok(f.every(q => q[2] === 0));
   const g = groove(ring, u => (u < 5 ? 0 : 2), 0.5);
   assert.ok(g.some(q => q[2] === 2) && g.length > 40 * 6); // the steps add short risers
