@@ -29,9 +29,9 @@ export const PAGES = [
   ['shadows', 'Shadow study', '21 March, 21 June and 21 December at 09:00, 12:00 and 15:00'],
 ];
 const SCALES = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 12500, 15000, 20000, 25000]; // more than the sheet's, to fill the page
-const GLASS = 0.42; // how much the main use colours what is behind it on the Uses page
+const GLASS = 0.58; // how much the main use colours what is behind it on the Uses page
 const mix = (a, b, k) => `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`; // two colours, k of the second
-const pale = c => mix(c, '#ffffff', 0.3); // the glass itself: light, so the colours under it keep their hue
+const pale = c => mix(c, '#ffffff', 0.15); // the glass itself: a little light, so the colours under it keep their hue
 const PIXELS = { sketch: 4400, plain: 4096, model: 3300 }; // on the long side of a picture: 200 to 280 per inch
 const SHOTS = 'kca-pres-pictures';
 
