@@ -8,6 +8,7 @@ import { makeLooks, makeFrame } from './looks.js';
 import { makeSection } from './section.js';
 import { makeSun } from './sun.js';
 import { makeCube, fly } from './cube.js';
+import { asKind } from './cam.js';
 import { activeDir, toRad } from './model.js';
 import { groundOf } from './seat.js';
 import { terrainAt } from './terr.js';
@@ -52,12 +53,14 @@ export function start(D, files) {
   const sun = makeSun(view, { location: () => p.location || null, centre: () => { const b = box(); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; }, to3d() { }, toast() { } });
 
   // The saved views and the sections: the camera and the section box of each
+  // Both open on the whole scheme: the Model in axonometric, the Sketch in perspective (Max, 23/12/2026)
+  if (opt.home) opt.home = asKind(opt.home, model ? 'axo' : 'persp');
   const list = $('saved'), whole = () => { if (p.section) { delete p.section; view.build3d(); view.draw(); } };
   list.append(new Option('Whole model', ''), ...D.views.map((v, i) => new Option(v.name, i))); list.hidden = !D.views.length;
   const cube = makeCube(view, { north: () => sun.north(), axis, dirs: () => (p.dirs || []).map(d => ({ name: d.name, a: toRad(d), on: d === activeDir(p) })), settings() { }, fit: box, home: () => opt.home, setHome: v => { if (v) opt.home = v; else delete opt.home; }, moved() { }, toast: t => toast(t.replace(' Save the option to keep it.', ' It lasts while this page is open.')) });
   list.onchange = () => {
     const v = D.views[list.value]; list.blur();
-    if (!v) { whole(); return cube.goHome(); }
+    if (!v) { whole(); axo(model); return cube.goHome(); }
     if (v.section) { p.section = structuredClone(v.section); view.build3d(); } else whole();
     fly(view, v);
   };
@@ -74,6 +77,6 @@ export function start(D, files) {
 
   now.set(true);
   if (D.sun) $('sun').click();
-  cube.goHome(); framing.show();
+  axo(model); cube.goHome(); framing.show();
   return { view, mview, skview };
 }
