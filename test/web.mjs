@@ -73,10 +73,10 @@ test('pages of the Model and the Sketch: only what is drawn, and lines in centim
 await (async () => { // the code inside the pages: all that pageview.js loads, as one plain script, and all of it kept for offline use
   const names = async f => Object.keys(await import(`../${f}`));
   const { files, script } = await K.gather('js/pageview.js', async f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), names), sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  const window = {}, got = new Function('window', script.replace(/return kcaFiles\['js\/pageview\.js'\];/, 'return kcaFiles;') + '\nreturn window.kcaRun();')(window), real = {};
+  const window = {}, got = new Function('window', script.replace(/window\.kca = .*;/, 'window.kca = kcaFiles;') + '\nreturn window.kca;')(window), real = {};
   for (const f of files) real[f] = Object.keys(await import(`../${f}`)).sort();
   test('pages of the Model and the Sketch: they carry all their code', () => {
-    for (const f of ['js/view.js', 'js/mview.js', 'js/skview.js', 'lib/three.module.js']) assert.ok(files.includes(f), f);
+    for (const f of ['js/view.js', 'js/mview.js', 'js/skview.js', 'lib/three.core.js']) assert.ok(files.includes(f), f);
     for (const f of files) assert.ok(sw.includes(`'${f}'`), `${f} is not in sw.js`);
     for (const [f, names] of Object.entries(real)) { assert.deepEqual(Object.keys(got[f]).sort(), names, f); for (const k of names) assert.notEqual(got[f][k], undefined, `${f} ${k}`); }
   });
@@ -84,8 +84,8 @@ await (async () => { // the code inside the pages: all that pageview.js loads, a
   test('pages of the Model and the Sketch: a loop of imports is said', () => assert.match(loop, /loop/));
 })();
 test('pages of the Model and the Sketch: the shell', () => {
-  const shell = fs.readFileSync(new URL('../web/view.html', import.meta.url), 'utf8'), html = K.fillPage(shell, { title: '</title><script>$&', css: 'a{}', bar: '<i id="b"></i>', menus: '<i id="m"></i>', code: 'x = "</script><!--"', pack: 'QUJD', tex: {} });
-  assert.ok(html.includes('<title>&#60;/title&#62;&#60;script&#62;$&#38;</title>') && html.includes('id="pack">QUJD<') && html.includes('<script>x = "\\x3c/script>\\x3c!--"</script>') && html.includes('id="b"') && html.includes('id="m"')); assert.ok(!/(src|href)="|https?:/.test(shell));
+  const shell = fs.readFileSync(new URL('../web/view.html', import.meta.url), 'utf8'), html = K.fillPage(shell, { title: '</title><script>$&', css: 'a{}', bar: '<i id="b"></i>', menus: '<i id="m"></i>', pack: 'QUJD', tex: {} });
+  assert.ok(html.includes('<title>&#60;/title&#62;&#60;script&#62;$&#38;</title>') && html.includes('id="pack">QUJD<') && html.includes('id="b"') && html.includes('id="m"')); assert.ok(!/(src|href)="|https?:/.test(shell));
   const index = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'); for (const id of ['frame', 'mwoods', 'skbox', 'sunbar', 'toast', 'mplinth', 'mwood', 'skset', 'mframe', 'mpng']) assert.ok(index.includes(`id="${id}"`), id);
 });
 test('pages of the Model and the Sketch: the looks of this computer, with the whole view', () => { for (const k of ['kca-plinth', 'kca-model-woods', 'kca-sketch', 'kca-sun']) assert.ok(K.LOOK.test(k), k); assert.ok(!K.LOOK.test('kca-model-frame')); });

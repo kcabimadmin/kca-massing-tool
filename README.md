@@ -26,7 +26,7 @@ Phase 0: the drawing test.
 | `js/pack.js`, `js/pageview.js`, `web/view.html` | Presentation as interactive pages: the Model and the Sketch, each in one HTML file that carries the tool's own code |
 | `js/looks.js` | The Materials and Style menus and the frame of Export PNG, for the tool and for those pages |
 | `sw.js` | offline copy; add new files to its list |
-| `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js`; `three.web.js` is the part of it that `web/page.html` uses, bundled with `esbuild --bundle --minify --format=iife --global-name=THREE`; `three.all.js` is all of `three.module.js`, bundled the same way from `export * from './three.module.js'`, for `js/pack.js` (make both again when three.js is updated) |
+| `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js`; `three.web.js` is the part of it that `web/page.html` uses, bundled with `esbuild --bundle --minify --format=iife --global-name=THREE` |
 
 Run locally: `python -m http.server` in this folder, then open http://localhost:8000.
-Tests: `node test/run.mjs` (add DXF paths to read and time them).
+Tests: `node test/run.mjs` (add DXF paths to read and time them).

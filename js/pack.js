@@ -2,7 +2,7 @@
 // with the physical model and one with the pen drawing, to turn, change their graphics and take pictures of, with a double
 // click and no internet. They are not copies of the two views: the page carries the tool's own code (js/pageview.js and
 // all it imports), its menus and its styles, read when it is exported, so it always looks as the tool does. All of it goes
-// inside web/view.html.
+// compressed inside web/view.html, which unpacks it in the browser.
 import { groundOf } from './seat.js';
 
 export const VIEWS = { model: ['Model', 'the scheme as a physical model'], sketch: ['Sketch', 'the scheme as a pen drawing'] };
@@ -12,22 +12,21 @@ export const LOOK = /^kca-(plinth|model-(?!frame$)[a-z]+|sketch|sun)$/; // the s
 const FROM = /^((?:import|export)\b[^'"`;]*?\bfrom\s*|import\s*|\}\s*from\s*)(['"])(\.{1,2}\/[^'"]+)\2/gm; // what a file imports when it loads
 export const importsOf = text => [...text.matchAll(FROM)].map(m => m[3]);
 export const joinPath = (from, to) => { const p = from.split('/').slice(0, -1); for (const s of to.split('/')) if (s === '..') p.pop(); else if (s !== '.') p.push(s); return p.join('/'); };
-// A file and all it needs, as one plain script: window.kcaRun() runs it and gives what the file exports. It is written
-// in the page as it is, neither as modules nor compressed: what opens a file on a phone may only run what it finds there. Each file becomes a function that runs once, after the
+// A file and all it needs, as one plain script that leaves what the file exports in window.kca. Not as modules: the
+// browsers of some phones cannot load those from inside a page. Each file becomes a function that runs once, after the
 // ones it imports, so no two may import each other. get(path): the text of a file;
 // names(path): what it exports, from the browser itself, which has it loaded
-const THREE = 'lib/three.module.js', ALL = 'lib/three.all.js'; // three.js goes as one file, made smaller
 export async function gather(entry, get, names) {
-  const text = {}, has = {}, go = async p => { if (p in text) return; text[p] = ''; text[p] = (await get(p === THREE ? ALL : p)).replace(/\r\n/g, '\n'); if (p !== THREE) await Promise.all(importsOf(text[p]).map(q => go(joinPath(p, q)))); };
+  const text = {}, has = {}, go = async p => { if (p in text) return; text[p] = ''; text[p] = (await get(p)).replace(/\r\n/g, '\n'); await Promise.all(importsOf(text[p]).map(q => go(joinPath(p, q)))); };
   await go(entry);
-  await Promise.all(Object.keys(text).filter(p => p !== THREE).map(async p => { has[p] = await names(p); }));
+  await Promise.all(Object.keys(text).map(async p => { has[p] = await names(p); }));
   const order = [], open = new Set(), sort = p => {
     if (order.includes(p)) return;
     if (open.has(p)) throw new Error(`${p} is in a loop of imports`);
-    open.add(p); if (p !== THREE) for (const q of importsOf(text[p])) sort(joinPath(p, q)); order.push(p);
+    open.add(p); for (const q of importsOf(text[p])) sort(joinPath(p, q)); order.push(p);
   };
   sort(entry);
-  return { files: order, script: `window.kcaRun = () => {\nconst kcaFiles = {};\n${order.map(p => `kcaFiles['${p}'] = ${p === THREE ? `(() => {\n${text[p]}\nreturn { ...THREE };\n})()` : plain(p, text[p], has[p])};`).join('\n')}\nreturn kcaFiles['${entry}'];\n};` };
+  return { files: order, script: `(() => {\nconst kcaFiles = {};\n${order.map(p => `kcaFiles['${p}'] = ${plain(p, text[p], has[p])};`).join('\n')}\nwindow.kca = kcaFiles['${entry}'];\n})();` };
 }
 const NAMES = /^(import|export)\s*(\{[^}]*\}|\*\s*as\s+\w+)\s*(?:from\s*(['"])(\.{1,2}\/[^'"]+)\3)?\s*;?/gm; // import { a, b as c } from, import * as T from, export { a, b as c }, and the same from another file
 function plain(path, text, has) {
@@ -73,10 +72,9 @@ export function viewData(opt, { context = true, views = [], lines = [], step = 1
 }
 
 const safe = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-// The page as text. shell: web/view.html; css: its styles; bar, menus: the controls, as HTML; code: the script; pack: the option and the settings, compressed
-export const fillPage = (shell, { title, css, bar, menus, code, pack, tex }) => shell.replace('<!--TITLE-->', () => safe(title)).replace('/*CSS*/', () => css).replace('<!--BAR-->', () => bar).replace('<!--MENUS-->', () => menus)
-  .replace('/*TEX*/null', () => JSON.stringify(tex)).replace('/*PACK*/', () => pack)
-  .replace('/*CODE*/', () => code.replace(/<(?=\/script|!--)/gi, '\\x3c')); // these would end the script
+// The page as text. shell: web/view.html; css: its styles; bar, menus: the controls, as HTML; pack: all else, compressed
+export const fillPage = (shell, { title, css, bar, menus, pack, tex }) => shell.replace('<!--TITLE-->', () => safe(title)).replace('/*CSS*/', () => css).replace('<!--BAR-->', () => bar).replace('<!--MENUS-->', () => menus)
+  .replace('/*TEX*/null', () => JSON.stringify(tex)).replace('/*PACK*/', () => pack);
 
 // The two pages of an option: [{ kind, html }]. D: viewData(); sun: is Sun on now (for the sketch; a model always has it)
 export async function viewPages(D, sun) {
@@ -88,6 +86,6 @@ export async function viewPages(D, sun) {
   await Promise.all(WOODS.filter(w => w.file).map(async w => { tex[w.file] = b64(new Uint8Array(await (await load(w.file)).arrayBuffer())); }));
   const look = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (LOOK.test(k)) look[k] = localStorage.getItem(k); }
   return Promise.all(Object.keys(VIEWS).map(async kind => ({ kind, html: fillPage(shell, {
-    title: `${D.name} – ${VIEWS[kind][0]}`, css: `${app}\n${cube}`, bar: html(BAR), menus: html(MENUS), tex: kind === 'model' ? tex : {}, code: code.script,
-    pack: b64(await squeeze(JSON.stringify({ look, data: { ...D, kind, sun: sun || kind === 'model' } }))) }) })));
+    title: `${D.name} – ${VIEWS[kind][0]}`, css: `${app}\n${cube}`, bar: html(BAR), menus: html(MENUS), tex: kind === 'model' ? tex : {},
+    pack: b64(await squeeze(JSON.stringify({ code: code.script, look, data: { ...D, kind, sun: sun || kind === 'model' } }))) }) })));
 }
