@@ -9,7 +9,7 @@
 // minor, 0.6 to 0.7 moderate, below 0.6 major.
 // Plain functions at the top (the worker, vscw.js, and the tests use them); the page part below.
 import { buildBVH, makeOccluded, makeCrossings } from './sunpos.js';
-import { signedArea, bounds, dist } from './geom.js';
+import { signedArea, bounds, dist, nearestOnSeg } from './geom.js';
 import { signature } from './ctx.js';
 import { footOf } from './seat.js';
 
@@ -59,24 +59,48 @@ export function vscAll(bvh, pts, sky, onProgress) {
   }
   return out;
 }
-// Points on the facades of the context buildings that face the scheme, within reach metres of it.
-// ctx: [{ points, base, h }] (local coordinates); scheme: outlines of the proposal (local). Returns
+// Points on the facades of the context buildings that face the scheme, as BRE 209 (2022) picks the windows
+// to test: those with some part of the new building in front of them closer than 3 times its height above the
+// window. So a point at height z is kept where a tier of the scheme, with its top at height to, has a part in front
+// of the face (on its outer side) at a plan distance d < 3 × (to − z), measured to the nearest point of its sides,
+// not only of its corners. Each tier counts at its full height over its whole outline.
+// ctx: [{ points, base, h }]; scheme: [{ points, to }] (local coordinates, heights in the same frame). Returns
 // [{ c: [x, y, z], n: [nx, ny, 0], ci (context index), e (side), col (position along it) }]
-export function facadePoints(ctx, scheme, reach) {
-  const out = [], corners = scheme.flat(), sb = bounds(corners);
+export const RULE = 3;
+export function facadePoints(ctx, scheme) {
+  const tiers = scheme.map(t => ({ p: t.points, to: t.to, bb: bounds(t.points) })), top = Math.max(...tiers.map(t => t.to)), sb = bounds(scheme.flatMap(t => t.points));
+  const out = [];
+  // the plan distance from x (on a face looking along n) to the part of the outline p in front of it, or Infinity
+  const before = (x, n, p) => {
+    let best = Infinity;
+    p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length], sa = (a[0] - x[0]) * n[0] + (a[1] - x[1]) * n[1] - 0.5, sbb = (b[0] - x[0]) * n[0] + (b[1] - x[1]) * n[1] - 0.5;
+      if (sa <= 0 && sbb <= 0) return; // behind the face
+      let u = a, v = b;
+      if (sa <= 0) { const t = sa / (sa - sbb); u = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+      else if (sbb <= 0) { const t = sa / (sa - sbb); v = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+      best = Math.min(best, dist(x, nearestOnSeg(x, u, v)));
+    });
+    return best;
+  };
   ctx.forEach((b, ci) => {
-    const bb = bounds(b.points);
-    if (bb[0] > sb[2] + reach || bb[2] < sb[0] - reach || bb[1] > sb[3] + reach || bb[3] < sb[1] - reach) return;
+    const bb = bounds(b.points), reach = RULE * (top - b.base - SILL); // no point of this building can be kept beyond it
+    if (reach <= 0 || bb[0] > sb[2] + reach || bb[2] < sb[0] - reach || bb[1] > sb[3] + reach || bb[3] < sb[1] - reach) return;
     const p = signedArea(b.points) < 0 ? [...b.points].reverse() : b.points; // anticlockwise: the outside is on the right
     p.forEach((a, e) => {
       const q = p[(e + 1) % p.length], len = dist(a, q);
       if (len < 1) return;
-      const n = [(q[1] - a[1]) / len, -(q[0] - a[0]) / len], m = [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2];
-      if (!corners.some(s => { const dx = s[0] - m[0], dy = s[1] - m[1]; return dx * n[0] + dy * n[1] > 0.5 && Math.hypot(dx, dy) <= reach; })) return; // looks away from the scheme, or too far
-      const k = Math.max(1, Math.round(len / STEP));
+      const n = [(q[1] - a[1]) / len, -(q[0] - a[0]) / len], k = Math.max(1, Math.round(len / STEP));
       for (let j = 0; j < k; j++) {
-        const t = (j + 0.5) / k, x = a[0] + (q[0] - a[0]) * t, y = a[1] + (q[1] - a[1]) * t;
-        for (let z = b.base + SILL; z < b.base + b.h - 0.5; z += STOREY) out.push({ c: [x, y, z], n: [n[0], n[1], 0], ci, e, col: j });
+        const t = (j + 0.5) / k, x = [a[0] + (q[0] - a[0]) * t, a[1] + (q[1] - a[1]) * t];
+        let zmax = -Infinity; // the highest window that still has to be tested here
+        for (const s of tiers) {
+          const r = RULE * (s.to - b.base - SILL);
+          if (r <= 0 || x[0] < s.bb[0] - r || x[0] > s.bb[2] + r || x[1] < s.bb[1] - r || x[1] > s.bb[3] + r) continue;
+          const d = before(x, n, s.p);
+          if (d < Infinity) zmax = Math.max(zmax, s.to - d / RULE);
+        }
+        for (let z = b.base + SILL; z < b.base + b.h - 0.5 && z < zmax; z += STOREY) out.push({ c: [x[0], x[1], z], n: [n[0], n[1], 0], ci, e, col: j });
       }
     });
   });
@@ -133,15 +157,15 @@ export function makeVsc(view, opts) {
       const solids = [];
       for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const q = bounds(t.outline.points), l = lv.get(t.id); top = Math.max(top, l.to - b.base + (b.foot || 0)); bb = bb ? [Math.min(bb[0], q[0]), Math.min(bb[1], q[1]), Math.max(bb[2], q[2]), Math.max(bb[3], q[3])] : q; } }
       const org = [Math.round((bb[0] + bb[2]) / 2), Math.round((bb[1] + bb[3]) / 2)], loc = p => [p[0] - org[0], p[1] - org[1]];
-      const reach = Math.max(30, 2.2 * top); // the 25° line from a window reaches h / tan 25° ≈ 2.1 h
+      const reach = RULE * top; // the farthest a facade can be and still be tested (BRE: 3 times the height)
       say('Setting the points on the neighbours…'); await new Promise(r => setTimeout(r, 30));
       for (const b of o.buildings) { const lv = opts.levels(b); for (const t of b.tiers) { const l = lv.get(t.id), g = opts.solid(t, { from: l.foot, to: l.to }, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += l.foot; solids.push(p); } }
       const near = ctx.filter(c => { const q = bounds(c.points); return q[0] < bb[2] + reach + 200 && q[2] > bb[0] - reach - 200 && q[1] < bb[3] + reach + 200 && q[3] > bb[1] - reach - 200; }); // what can block the sky of a point
       const others = near.map(c => { const z = footOf(c), g = opts.prism(c.points, z, c.base + c.h, org), p = Float32Array.from(g.getAttribute('position').array); g.dispose(); for (let i = 2; i < p.length; i += 3) p[i] += z; return p; });
       const join = list => { let n = 0; for (const t of list) n += t.length; const a = new Float32Array(n); let k = 0; for (const t of list) { a.set(t, k); k += t.length; } return a; };
-      const scheme = o.buildings.flatMap(b => b.tiers.map(t => t.outline.points.map(loc)));
-      let list = facadePoints(near.map(c => ({ points: c.points.map(loc), base: c.base, h: c.h })), scheme, reach);
-      if (!list.length) throw new Error(`No neighbouring facade faces the scheme within ${nf(reach)} m.`);
+      const scheme = o.buildings.flatMap(b => { const lv = opts.levels(b); return b.tiers.map(t => ({ points: t.outline.points.map(loc), to: lv.get(t.id).to })); });
+      let list = facadePoints(near.map(c => ({ points: c.points.map(loc), base: c.base, h: c.h })), scheme);
+      if (!list.length) throw new Error('No neighbouring facade faces the scheme within 3 times its height above the windows.');
       if (list.length > MAXPTS) throw new Error(`${nf(list.length)} points are too many: fewer context buildings near the scheme, please.`);
       const before0 = buildBVH(join(others)), pts0 = toPts(list), inside = covered(before0, pts0);
       list = list.filter((_, i) => !inside[i]);
@@ -179,7 +203,7 @@ export function makeVsc(view, opts) {
     tog.onclick = () => { shown = !shown; results(); view.setBuildings(view.buildings, view.rules); };
     clr.onclick = () => { res = null; mesh = null; pick = null; results(); view.setBuildings(view.buildings, view.rules); };
     out.replaceChildren(
-      el('p', { className: 'note' }, old ? el('b', { className: 'warnt', textContent: 'Out of date: the option changed after this calculation. ' }) : '', `${nf(L.length)} points on ${nf(by.size)} neighbours within ${nf(res.reach)} m · ${nf(res.secs, 1)} s`),
+      el('p', { className: 'note' }, old ? el('b', { className: 'warnt', textContent: 'Out of date: the option changed after this calculation. ' }) : '', `${nf(L.length)} points on ${nf(by.size)} neighbours: facades with the scheme in front closer than 3 times its height above the window (up to ${nf(res.reach)} m) · ${nf(res.secs, 1)} s`),
       bar, legend,
       ...(rows.length ? [el('table', { id: 'vtab' }, ...rows)] : [el('p', { className: 'note okt', textContent: 'Every point meets BRE: 27 % or more, or at least 0.8 of before.' })]),
       el('p', { className: 'hbtns' }, tog, clr),

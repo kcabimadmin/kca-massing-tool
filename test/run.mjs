@@ -556,11 +556,17 @@ test('neighbour daylight: VSC on the facades of the context buildings', () => {
   assert.equal(VS.band(28, 39), 0); assert.equal(VS.band(32, 39.6), 0); assert.equal(VS.band(20, 26), 1); assert.equal(VS.band(16, 25), 2); assert.equal(VS.band(10, 30), 3);
   // points: only the sides of a neighbour that look at the scheme, every 3 m, the middle of each storey
   const ctx = [{ points: [[0, 0], [12, 0], [12, 6], [0, 6]], base: 0, h: 9 }, { points: [[0, 500], [10, 500], [10, 510], [0, 510]], base: 0, h: 9 }];
-  const pts = VS.facadePoints(ctx, [[[0, 20], [12, 20], [12, 30], [0, 30]]], 40);
+  const pts = VS.facadePoints(ctx, [{ points: [[0, 20], [12, 20], [12, 30], [0, 30]], to: 15 }]);
   assert.ok(pts.length && pts.every(p => p.ci === 0)); // the far one is out of reach
-  assert.ok(pts.filter(p => p.n[1] > 0.9).length === 4 * 3); // the north side: 12 m in 4 columns, 3 storeys (1.5, 4.5, 7.5 m)
+  assert.ok(pts.filter(p => p.n[1] > 0.9).length === 4 * 3); // the north side, 14 m away: 12 m in 4 columns, 3 storeys (1.5, 4.5, 7.5 m: all under 15 - 14 / 3)
   assert.ok(!pts.some(p => p.n[1] < -0.9)); // the south side looks away
   assert.deepEqual([...new Set(pts.map(p => p.c[2]))].sort((a, b) => a - b), [1.5, 4.5, 7.5]);
+  // 3 times the height above the window: a 7 m scheme 14 m away takes the windows below 7 - 14 / 3 = 2.33 m only
+  assert.deepEqual([...new Set(VS.facadePoints(ctx, [{ points: [[0, 20], [12, 20], [12, 30], [0, 30]], to: 7 }]).map(p => p.c[2]))], [1.5]);
+  // measured to the sides, not the corners: a long slab whose corners are far off still counts
+  const slab = VS.facadePoints(ctx, [{ points: [[-100, 12], [112, 12], [112, 20], [-100, 20]], to: 10 }]);
+  assert.ok(slab.filter(p => p.n[1] > 0.9).length === 4 * 3); // 6 m away: 10 - 6 / 3 = 8 m, so 1.5, 4.5 and 7.5
+  assert.equal(VS.facadePoints(ctx, [{ points: [[-100, 40], [-80, 40], [-80, 60], [-100, 60]], to: 10 }]).length, 0); // more than 30 m away
   const inner = VS.covered(SP.buildBVH(box(5, 5, 15, 15, 0, 10)), Float32Array.from([10, 10, 2, 1, 0, 0, 30, 10, 2, 1, 0, 0]));
   assert.deepEqual([...inner], [1, 0]); // a point inside another building is left out
 });
