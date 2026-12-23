@@ -1,5 +1,5 @@
-// Presentation (Max, 22/12/2026): the option as a PDF of A3 pages, after an earlier KCA review: cover, uses and
-// heights, heights in 3D, ground floor uses, a page for each saved 3D view, areas by building and the shadow study.
+// Presentation (Max, 22/12/2026): the option as a PDF of A3 pages, after an earlier KCA review: cover, uses
+// in 3D, heights in 3D, ground floor uses, a page for each saved 3D view, areas by building and the shadow study.
 // The team ticks the pages. Plans, tables and text are vectors; the 3D is a picture, drawn by Sketch view (skview.js),
 // Model view (mview.js) or the normal 3D. What is picked is kept in the option as opt.pres; the project name, client
 // and job number are those of the sheet (opt.project). All made in the browser. Paper lengths in millimetres, y down.
@@ -21,7 +21,7 @@ const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
 export const STYLES = { sketch: 'Sketch', model: 'Model', plain: 'Colours by use' };
 export const HOME = ''; // the view with no name: Home, or the whole scheme from the front left corner
 export const PAGES = [
-  ['uses', 'Uses and heights', 'plan with the storeys, the uses and the key figures'],
+  ['uses', 'Uses', '3D with the main use as glass, so the uses inside show, and the key figures'],
   ['heights', 'Building heights', '3D coloured by number of storeys'],
   ['ground', 'Ground floor uses', 'plan and areas of L00'],
   ['views', '3D views', 'one page for each view ticked below'],
@@ -29,6 +29,9 @@ export const PAGES = [
   ['shadows', 'Shadow study', '21 March, 21 June and 21 December at 09:00, 12:00 and 15:00'],
 ];
 const SCALES = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 12500, 15000, 20000, 25000]; // more than the sheet's, to fill the page
+const GLASS = 0.42; // how much the main use colours what is behind it on the Uses page
+const mix = (a, b, k) => `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`; // two colours, k of the second
+const pale = c => mix(c, '#ffffff', 0.3); // the glass itself: light, so the colours under it keep their hue
 const PIXELS = { sketch: 4400, plain: 4096, model: 3300 }; // on the long side of a picture: 200 to 280 per inch
 const SHOTS = 'kca-pres-pictures';
 
@@ -157,16 +160,27 @@ export function makePres(ctx) {
   // ---------- pictures ----------
   const jpeg = async c => { const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92)); if (!b) throw new Error('the picture is too large for this browser'); return { data: new Uint8Array(await b.arrayBuffer()), w: c.width, h: c.height }; };
   // The normal 3D, on a canvas: the view's own scene drawn larger
-  function plain(w, h, tint) {
-    const { r, scene } = view, bg = scene.background, m = Math.min(1, r.capabilities.maxTextureSize / Math.max(w, h)), c = el('canvas', { width: Math.round(w * m), height: Math.round(h * m) });
+  // clear: a use (the main one) drawn as glass, so that the other uses inside and under it show. Two pictures are laid one over
+  // the other, without its volumes and with them, so only the nearest glass is seen: several would mix the colours.
+  function plain(w, h, tint, clear) {
+    const { r, scene } = view, bg = scene.background, m = Math.min(1, r.capabilities.maxTextureSize / Math.max(w, h)), c = el('canvas', { width: Math.round(w * m), height: Math.round(h * m) }), g = c.getContext('2d');
     view.tint = tint; scene.background = new T.Color('#ffffff');
     try {
       view.build3d(); view.syncDrape(); view.masses.visible = true;
       r.setPixelRatio(1); r.setSize(c.width, c.height, false);
       view.aimSun(); view.crop?.clip(); if (view.crop) view.crop.frame.visible = false; // the cut faces of a saved section box, without its blue lines
-      r.render(scene, view.cam);
-      c.getContext('2d').drawImage(r.domElement, 0, 0); // at once: the browser clears it afterwards
-    } finally { scene.background = bg; delete view.tint; }
+      const take = () => { r.render(scene, view.cam); g.drawImage(r.domElement, 0, 0); }; // drawn at once: the browser clears it afterwards
+      if (clear) {
+        const main = new Set(opt().buildings.flatMap(b => b.tiers.filter(t => t.use === clear).map(t => t.id))), all = view.masses.children;
+        for (const o of all) if (o.userData.edges) { o.material.color.set(INK); o.material.opacity = 0.7; }
+        const own = all.filter(o => main.has(o.userData.tier || o.userData.edges));
+        for (const o of own) o.visible = false;
+        take();
+        for (const o of own) { o.visible = true; if (o.isMesh) o.material.color.set(pale(useOf(clear).colour)); }
+        g.globalAlpha = GLASS;
+      }
+      take();
+    } finally { g.globalAlpha = 1; scene.background = bg; delete view.tint; }
     return c;
   }
   // Points the camera at a view for a picture of w x h mm. wide: a saved view keeps all that is seen on this screen
@@ -202,7 +216,7 @@ export function makePres(ctx) {
   }
   // A plan in a frame, with its north arrow and scale bar. draw: what is drawn in place of the usual (names on the view)
   function planIn(g, P, [x, y, w, h], s, o = {}) {
-    const own = Object.keys(o.draw || {}), marks = () => (o.bare ? ctx.siteLine() : ctx.marks(P.notes && !own.length, !own.length && P.pages.views && viewRows(opt(), P).some(r => r.section && r.on)));
+    const own = Object.keys(o.draw || {}), marks = () => (o.bare ? ctx.siteLine() : ctx.marks(P.notes && !o.clean, !o.clean && P.pages.views && viewRows(opt(), P).some(r => r.section && r.on)));
     g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.beginPath();
     g.transform(1 / PX, 0, 0, 1 / PX, x, y);
     view.studySun = o.sun ?? null; Object.assign(view, o.draw);
@@ -220,6 +234,32 @@ export function makePres(ctx) {
     g.beginPath(); g.moveTo(cx + nx * r * 0.85, cy + ny * r * 0.85); g.lineTo(cx - ny * r * 0.3, cy + nx * r * 0.3); g.lineTo(cx - nx * r * 0.6, cy - ny * r * 0.6); g.lineTo(cx + ny * r * 0.3, cy - nx * r * 0.3); g.closePath(); g.fillStyle = INK; g.fill();
     write(g, 'N', cx + nx * (r + 2.4), cy + ny * (r + 2.4) + 0.9, 2.6, { align: 'center', bold: true });
   }
+  // A volume in plan with the uses of one of its storeys, over whatever is under it. (The plan on the screen shows the ground floor.)
+  function paint(t, storey, strength, line) {
+    const c = view.g, fill = (colour, k) => { c.fillStyle = '#fff'; c.globalAlpha = 1; c.fill('evenodd'); c.fillStyle = colour; c.globalAlpha = k; c.fill('evenodd'); c.globalAlpha = 1; };
+    view.trace(t.outline.points, true); view.holes(t); fill(useOf(t.use).colour, strength);
+    for (const { use, pieces } of view.zones(t, storey)?.parts || []) for (const q of pieces) { view.trace(q, true); fill(useOf(use).colour, strength); }
+    view.trace(t.outline.points, true); view.holes(t); c.strokeStyle = line; c.lineWidth = 1; c.stroke();
+  }
+  // Text over a picture just made, by its camera
+  function over(g, fr, draw) {
+    g.save(); g.beginPath(); g.rect(...fr); g.clip(); g.beginPath(); g.transform(1 / PX, 0, 0, 1 / PX, fr[0], fr[1]);
+    const was = view.g; view.g = g; try { draw(); } finally { view.g = was; }
+    g.restore();
+  }
+  function names3d() { // the name of each building over its highest volume; one that would fall on another goes above it
+    const o = view.o, put = [];
+    view.cam.updateMatrixWorld();
+    const all = opt().buildings.map(b => {
+      const lv = tierLevels(b, opt().project.rules), t = b.tiers.reduce((m, q) => (lv.get(q.id).to > lv.get(m.id).to ? q : m)), q = view.place(b, t), v = new T.Vector3(q[0] - o[0], q[1] - o[1], lv.get(t.id).to).project(view.cam);
+      return { name: b.name, x: (v.x + 1) / 2 * view.w, y: (1 - v.y) / 2 * view.h - 10, w: b.name.length * 8 + 6 };
+    }).sort((a, b) => b.y - a.y);
+    for (const a of all) {
+      for (let hit; (hit = put.find(b => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < 14));) a.y = hit.y - 14.5;
+      put.push(a); view.text(a.name, a.x, a.y, { bold: true, size: 12 });
+    }
+  }
+  const fromAbove = b => { for (const t of b.tiers) paint(t, t.storeys - 1, 0.5, INK); }; // each volume with the uses of its top storey, the lower ones first
   const planPts = () => { const o = opt(); return [...o.buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)), ...(o.project.sites || []).flatMap(s => s.points)]; };
   const turnOf = P => { if (!P.main) return 0; let a = activeDir(opt().project).a % 180; if (a > 90) a -= 180; return a; };
   const head = (g, t, y) => { write(g, t, SIDE, y, 2.7, { bold: true, colour: GREY }); rule(g, SIDE, X1, y + 1.6); return y + 7; };
@@ -244,7 +284,7 @@ export function makePres(ctx) {
   function contents(P, shot) {
     const o = opt(), rules = o.project.rules, F = figures(o.buildings, rules), out = [], full = [X0, TOP, X1 - X0, END - TOP], left = [X0, TOP, SIDE - 8 - X0, END - TOP];
     const add = (title, f, n = 1) => out.push({ title, f, n });
-    const picture = async (g, name, v, style, [x, y, w, h], wide, tint) => { const j = await shot(name, v, style, w, h, wide, tint); g.image(j, x, y, w, h); };
+    const picture = async (g, name, v, style, [x, y, w, h], wide, tint, clear) => { const j = await shot(name, v, style, w, h, wide, tint, clear); g.image(j, x, y, w, h); };
 
     add('Cover', async () => {
       const g = new PdfPage(W, H), fr = [X0, 60, X1 - X0, 220], q = o.project, { v, saved } = lookOf(P.cover.view, fr[2] / fr[3]);
@@ -257,12 +297,14 @@ export function makePres(ctx) {
       write(g, 'KCA', X1, 290, 5, { align: 'right', bold: true });
       return [g];
     });
-    if (P.pages.uses) add('Uses and heights', (n, of) => {
-      const g = sheetOf(P, 'Uses and heights', n, of), s = fitPlan(planPts(), left[2], left[3], turnOf(P));
-      planIn(g, P, left, s);
-      let y = head(g, 'USES, GEA', TOP + 4);
-      for (const u of USES) if (F.byUse[u.id].gea > 0.5) y = pair(g, u.name, `${num(F.byUse[u.id].gea)} m²`, y, { dot: u.colour });
-      y = para(g, 'Numbers on the plan are storeys (st); + is a volume standing on the one below. Dashed lines inside a building part the uses of its ground floor.', SIDE, y + 1, 2.5, X1 - SIDE, { colour: GREY });
+    if (P.pages.uses) add('Uses', async (n, of) => {
+      const g = sheetOf(P, 'Uses', n, of, { foot: 'not to scale' }), v = aerial(corners(), left[2] / left[3], { az: front(), el: 0.6 });
+      const uses = USES.filter(u => F.byUse[u.id].gea > 0.5), main = uses.length > 1 ? uses.reduce((m, u) => (F.byUse[u.id].gea > F.byUse[m.id].gea ? u : m)) : null;
+      await picture(g, 'Uses', v, 'plain', left, 0, null, main?.id);
+      over(g, left, names3d);
+      let y = head(g, 'USES, GEA OF ALL STOREYS', TOP + 4);
+      for (const u of uses) y = pair(g, u.name, `${num(F.byUse[u.id].gea)} m²`, y, { dot: u === main ? mix('#ffffff', pale(u.colour), GLASS) : u.colour });
+      if (main) y = para(g, `${main.name}, the main use, is drawn as glass: the other uses show inside and under it, on the storeys they take.`, SIDE, y + 1, 2.5, X1 - SIDE, { colour: GREY });
       y = warn(g, keyFigures(g, y + 6, F));
       para(g, rates(), SIDE, y + 3, 2.5, X1 - SIDE, { colour: GREY });
       return [g];
@@ -270,9 +312,7 @@ export function makePres(ctx) {
     if (P.pages.heights) add('Building heights', async (n, of) => {
       const g = sheetOf(P, 'Building heights', n, of), v = aerial(corners(), left[2] / left[3], { kind: 'axo', az: front(), el: 0.72 });
       await picture(g, 'Heights', v, 'plain', left, 0, (b, t) => BANDS[bandOf(topStoreys(b).get(t.id))][2]);
-      g.save(); g.beginPath(); g.rect(...left); g.clip(); g.beginPath(); g.transform(1 / PX, 0, 0, 1 / PX, left[0], left[1]);
-      const was = view.g; view.g = g; try { view.labels3d(); } finally { view.g = was; } // the names and storeys as text, over the picture
-      g.restore();
+      over(g, left, () => view.labels3d());
       let y = head(g, 'STOREYS, SHARE OF GEA', TOP + 4);
       heightShares(o.buildings).forEach((q, i) => {
         swatch(g, SIDE, y, BANDS[i][2]); write(g, bandName(BANDS[i]), SIDE + 6, y, 3.1);
@@ -288,18 +328,11 @@ export function makePres(ctx) {
       para(g, `Each volume takes the colour of its top storey, counted from the ground. Heights are above the base of the building, with a ground floor of ${fh.ground} m and ${fh.typical} m for the rest unless a volume has its own. Axonometric, not to scale.`, SIDE, y + 3, 2.5, X1 - SIDE, { colour: GREY });
       return [g];
     });
-    if (P.pages.ground) add('Ground floor uses', (n, of) => {
-      const g = sheetOf(P, 'Ground floor uses', n, of), s = fitPlan(planPts(), left[2], left[3], turnOf(P)), G = groundFigures(o.buildings, rules), none = () => {};
-      const building = b => { // the ground floor in the full colour of its uses
-        const c = view.g;
-        for (const t of b.tiers) if (!t.on) {
-          c.globalAlpha = 1; view.trace(t.outline.points, true); view.holes(t); c.fillStyle = useOf(t.use).colour; c.fill('evenodd');
-          for (const { use, pieces } of view.zones(t, 0)?.parts || []) for (const q of pieces) { view.trace(q, true); c.fillStyle = useOf(use).colour; c.fill(); }
-          view.trace(t.outline.points, true); view.holes(t); c.strokeStyle = INK; c.lineWidth = 1; c.stroke();
-        }
-      };
+    if (P.pages.ground) add('Ground floor uses (L00)', (n, of) => {
+      const g = sheetOf(P, 'Ground floor uses (L00)', n, of), s = fitPlan(planPts(), left[2], left[3], turnOf(P)), G = groundFigures(o.buildings, rules), none = () => {};
+      const building = b => { for (const t of b.tiers) if (!t.on) paint(t, 0, 1, INK); };
       const names = b => { for (const t of b.tiers) if (!t.on && Math.max(...t.outline.points.map(q => q[0])) - Math.min(...t.outline.points.map(q => q[0])) > 26 / view.s) { view.text(b.name, ...view.toScreen(view.place({ tiers: [t] }, t)), { bold: true, size: 12 }); break; } };
-      planIn(g, P, left, s, { draw: { building, names, auras2d: none, gaps: none, clashes: none } });
+      planIn(g, P, left, s, { clean: true, draw: { building, names, auras2d: none, gaps: none, clashes: none } });
       let y = head(g, 'GROUND FLOOR (L00) BY USE, m²', TOP + 4);
       const c1 = X1 - 30, c2 = X1 - 15, line = (a, b, c, d, q = {}) => { write(g, a, SIDE + (q.dot ? 6 : 0), y, 3, { bold: q.bold, colour: q.colour, w: 40 }); write(g, b, c1, y, 3, { align: 'right', bold: q.bold, colour: q.colour }); write(g, c, c2, y, 3, { align: 'right', bold: q.bold, colour: q.colour }); write(g, d, X1, y, 3, { align: 'right', bold: q.bold, colour: q.colour }); if (q.dot) swatch(g, SIDE, y, q.dot); y += 5.4; };
       line('', 'GEA', 'GIA', 'NIA', { colour: GREY });
@@ -344,7 +377,7 @@ export function makePres(ctx) {
       const g = sheetOf(P, 'Shadow study', n, of), cw = (X1 - X0) / 3, ch = (END - TOP - 4) / 3, s = fitPlan(planPts(), cw - 4, ch - 9, turnOf(P), 1.45), none = () => {};
       [[3, 21, 'March'], [6, 21, 'June'], [12, 21, 'December']].forEach(([m, d, month], r) => [9, 12, 15].forEach((h, k) => {
         const q = ctx.sunAt(m, d, h), x = X0 + k * cw, y = TOP + r * ch, fr = [x + (k ? 2 : 0), y + 5, cw - (k === 1 ? 4 : 2), ch - 9];
-        planIn(g, P, fr, s, { sun: q.alt > 0 ? q.vec : null, bare: true, draw: { names: none, auras2d: none, gaps: none } });
+        planIn(g, P, fr, s, { sun: q.alt > 0 ? q.vec : null, bare: true, draw: { building: fromAbove, names: none, auras2d: none, gaps: none } });
         g.strokeStyle = INK; g.lineWidth = 0.2; g.strokeRect(...fr);
         write(g, `${d} ${month}, ${String(h).padStart(2, '0')}:00 ${q.zone}`, fr[0], y + 3.4, 3, { bold: true });
         write(g, q.alt > 0 ? `Sun ${Math.round(q.alt)}° high` : 'Sun down', fr[0] + fr[2], y + 3.4, 2.5, { align: 'right', colour: GREY });
@@ -367,12 +400,12 @@ export function makePres(ctx) {
       Object.assign(v, { sel: null, also: [], tier: null, whole: false, foot: null, footZ: 0, ghost: null, uses: null, turning: false, gripOn: null, pulling: false, over3d: null, mark: () => '', under: ctx.under, zlev: null, hot: -1, part: null });
       let done = 0, now = '';
       const tell = k => { if (stop) throw new Error('stop'); say(now, k); };
-      const list = [], shot = async (name, view3, style, w, h, wide3, tint) => {
+      const list = [], shot = async (name, view3, style, w, h, wide3, tint, clear) => {
         const L = PIXELS[style], pw = Math.round(w >= h ? L : L * w / h), ph = Math.round(w >= h ? L * h / w : L), s = P.sun || style === 'model' ? ctx.sunNow() : null;
         v.mode = '3d'; v.sunVec = s?.up ? s.vec : null; v.w = w * PX; v.h = h * PX;
         opt().project = { ...project, section: view3.section ?? undefined }; // the section box saved with the view, or none
         aim(view3, w, h, wide3);
-        const c = style === 'sketch' ? await ctx.sketch.picture(pw, ph) : style === 'model' ? await ctx.model.picture(pw, ph, k => tell((done + k * 0.9) / all)) : plain(pw, ph, tint);
+        const c = style === 'sketch' ? await ctx.sketch.picture(pw, ph) : style === 'model' ? await ctx.model.picture(pw, ph, k => tell((done + k * 0.9) / all)) : plain(pw, ph, tint, clear);
         const j = await jpeg(c);
         opt().project = project;
         shots.push({ name, data: j.data }); c.width = c.height = 0;

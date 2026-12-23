@@ -437,7 +437,7 @@ export class View {
           const zo = faded ? m.material.opacity : this.dim(z.use) && !sel ? 0.14 : 1; // a zone picked out stays solid in a faded volume
           const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0], bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
           if (sel) zm.material.emissive.set('#333333');
-          zm.position.z = l.floors[band.s0];
+          zm.position.z = l.floors[band.s0]; zm.userData = { zone: z.use };
           this.masses.add(zm);
         }
         const e = [];
@@ -447,7 +447,9 @@ export class View {
         for (const c of cs) { for (const z of zs) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.foot, q[0], q[1], l.to); }
         const eg = new T.BufferGeometry();
         eg.setAttribute('position', new T.Float32BufferAttribute(e, 3));
-        this.masses.add(m, new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : off ? '#6b7280' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : off ? 0.25 : 0.6 })));
+        const edges = new T.LineSegments(eg, new T.LineBasicMaterial({ color: this.hit.has(t.id) ? RED : sel ? '#111827' : off ? '#6b7280' : '#ffffff', transparent: true, opacity: this.hit.has(t.id) ? 1 : sel ? 0.9 : off ? 0.25 : 0.6 }));
+        edges.userData = { edges: t.id };
+        this.masses.add(m, edges);
       }
     }
     this.shade();
