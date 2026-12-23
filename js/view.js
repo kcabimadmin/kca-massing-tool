@@ -739,7 +739,7 @@ export class View {
       this.trace(p, true); this.holes(t);
       g.globalAlpha = sel ? 0.45 : off ? 0.07 : 0.3; g.fillStyle = col; g.fill('evenodd');
       g.globalAlpha = 1;
-      if (this.zones2d(t, sel)) { this.trace(p, true); this.holes(t); } // the zones leave their own path behind
+      if (this.zones2d(t, sel, b)) { this.trace(p, true); this.holes(t); } // the zones leave their own path behind
       g.strokeStyle = sel ? '#111827' : col; g.lineWidth = sel ? 2 : 1.5;
       if (off) g.globalAlpha = 0.3;
       if (this.hit.has(t.id)) { g.strokeStyle = RED; g.lineWidth = 3; g.globalAlpha = 1; }
@@ -769,7 +769,7 @@ export class View {
     }
     return out;
   }
-  zones2d(t, sel) {
+  zones2d(t, sel, b) {
     const z = this.zones(t), g = this.g;
     if (!z) return false;
     for (const { z: q, use, pieces } of z.parts) {
@@ -784,9 +784,35 @@ export class View {
       g.restore();
       const big = pieces.reduce((m, f) => (Math.abs(signedArea(f)) > Math.abs(signedArea(m)) ? f : m)), xs = big.map(v => this.toScreen(v)), cx = xs.reduce((s, v) => s + v[0], 0) / xs.length, cy = xs.reduce((s, v) => s + v[1], 0) / xs.length;
       const w = Math.max(...xs.map(v => v[0])) - Math.min(...xs.map(v => v[0])), h = Math.max(...xs.map(v => v[1])) - Math.min(...xs.map(v => v[1]));
-      if (w > 60 && h > 16) this.text(useOf(use).name.split(' ')[0], cx, cy, { size: 11, colour: '#374151' });
+      if (w > 60 && h > 16) { const s = useOf(use).name.split(' ')[0], at = this.useSpot(s, xs, cx, cy, b, t); if (at) this.text(s, ...at, { size: 11, colour: '#374151' }); }
     }
     return true;
+  }
+  // Where the name of a zone's use goes, on screen: in the middle of its piece xs, or the nearest place in it clear of the
+  // building's name and storeys (names), so the two never sit on each other. null: no room, the colour has to say it
+  useSpot(s, xs, cx, cy, b, t) {
+    const g = this.g; g.font = '400 11px "Segoe UI", system-ui, sans-serif';
+    const hw = g.measureText(s).width / 2 + 2, hh = 7, box = b && this.nameBox(b, t);
+    const fits = (x, y) => [[x - hw, y - hh], [x + hw, y - hh], [x + hw, y + hh], [x - hw, y + hh]].every(q => inside(q, xs))
+      && (!box || x + hw < box[0] || x - hw > box[2] || y + hh < box[1] || y - hh > box[3]);
+    if (fits(cx, cy)) return [cx, cy];
+    let best = null;
+    for (let dy = -60; dy <= 60; dy += 4) for (let dx = -90; dx <= 90; dx += 6) {
+      const x = cx + dx, y = cy + dy, d = dx * dx + 2 * dy * dy;
+      if ((!best || d < best.d) && fits(x, y)) best = { d, p: [x, y] };
+    }
+    return best?.p ?? null;
+  }
+  // The box of a volume's name and storeys on screen, [x0, y0, x1, y1], as names() writes them; null when it writes none
+  nameBox(b, t) {
+    const xs = t.outline.points.map(q => q[0]);
+    if ((Math.max(...xs) - Math.min(...xs)) * this.s < 26) return null;
+    const [x, y] = this.toScreen(this.place(b, t)), g = this.g;
+    g.font = '600 13px "Segoe UI", system-ui, sans-serif';
+    const n = g.measureText(this.mark(t) + b.name).width, lv = this.planStorey(t);
+    g.font = '400 12px "Segoe UI", system-ui, sans-serif';
+    const w = Math.max(n, g.measureText(t.on ? `${this.mark(t)}+${t.storeys} st` : `${t.storeys} st${lv ? ` · zones at L${String(lv).padStart(2, '0')}` : ''}`).width) / 2 + 4;
+    return t.on ? [x - w, y - 9, x + w, y + 9] : [x - w, y - 17, x + w, y + 16];
   }
   names(b) { // with the handles of the selected volume, or of its selected ground floor zone
     const z = b.id === this.sel && this.zoneEdit?.();
