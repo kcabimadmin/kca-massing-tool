@@ -19,17 +19,23 @@ const $ = id => document.getElementById(id), STEPS = [0.25, 0.5, 1, 2, 5, 10];
 function showPng(blob, name, what) {
   const box = document.createElement('div'), img = new Image(), say = document.createElement('span'), b = document.createElement('button'), src = URL.createObjectURL(blob);
   box.id = 'shot'; img.src = src; img.alt = name; say.textContent = `Hold the picture to save it (${what}).`; b.textContent = 'Close'; box.append(img, say, b);
+  img.onerror = () => { say.textContent = 'The picture was made, but what you opened this page with cannot show it. Open the page in Safari or Chrome to save it.'; };
   b.onclick = () => { box.remove(); URL.revokeObjectURL(src); };
   $('toast').hidden = true; $('stage').append(box);
 }
 
-// D: what viewData() made, with kind and sun; files: the wood photographs, by their name in the tool
+// D: what viewData() made, with kind and sun; files: the wood photographs (blobs), by their name in the tool
 export function start(D, files) {
   // On a phone: no more pixels than it can hold (some screens have three to each one drawn), and a PNG its canvas can make
   const phone = matchMedia('(pointer: coarse)').matches;
   if (phone) { const k = Math.min(2, devicePixelRatio); Object.defineProperty(window, 'devicePixelRatio', { get: () => k, configurable: true }); }
   const opt = D.opt, p = opt.project, model = D.kind === 'model', shown = { terrain: true, buildings: true, trees: true, step: D.step };
-  T.DefaultLoadingManager.setURLModifier(u => files[u] || (u.startsWith('tex/') ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : u)); // the sketch carries no woods
+  // The wood photographs come inside the page, and are drawn on a canvas: some viewers let no picture load by its address
+  T.TextureLoader.prototype.load = function (name, done) {
+    const t = new T.Texture(), blob = files[name]; if (!blob) return t; // the sketch carries no woods
+    createImageBitmap(blob).then(b => { const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); t.image = c; t.needsUpdate = true; done?.(t); }).catch(console.error);
+    return t;
+  };
   $('hname').textContent = D.name; $('hproj').textContent = [p.name, p.job].filter(Boolean).join(' · '); $('hdate').textContent = D.date;
   let toasted = 0;
   const toast = (t, ms = 4000) => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toasted); toasted = setTimeout(() => { $('toast').hidden = true; }, ms); };
