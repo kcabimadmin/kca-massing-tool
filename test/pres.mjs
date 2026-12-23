@@ -46,6 +46,12 @@ test('plan: the largest scale at which it fits, also turned', () => {
   const a = Math.PI / 6, t = rect(0, 0, 280, 100).map(([x, y]) => [E + x * Math.cos(a) - y * Math.sin(a), N + x * Math.sin(a) + y * Math.cos(a)]);
   assert.equal(P.fitPlan(t, 290, 250, 30).scale, 1250);
 });
+test('table: each column as wide as its text, the room shared out; smaller text only when it does not fit', () => {
+  const t = P.columns([10, 20, 30], 90); assert.deepEqual(t.x, [24, 59, 104]); assert.equal(t.k, 1); // 15 between them, from 14 to the full width
+  assert.deepEqual(P.columns([10, 20], 392).x, [24, 66]); // never too far apart
+  assert.equal(P.columns([200, 20], 392).w[0], 80); // a very long name is cut
+  const n = P.columns([60, ...Array(20).fill(25)], 392); assert.ok(n.k < 1); assert.ok(Math.abs(n.x.at(-1) - 406) < 1e-9);
+});
 test('text: lines within a width', () => assert.deepEqual(P.wrap('aaa bbb ccc', 10, 40), ['aaa bbb', 'ccc']));
 {
   const jpg = { data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), w: 1, h: 1 }, a = new PdfPage(420, 297), b = new PdfPage(420, 297);

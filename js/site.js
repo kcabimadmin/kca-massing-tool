@@ -99,9 +99,12 @@ export function siteOf(b, sites) {
   }
   return best;
 }
-// The buildings of each site, in the order of the sites, and those in none: { per: [{ site, buildings }], none }
+// Buildings or sites in the order of their names, for lists and tables: B2 before B10. The option keeps its own order.
+const names = new Intl.Collator('en-GB', { numeric: true, sensitivity: 'base' });
+export const byName = (list, name = x => x.name) => [...list].sort((a, b) => names.compare(name(a), name(b)));
+// The buildings of each site, in the order of the sites' names, and those in none: { per: [{ site, buildings }], none }
 export function bySite(buildings, sites) {
-  const per = (sites || []).map(site => ({ site, buildings: [] })), none = [];
+  const per = byName(sites || []).map(site => ({ site, buildings: [] })), none = [];
   for (const b of buildings) { const s = siteOf(b, sites); (s ? per.find(x => x.site === s).buildings : none).push(b); }
   return { per, none };
 }
@@ -368,7 +371,7 @@ export function makeSite(ctx) {
     const btn = (t, title, f) => { const b = el('button', { textContent: t, title }); b.onclick = () => { b.blur(); f(); }; return b; };
     const addB = btn(all.length ? 'Add another site' : 'Add site boundary', 'Click a line of the underlay to follow it round, or click the corners', ctx.draw);
     if (!all.length) return ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'None yet. The red line of the site: take it from a line of the underlay, or draw it. A bid with several sites has one each.' }), el('p', {}, addB));
-    const rows = all.map(s => {
+    const rows = byName(all).map(s => {
       const dot = el('span', { className: 'dot' });
       dot.style.background = LINE;
       const name = el('input', { value: s.name, maxLength: 80, className: 'rn', title: 'Name' });

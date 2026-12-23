@@ -5,7 +5,7 @@
 // scheme, z from the option's 0. Asked for in the Presentation dialog (pres.js).
 import { figures, USES, useOf, topStoreys, storeysOf, heightOf, levelName, overlaps, rateRows } from './model.js';
 import { volumes, bases } from './exp.js';
-import { bySite } from './site.js';
+import { bySite, byName } from './site.js';
 import { groundOf, footOf } from './seat.js';
 import { meshAt, layLine } from './terr.js';
 import { sourcesOf } from './src.js';
@@ -35,7 +35,7 @@ export function tablesOf(opt, vols) {
 
   const byUse = q => used.map(u => (q.byUse[u.id].gea > 0.5 ? q.byUse[u.id].gea : null)), cols = [...used.map(u => [`${u.name} GEA (m²)${u.excluded ? ', not in the total' : ''}`, 0]), ['Total GEA (m²)', 0], ['Total GIA (m²)', 0], ['Total NIA (m²)', 0], ...homes];
   out.push({ title: 'Uses by building', cols: [['Building', null], ['Storeys', 0], ['Height (m)', 1], ...cols], rows: [
-    ...opt.buildings.map(b => { const q = figures([b], rules); return { k: 'row', m: at(v => v.bid === b.id), c: [b.name, storeysOf(b), heightOf(b, rules), ...byUse(q), ...of(q)] }; }),
+    ...byName(opt.buildings).map(b => { const q = figures([b], rules); return { k: 'row', m: at(v => v.bid === b.id), c: [b.name, storeysOf(b), heightOf(b, rules), ...byUse(q), ...of(q)] }; }),
     { k: 'tot', m: all, c: ['Total', null, null, ...byUse(F), ...of(F)] }] });
 
   const sites = opt.project.sites || [];

@@ -12,7 +12,7 @@ import { ShapeUtils, Vector2 } from '../lib/three.core.js';
 import { USES, useOf, tierLevels, zoneShape, zoneBands, levelName, courtsOf, figures } from './model.js';
 import { signedArea, area, innerPoint } from './geom.js';
 import { shapeOf } from './restrict.js';
-import { bySite } from './site.js';
+import { bySite, byName } from './site.js';
 import { groundOf } from './seat.js';
 
 export const FORMAT = 'kca-massing-revit';
@@ -204,7 +204,7 @@ export function csv(opt, vols = volumes(opt)) {
   const homes = r.homeSizes.map(m2 => `Homes at ${m2} m2`);
   const head = ['Building', 'Volume', 'Use', 'Part', 'Storeys', 'Base (m)', 'Top (m)', 'Footprint (m2)', 'GEA (m2)', 'GIA (m2)', 'NIA (m2)', ...homes];
   const part = { all: 'whole volume', gf: 'ground floor', up: 'storeys above the ground floor' };
-  const rows = vols.map(v => [v.building, v.id, useOf(v.use).name, part[v.level] || v.levels, v.storeys, f(v.z0, 2), f(v.z1, 2), f(v.area), f(v.gea), f(v.gia), f(v.nia), ...v.homes.map(h => f(h))]);
+  const rows = byName(vols, v => v.building).map(v => [v.building, v.id, useOf(v.use).name, part[v.level] || v.levels, v.storeys, f(v.z0, 2), f(v.z1, 2), f(v.area), f(v.gea), f(v.gia), f(v.nia), ...v.homes.map(h => f(h))]);
   const t = figures(opt.buildings, r);
   const total = ['Total (parking left out)', '', '', '', '', '', '', f(t.footprint), f(t.total.gea), f(t.total.gia), f(t.total.nia), ...t.homes.map(h => f(h.n))];
   const note = [`Option: ${opt.name}. Exported ${new Date().toLocaleString('en-GB')} from the KCA Massing Tool. Early-stage estimates: GIA and NIA are shares of GEA set in Settings.`];

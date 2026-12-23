@@ -424,6 +424,9 @@ test('several site boundaries: names, which site a building is in, outside all o
   const b1 = mk('B1', rect(E + 10, N + 10, 20, 20)), b2 = mk('B2', rect(E + 110, N + 5, 30, 20)), b3 = mk('B3', rect(E + 40, N + 10, 20, 10)), b4 = mk('B4', rect(E + 70, N, 10, 10));
   assert.equal(ST.siteOf(b1, sites), A); assert.equal(ST.siteOf(b2, sites), B); assert.equal(ST.siteOf(b3, sites), A); assert.equal(ST.siteOf(b4, sites), null);
   const g = ST.bySite([b1, b2, b3, b4], sites);
+  assert.deepEqual(ST.bySite([], [B, A]).per.map(x => x.site.name), ['Site A', 'Site B']); // tables go by name, whatever the order drawn
+  const mixed = ['B10', 'B05', 'b1', 'B2'].map(name => ({ name })); assert.deepEqual(ST.byName(mixed).map(x => x.name), ['b1', 'B2', 'B05', 'B10']); assert.equal(mixed[0].name, 'B10');
+  assert.deepEqual([...XP.csv({ ...M.newOption(), buildings: [b3, b1, b2] }).matchAll(/^(B\d),/gm)].map(x => x[1]), ['B1', 'B2', 'B3']);
   assert.deepEqual(g.per.map(x => x.buildings.map(q => q.id)), [['B1', 'B3'], ['B2']]); assert.deepEqual(g.none.map(q => q.id), ['B4']);
   const out = ST.outside([b1, b2, b3, b4], sites); // inside either site is fine
   assert.deepEqual(out.map(x => x.b.id), ['B3', 'B4']); near(out[0].area, 100, 1e-6); near(out[0].past, 10, 1e-6); near(out[1].area, 100, 1e-6); near(out[1].past, 20, 1e-6);

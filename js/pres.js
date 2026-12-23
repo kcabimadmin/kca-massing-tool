@@ -7,7 +7,7 @@ import * as T from '../lib/three.module.js';
 import { PdfPage, pdfFile, textWidth } from './pdf.js';
 import { barLength, write } from './sheet.js';
 import { figures, USES, useOf, activeDir, toRad, tierLevels, topStoreys, storeysOf, heightOf, netArea, zoneOn, overlaps, rateRows } from './model.js';
-import { bySite } from './site.js';
+import { bySite, byName } from './site.js';
 import { area } from './geom.js';
 import { zip } from './zip.js';
 import { webData, webPage } from './web.js';
@@ -96,6 +96,13 @@ export function wrap(s, size, w, bold = false) {
   const out = []; let line = '';
   for (const word of s.split(' ')) { const t = line ? `${line} ${word}` : word; if (line && textWidth(t, size, bold) > w) { out.push(line); line = word; } else line = t; }
   return line ? [...out, line] : out;
+}
+// The columns of a table, each as wide as its longest text and the spare room shared out between them: { k, x, w }.
+// need: the width of each, the first at most 80; x: where each one ends (the first starts at X0); k: how much smaller the text goes when they do not fit
+export function columns(need, room, least = 5, most = 22) {
+  const n = need.map((v, i) => (i ? v : Math.min(v, 80))), gaps = n.length - 1, sum = n.reduce((a, b) => a + b, 0), k = Math.min(1, (room - least * gaps) / sum);
+  const gap = Math.min(most, (room - sum * k) / gaps), w = n.map(v => v * k); let x = X0;
+  return { k, w, x: w.map((v, i) => (x += v + (i ? gap : 0))) };
 }
 const para = (g, s, x, y, size, w, o = {}) => { for (const l of wrap(s, size, w, o.bold)) { write(g, l, x, y, size, o); y += size * 1.4; } return y; };
 const rule = (g, x0, x1, y, w = 0.18, c = '#9ca3af') => { g.setLineDash([]); g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke(); };
@@ -365,26 +372,29 @@ export function makePres(ctx) {
     });
     if (P.pages.areas) {
       const uses = USES.filter(u => F.byUse[u.id].gea > 0.5), sites = o.project.sites || [], per = sites.length > 1 ? bySite(o.buildings, sites) : null;
-      const cols = [['Building', 34], ['Storeys', 18], ['Height, m', 19], ['Footprint, m²', 24], ...uses.map(u => [`${u.name}${u.excluded ? ', not in the total' : ''} GEA`, 0, u.colour]), ['Total GEA', 26], ['Total GIA', 26], ['Total NIA', 26], ...F.homes.map(h => [`Homes at ${nf.format(h.m2)} m²`, 21])];
-      const spare = Math.min(40, (X1 - X0 - cols.reduce((s, c) => s + c[1], 0)) / uses.length), xs = []; let x = X0; for (const c of cols) { x += c[1] || spare; xs.push(x); }
       const cells = (name, st, h, q) => [name, st, h, num(q.footprint), ...uses.map(u => (q.byUse[u.id].gea > 0.5 ? num(q.byUse[u.id].gea) : '–')), num(q.total.gea), num(q.total.gia), num(q.total.nia), ...q.homes.map(v => num(v.n))];
-      const list = o.buildings.map(b => ({ c: cells(b.name, String(storeysOf(b)), heightOf(b, rules).toFixed(1), figures([b], rules)) }));
+      const list = byName(o.buildings).map(b => ({ c: cells(b.name, String(storeysOf(b)), heightOf(b, rules).toFixed(1), figures([b], rules)) }));
       list.push({ c: cells('Total', '', '', F), bold: true });
       if (per) {
         for (const { site, buildings } of per.per) list.push({ c: cells(site.name, '', '', figures(buildings, rules)), top: site === per.per[0].site });
         if (per.none.length) list.push({ c: cells('In no site', '', '', figures(per.none, rules)) });
       }
+      // the headings take one line: what a group of columns shares, its unit too, is said once above it
+      const cols = [['Building'], ['Storeys'], ['Height, m'], ['Footprint, m²'], ...uses.map(u => [u.name, 'GEA by use, m²', u.colour]), ...['GEA', 'GIA', 'NIA'].map(t => [t, 'Total, m²']), ...F.homes.map(h => [`${nf.format(h.m2)} m²`, 'Homes at'])];
+      const HS = 2.7, CS = 2.9, need = cols.map(([t, , dot], i) => Math.max(textWidth(t, HS, true) + (dot ? 4 : 0), ...list.map(r => textWidth(r.c[i], CS, r.bold || !i)))), { k: fit, x: xs, w: ws } = columns(need, X1 - X0), x = xs.at(-1);
+      const groups = [...new Set(cols.map(c => c[1]).filter(Boolean))].map(t => { const a = cols.findIndex(c => c[1] === t), b = cols.findLastIndex(c => c[1] === t); return { t, a: Math.min(xs[a] - ws[a], xs[b] - textWidth(t, HS * fit, true)), b: xs[b] }; });
       const room = 37, parts = []; for (let i = 0; i < list.length; i += room) parts.push(list.slice(i, i + room));
       add('Areas by building', (n, of) => parts.map((part, k) => {
-        const g = sheetOf(P, `Areas by building${parts.length > 1 ? `, ${k + 1} of ${parts.length}` : ''}`, n + k, of), top = TOP + 3;
-        cols.forEach(([t, w, dot], i) => { const ls = wrap(t, 2.5, (w || spare) - 5).slice(0, 4); if (dot) swatch(g, xs[i] - 3, top + (4 - ls.length) * 3.4 + 0.4, dot, 3); ls.forEach((l, j) => write(g, l, i ? xs[i] : X0, top + (4 - ls.length + j) * 3.4 + 4, 2.5, { align: i ? 'right' : 'left', bold: true, colour: GREY })); });
+        const g = sheetOf(P, `Areas by building${parts.length > 1 ? `, ${k + 1} of ${parts.length}` : ''}`, n + k, of), top = TOP - 2;
+        for (const q of groups) { write(g, q.t, q.a, top + 9.5, HS * fit, { bold: true, colour: GREY }); rule(g, q.a, q.b, top + 11.2, 0.1, '#9ca3af'); }
+        cols.forEach(([t, , dot], i) => { const s = HS * fit; write(g, t, i ? xs[i] : X0, top + 15, s, { align: i ? 'right' : 'left', bold: true, colour: GREY }); if (dot) swatch(g, xs[i] - textWidth(t, s, true) - 4 * fit, top + 14.9, dot, 2.8 * fit); });
         let y = top + 19.5; rule(g, X0, x, y - 2, 0.3, INK); y += 3;
         for (const r of part) {
           if (r.bold || r.top) rule(g, X0, x, y - 3.7, 0.3, INK);
-          r.c.forEach((v, i) => write(g, v, i ? xs[i] : X0, y, 2.9, { align: i ? 'right' : 'left', bold: r.bold || !i, w: i ? undefined : 32 }));
+          r.c.forEach((v, i) => write(g, v, i ? xs[i] : X0, y, CS * fit, { align: i ? 'right' : 'left', bold: r.bold || !i, w: i ? undefined : ws[0] + 0.1 }));
           y += 5; if (!r.bold) rule(g, X0, x, y - 3.7, 0.1, '#d1d5db');
         }
-        if (k === parts.length - 1) { const m = overlaps(o.buildings).length; y = para(g, `${rateRows(rules).map(r => r.join(': ')).join('.  ')}.` + (per ? ' Each building counts in the site under most of its footprint.' : '') + (m ? ` ${m === 1 ? 'Two buildings overlap' : `${m} pairs of buildings overlap`}: that area is counted twice.` : ''), X0, y + 5, 3.1, X1 - X0, { colour: m ? RED : INK }); }
+        if (k === parts.length - 1) { const m = overlaps(o.buildings).length; y = para(g, `${rateRows(rules).map(r => r.join(': ')).join('.  ')}.` + (uses.some(u => u.excluded) ? ` ${uses.filter(u => u.excluded).map(u => u.name).join(', ')}: not in the totals.` : '') + (per ? ' Each building counts in the site under most of its footprint.' : '') + (m ? ` ${m === 1 ? 'Two buildings overlap' : `${m} pairs of buildings overlap`}: that area is counted twice.` : ''), X0, y + 5, 3.1, X1 - X0, { colour: m ? RED : INK }); }
         return g;
       }), parts.length);
     }

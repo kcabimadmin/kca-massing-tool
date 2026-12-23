@@ -8,6 +8,7 @@ import { near, signature } from './ctx.js';
 import { utcOffset, zoneName } from './geo.js';
 import { inside, bounds } from './geom.js';
 import { verdict } from './space.js';
+import { byName } from './site.js';
 import { tierLevels } from './model.js';
 import { meshAt } from './terr.js';
 import { onTerrain, groundOf, beneath, footOf } from './seat.js';
@@ -237,7 +238,7 @@ export function makeHours(view, opts) {
     const big = el('div', { className: 'homes' });
     if (res.site) big.append(el('div', { title: res.sites?.length > 1 ? 'Open ground inside the site boundaries, outside the buildings: all sites together' : 'Open ground inside the site boundary, outside the buildings' }, el('b', { textContent: `${nf(f.ground.pct)} %` }), `open space ≥ ${h}`, el('small', { className: f.ground.pct >= 50 ? 'okt' : 'warnt', textContent: f.ground.pct >= 50 ? ' at least half' : ' less than half' })));
     const perSite = res.sites?.length > 1 ? [el('table', { id: 'hsites', className: 'stbl', title: 'BRE 209: at least half of each open space should get 2 hours of sun on 21 March' }, el('tr', {}, ...['Site', `Open space ≥ ${h}`, ''].map(x => el('th', { textContent: x }))),
-      ...res.sites.map((n, i) => { const x = f.sites[i] || { a: 0, pct: 0 }; return el('tr', {}, el('td', { textContent: n }), el('td', { textContent: x.a ? `${nf(x.pct)} %` : '–' }), el('td', { className: x.pct >= 50 ? 'okt' : 'warnt', textContent: x.a ? (x.pct >= 50 ? 'at least half' : 'less than half') : 'no open ground' })); }))] : [];
+      ...byName(res.sites.map((name, i) => ({ name, i }))).map(({ name: n, i }) => { const x = f.sites[i] || { a: 0, pct: 0 }; return el('tr', {}, el('td', { textContent: n }), el('td', { textContent: x.a ? `${nf(x.pct)} %` : '–' }), el('td', { className: x.pct >= 50 ? 'okt' : 'warnt', textContent: x.a ? (x.pct >= 50 ? 'at least half' : 'less than half') : 'no open ground' })); }))] : [];
     big.append(el('div', {}, el('b', { textContent: `${nf(f.facades.pct)} %` }), `facades ≥ ${h}`), el('div', {}, el('b', { textContent: nf(f.facades.mean, 1) }), 'mean hours, facades'));
     const sp = res.spaces.length ? spaceFigures(res.cells, res.hours, res.before, res.spaces.map(q => q.poly), t) : [], bad = sp.filter(x => !verdict(x.pct, x.before).ok).length;
     const tog = el('button', { textContent: shown ? 'Hide colours' : 'Show colours', disabled: stale }), clr = el('button', { textContent: 'Clear' });

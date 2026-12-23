@@ -5,7 +5,7 @@ import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeKeep, idOf, setLook } from './keep.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
-import { makeSite, GAP, bySite } from './site.js';
+import { makeSite, GAP, bySite, byName } from './site.js';
 import { makeContext, readContext, onSites } from './ctx.js';
 import { makeSpaces } from './space.js';
 import { makeShade } from './shade.js';
@@ -506,7 +506,7 @@ function list() {
   const t = el('table', { className: sunH ? 'withsun' + (sunH.stale ? ' sunold' : '') : '' }, el('tr', {}, ...head.map(([x, tip]) => el('th', { textContent: x, title: tip || '' })),
     ...sunHead.map(([x, tip]) => el('th', { className: 'sunc', textContent: x, title: tip + (sunH.stale ? '. Out of date: the option changed after the calculation' : '') }))));
   document.querySelector('aside').classList.toggle('wide', !!sunH);
-  for (const b of opt.buildings) {
+  for (const b of byName(opt.buildings)) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
     const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: hit.get(b.id) })] : [])), el('td', { textContent: M.storeysOf(b) }),
       el('td', { textContent: num(b.tiers.reduce((s, q) => s + area(q.outline.points) * q.storeys, 0)) }),

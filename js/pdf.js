@@ -14,9 +14,10 @@ const W2 = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333
 // The characters outside ASCII that WinAnsi has and the tool writes; the rest of Latin-1 maps to itself
 const ANSI = { '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '…': 0x85, '€': 0x80, '−': 0x2d };
 const ansi = ch => { const c = ch.codePointAt(0); return c >= 32 && c < 127 ? c : ANSI[ch] ?? (c >= 0xa0 && c <= 0xff ? c : 63); }; // 63: ?
+const WIDE = { 0xb2: 333, 0xb3: 333, 0xb7: 278, 0xd7: 584, 0xf7: 584 }; // ² ³ · × ÷, which are not as wide as a letter
 export function textWidth(s, size, bold = false) { // in the units of size
   let w = 0;
-  for (const ch of s) { const c = ansi(ch); w += c >= 32 && c < 127 ? (bold ? W2 : W1)[c - 32] : 556; }
+  for (const ch of s) { const c = ansi(ch); w += c >= 32 && c < 127 ? (bold ? W2 : W1)[c - 32] : WIDE[c] ?? 556; }
   return w * size / 1000;
 }
 
