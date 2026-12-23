@@ -402,7 +402,7 @@ export function makePres(ctx) {
       const g = sheetOf(P, 'Shadow study', n, of), cw = (X1 - X0) / 3, ch = (END - TOP - 4) / 3, s = fitPlan(planPts(), cw - 4, ch - 9, turnOf(P), 1.45), none = () => {};
       [[3, 21, 'March'], [6, 21, 'June'], [12, 21, 'December']].forEach(([m, d, month], r) => [9, 12, 15].forEach((h, k) => {
         const q = ctx.sunAt(m, d, h), x = X0 + k * cw, y = TOP + r * ch, fr = [x + (k ? 2 : 0), y + 5, cw - (k === 1 ? 4 : 2), ch - 9];
-        planIn(g, P, fr, s, { sun: q.alt > 0 ? q.vec : null, bare: true, draw: { building: fromAbove, names: none, auras2d: none, gaps: none } });
+        planIn(g, P, fr, s, { sun: q.alt > 0 ? q.vec : null, bare: true, draw: { study: true, building: fromAbove, names: none, auras2d: none, gaps: none } });
         g.strokeStyle = INK; g.lineWidth = 0.2; g.strokeRect(...fr);
         write(g, `${d} ${month}, ${String(h).padStart(2, '0')}:00 ${q.zone}`, fr[0], y + 3.4, 3, { bold: true });
         write(g, q.alt > 0 ? `Sun ${Math.round(q.alt)}° high` : 'Sun down', fr[0] + fr[2], y + 3.4, 2.5, { align: 'right', colour: GREY });

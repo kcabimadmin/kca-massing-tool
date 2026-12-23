@@ -191,16 +191,17 @@ export function makeSite(ctx) {
     for (let x = Math.floor((x0 - d) / step) * step; x < x1; x += step) { g.moveTo(x, y0); g.lineTo(x + d, y1); }
     g.strokeStyle = colour; g.lineWidth = 1; g.stroke(); g.restore();
   }
-  // Under the buildings, in plan: the red lines, dash and dot as on a site plan, each named when there are several
+  // Under the buildings, in plan: the red lines, dash and dot as on a site plan, each named when there are several.
+  // On the small plans of a shadow study (view.study) the lines are thinner and have no names
   function under() {
     const all = list();
     if (!plan() || !all.length) return;
     const g = view.g;
     for (const s of all) {
       const on = s.id === sel;
-      path(s.points, true); g.strokeStyle = on ? ON : LINE; g.lineWidth = on ? 3 : 2.5; g.setLineDash([16, 4, 3, 4]); g.stroke(); g.setLineDash([]);
+      path(s.points, true); g.strokeStyle = on ? ON : LINE; g.lineWidth = on ? 3 : view.study ? 2 : 2.5; g.setLineDash([16, 4, 3, 4]); g.stroke(); g.setLineDash([]);
     }
-    if (all.length > 1) for (const s of all) {
+    if (all.length > 1 && !view.study) for (const s of all) {
       const b = bounds(s.points).map(v => v * view.px());
       if (b[2] - b[0] < 40 || b[3] - b[1] < 16) continue;
       const [x, y] = s.points.map(q => S(q)).reduce((m, q) => (q[1] < m[1] ? q : m)); // just under its top corner on screen, clear of the buildings in it

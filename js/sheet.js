@@ -390,8 +390,8 @@ export function makeSheet(ctx) {
       const sun = ctx.sunAt(m, d, h), bx = A[0] + k * cw, by = A[1] + r * ch, w = cw - 2 * L.k, hh = ch - cap - 2 * L.k; loc = sun.loc;
       page.save(); page.beginPath(); page.rect(bx, by + cap, w, hh); page.clip(); page.beginPath();
       page.transform(1 / PX, 0, 0, 1 / PX, bx, by + cap);
-      view.studySun = sun.alt > 0 ? sun.vec : null;
-      try { plan(page, { ...s, scale: cs, c }, { W: w, H: hh }); } finally { delete view.studySun; view.draw(); }
+      view.studySun = sun.alt > 0 ? sun.vec : null; view.study = true;
+      try { plan(page, { ...s, scale: cs, c }, { W: w, H: hh }); } finally { delete view.studySun; delete view.study; view.draw(); }
       page.restore();
       page.strokeStyle = INK; page.lineWidth = 0.25; page.strokeRect(bx, by + cap, w, hh);
       write(page, `${d} ${month}, ${String(h).padStart(2, '0')}:00 ${sun.zone}`, bx, by + cap - 1.4 * L.k, 3 * L.k, { bold: true });

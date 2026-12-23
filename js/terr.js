@@ -207,7 +207,7 @@ export function makeTerrain(ctx) {
       };
       if (px * show.step > 0.4) draw(cont.lines, 0.6, '#e2d6c3'); // once they are a few pixels apart
       draw(cont.major, 1, '#cdb89a'); // every fifth
-      labels();
+      if (!view.study) labels(); // too large for the small plans of a shadow study
     }
     if (show.tr && trees().length) {
       g.beginPath();
