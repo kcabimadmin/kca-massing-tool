@@ -185,7 +185,7 @@ export function makeTerrain(ctx) {
   }
 
   function refresh() {
-    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, src = sourcesOf(ctx.opt().project), seated = ctx.opt().project.seat !== false, k = JSON.stringify([!!t, n, nb, show, seated, ground(), src.map(q => q.key + q.from)]);
+    const t = terr(), n = trees().length, nb = (ctx.opt().project.context || []).length, src = sourcesOf(ctx.opt().project), seated = ctx.opt().project.seat !== false, k = JSON.stringify([!!t, n, nb, show, seated, ground(), src.map(q => q.key + q.from), trees().filter(q => q.src !== 'open').length]);
     if (k === panelKey) return;
     panelKey = k;
     if (!t && !n && !nb) return ctx.panel.replaceChildren();
@@ -217,7 +217,23 @@ export function makeTerrain(ctx) {
     // where each dataset comes from and how accurate it is (src.js)
     if (src.length) rows.push(el('details', { className: 'srcs' }, el('summary', { textContent: 'Sources and accuracy' }),
       ...src.map(q => el('p', { className: 'note' }, el('b', { textContent: `${q.what}: ` }), `${q.name}, ${q.by}${q.from ? ` (${q.from})` : ''}. ${q.acc}`))));
-    ctx.panel.replaceChildren(el('p', { className: 'note', textContent: 'Show:' }), ...rows);
+    // the Forma export the option holds, with buttons to take it off (all of it, or its buildings only)
+    const p0 = ctx.opt().project, fb = (p0.context || []).filter(c => c.src === 'forma').length, ft = trees().filter(q => q.src !== 'open').length, fi = p0.forma || {};
+    const top = [];
+    if (fb || t || ft) {
+      const when = fi.date ? `, imported ${fi.date.split('-').reverse().join('/')}` : '';
+      const off = (text, title, f, said) => { const b = el('button', { textContent: text, title }); b.onclick = () => { b.blur(); ctx.change(() => f(ctx.opt().project)); ctx.toast(said + ' Ctrl+Z brings it back.', 8000); }; return b; };
+      const all = off('Remove Forma import', 'Take off everything that came from this Forma export: its buildings, the terrain and its trees. Trees from Add trees, parcels and underlays stay', p => {
+        p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context;
+        delete p.terrain; delete p.forma;
+        if (p.trees) { p.trees = p.trees.filter(q => q.src === 'open'); if (!p.trees.length) delete p.trees; }
+        seatTrees(p); // the trees of Add trees, on the flat ground
+      }, 'Forma import removed: its buildings, the terrain and its trees. Our buildings stand on 0 again.');
+      const btns = [all];
+      if (fb && (t || ft)) btns.push(off('Remove buildings only', 'Take off the Forma buildings and keep the terrain and the trees', p => { p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context; }, 'Forma buildings removed; the terrain and the trees stay.'));
+      top.push(el('p', { className: 'note' }, el('b', { textContent: 'Forma: ' }), `${fi.file || 'imported before the file name was kept'}${when}` + ` (${[fb && `${f(fb)} buildings`, t && 'terrain', ft && `${f(ft)} trees`].filter(Boolean).join(', ')}).`), el('p', { className: 'hbtns' }, ...btns));
+    }
+    ctx.panel.replaceChildren(...top, el('p', { className: 'note', textContent: 'Show:' }), ...rows);
   }
   // for the underlay lines in 3D (view.syncDrape)
   const drapeAt = (e, n) => { const t = terr(), h = t && terrainAt(t, e, n); return h == null ? null : h - ground(); };
