@@ -60,7 +60,7 @@ export function makeSection(ctx) {
       const l = lv.get(t.id); if (!l) continue;
       const cs = courtsOf(t).map(c => c.points), whole = !cs.length || cleanCourts(t);
       for (const rings of whole ? [[t.outline.points, ...cs]] : solidPieces(t).map(p => [p])) out.push({ rings, z0: l.foot, z1: l.to, levels: l.floors, use: t.use, tier: t.id, off: 0 });
-      if (!t.on && t.groundZones?.length) for (const d of zoneBands(t)) if (d.zones.length) for (const z of view.zones(t, d.s0)?.parts || []) for (const p of z.pieces) out.push({ rings: [p], z0: l.floors[d.s0], z1: l.floors[d.s1], use: z.use, tier: t.id, off: 0.008 }); // a zone, just in front of its volume
+      if (!t.on && t.groundZones?.length) for (const d of zoneBands(t)) if (d.zones.length) for (const z of view.zones(t, d.s0)?.parts || []) for (const p of z.pieces) out.push({ rings: [p], z0: d.s0 ? l.floors[d.s0] : l.foot, z1: l.floors[d.s1], use: z.use, tier: t.id, off: 0.008 }); // a zone, just in front of its volume
     }
     return out;
   }

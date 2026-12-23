@@ -424,7 +424,8 @@ export class View {
         if (signedArea(p) < 0) p = p.reverse();
         const cs = courtsOf(t).map(z => z.points.map(q => [q[0] - this.o[0], q[1] - this.o[1]]));
         const g = View.solid(t, { from: l.foot, to: l.to }, this.o); // from down in the ground (seat.js)
-        const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: this.tint?.(b, t) ?? useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+        const zoned = !this.tint && !t.on && t.groundZones?.length > 0; // its zones are drawn over its faces, and the edges over both
+        const m = new T.Mesh(g, new T.MeshLambertMaterial({ color: this.tint?.(b, t) ?? useOf(t.use).colour, polygonOffset: true, polygonOffsetFactor: zoned ? 2 : 1, polygonOffsetUnits: zoned ? 4 : 1 }));
         if (sel) m.material.emissive.set(b.tiers.length > 1 && (t.id === this.tier || this.whole) && !this.also.length ? '#555555' : '#333333');
         if (this.foot && b.id === this.sel) { m.material.transparent = true; m.material.opacity = t.id === this.foot ? 0.3 : 0.45; m.material.depthWrite = false; } // the rest of the building fades too
         if (this.ghost?.has(t.id)) { m.material.transparent = true; m.material.opacity = 0.45; m.material.depthWrite = false; } // its lower corners have to be seen
@@ -432,16 +433,16 @@ export class View {
         if (off && !faded) { m.material.transparent = true; m.material.opacity = 0.14; m.material.depthWrite = false; }
         m.position.z = l.foot;
         m.userData = { id: b.id, tier: t.id };
-        if (!this.tint && !t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
-          const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1])));
+        if (zoned) for (const band of zoneBands(t)) if (band.zones.length) for (const z of this.zones(t, band.s0)?.parts || []) for (const q of z.pieces) { // each zone on its storeys, drawn over the faces of the volume
+          const s = new T.Shape(q.map(v => new T.Vector2(v[0] - this.o[0], v[1] - this.o[1]))), z0 = band.s0 ? l.floors[band.s0] : l.foot; // on the ground floor, down in the ground with it
           const zo = faded ? m.material.opacity : this.dim(z.use) && !sel ? 0.14 : 1; // a zone picked out stays solid in a faded volume
-          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0], bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
+          const zm = new T.Mesh(new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - z0, bevelEnabled: false }), new T.MeshLambertMaterial({ color: useOf(z.use).colour, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, transparent: zo < 1, opacity: zo, depthWrite: zo === 1 }));
           if (sel) zm.material.emissive.set('#333333');
-          zm.position.z = l.floors[band.s0]; zm.userData = { zone: z.use };
+          zm.position.z = z0; zm.userData = { zone: z.use };
           this.masses.add(zm);
         }
         const e = [];
-        const zs = l.foot < l.from ? [l.foot, ...l.floors] : l.floors;
+        const zs = l.from - l.foot > 1 ? [l.foot, ...l.floors] : [l.foot, ...l.floors.slice(1)]; // under 1 m, the ground floor runs down with no line at its level: it would look like a step
         for (const z of zs) p.forEach((q, i) => { const r = p[(i + 1) % p.length]; e.push(q[0], q[1], z, r[0], r[1], z); });
         for (const q of p) e.push(q[0], q[1], l.foot, q[0], q[1], l.to);
         for (const c of cs) { for (const z of zs) c.forEach((q, i) => { const r = c[(i + 1) % c.length]; e.push(q[0], q[1], z, r[0], r[1], z); }); for (const q of c) e.push(q[0], q[1], l.foot, q[0], q[1], l.to); }

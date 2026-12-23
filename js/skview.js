@@ -229,8 +229,8 @@ export function makeSketchView(ctx) {
         const garden = set.green && b.tiers.some(x => x.on === t.id); // the roof of a podium
         fill('solid', View.solid(t, { from: l.foot, to: l.to }, o), l.foot, n => (garden && n[2] > 0.7 ? ROOFGARDEN : wallColour(n, own)));
         if (set.colours && !t.on && t.groundZones?.length) for (const band of zoneBands(t)) if (band.zones.length) for (const z of view.zones(t, band.s0)?.parts || []) for (const q of z.pieces) {
-          const s = new T.Shape(q.map(v => new T.Vector2(...loc(v)))), ztint = tint(z.use);
-          fill('zone', new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - l.floors[band.s0] - 0.02, bevelEnabled: false }), l.floors[band.s0] + 0.01, n => wallColour(n, ztint));
+          const s = new T.Shape(q.map(v => new T.Vector2(...loc(v)))), ztint = tint(z.use), z0 = band.s0 ? l.floors[band.s0] : l.foot;
+          fill('zone', new T.ExtrudeGeometry(s, { depth: l.floors[band.s1] - z0 - 0.02, bevelEnabled: false }), z0 + 0.01, n => wallColour(n, ztint));
         }
         for (const ring of [t.outline.points, ...courtsOf(t).map(c => c.points)]) {
           const q = ring.map(loc);

@@ -63,6 +63,20 @@ const op = name => (...ms) => {
 const clip = { union: op('union'), intersection: op('intersection'), difference: op('difference') };
 const netOf = poly => area(poly[0]) - poly.slice(1).reduce((s, r) => s + area(r), 0);
 
+// The floor of a volume (solid) by use, with these zones on it, as a Map: the later zone wins where zones meet; the
+// rest keeps the volume's use
+function usesOf(t, zones, solid) {
+  if (!zones.length) return new Map([[t.use, solid]]);
+  const shapes = zones.map(z => mp(zoneShape(t, z))), byUse = new Map();
+  zones.forEach((z, k) => {
+    let p = clip.intersection(solid, shapes[k]);
+    if (k + 1 < zones.length && p.length) p = clip.difference(p, ...shapes.slice(k + 1));
+    if (p.length) byUse.set(z.use, byUse.has(z.use) ? clip.union(byUse.get(z.use), p) : p);
+  });
+  const rest = clip.difference(solid, ...shapes);
+  if (rest.length) byUse.set(t.use, byUse.has(t.use) ? clip.union(byUse.get(t.use), rest) : rest);
+  return byUse;
+}
 // ---------- volumes ----------
 // Each volume (tier) of each building, in the order drawn. A volume on the ground with use zones is cut into
 // runs of storeys with the same zones, each one piece per use (zones of the same use that touch are one piece).
@@ -97,15 +111,7 @@ export function volumes(opt) {
           add(s0 === 1 && top ? '-UP' : `-${levelName(s0)}`, t.use, s0 === 1 && top ? 'up' : 'part', solid, n, z0, !s0);
           continue;
         }
-        // by use: the later zone wins where zones meet; the rest keeps the volume's use
-        const shapes = zones.map(z => mp(zoneShape(t, z))), byUse = new Map();
-        zones.forEach((z, k) => {
-          let p = clip.intersection(solid, shapes[k]);
-          if (k + 1 < zones.length && p.length) p = clip.difference(p, ...shapes.slice(k + 1));
-          if (p.length) byUse.set(z.use, byUse.has(z.use) ? clip.union(byUse.get(z.use), p) : p);
-        });
-        const rest = clip.difference(solid, ...shapes);
-        if (rest.length) byUse.set(t.use, byUse.has(t.use) ? clip.union(byUse.get(t.use), rest) : rest);
+        const byUse = usesOf(t, zones, solid);
         let k = 0;
         for (const [use, p] of byUse) add(s0 ? `-${levelName(s0)}-${++k}` : `-GF${++k}`, use, !s0 && n === 1 ? 'gf' : 'part', p, n, z0, !s0);
       }
@@ -114,13 +120,14 @@ export function volumes(opt) {
   return out.map(v => ({ ...v, ...areasOf(v, rules) }));
 }
 // What runs down under a ground floor to the terrain (seat.js), as solids of their own, B01-A-BASE: not a storey, so
-// no areas, and not among the volumes. { id, building, use, z0, z1, polys }
+// no areas, and not among the volumes. One for each use of the ground floor over it (-BASE-1, -BASE-2...). { id, building, use, z0, z1, polys }
 export function bases(opt) {
   const out = [];
   for (const b of opt.buildings) if (b.foot > 0) b.tiers.forEach((t, i) => {
     if (t.on) return;
-    const parts = tidy(courtsOf(t).length ? clip.difference(mp(t.outline.points), ...courtsOf(t).map(c => mp(c.points))) : mp(t.outline.points));
-    parts.forEach((p, k) => out.push({ id: `${b.name}-${letter(i)}-BASE${parts.length > 1 ? `-${k + 1}` : ''}`, building: b.name, use: t.use, z0: b.base - b.foot, z1: b.base, polys: [p] }));
+    const solid = courtsOf(t).length ? clip.difference(mp(t.outline.points), ...courtsOf(t).map(c => mp(c.points))) : mp(t.outline.points);
+    const parts = [...usesOf(t, zoneBands(t)[0].zones, solid)].flatMap(([use, q]) => tidy(q).map(p => ({ use, p })));
+    parts.forEach(({ use, p }, k) => out.push({ id: `${b.name}-${letter(i)}-BASE${parts.length > 1 ? `-${k + 1}` : ''}`, building: b.name, use, z0: b.base - b.foot, z1: b.base, polys: [p] }));
   });
   return out;
 }

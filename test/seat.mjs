@@ -54,4 +54,9 @@ test('exports: volumes start at the ground floor, bases are apart and have no ar
   assert.match(X.dae(o, g), /name="B01-a-BASE"/); assert.match(X.ifc(o), /Base down to the terrain/); assert.equal(X.rhinoData(o, g).bases.length, 1);
   assert.doesNotMatch(X.csv(o), /BASE/); assert.match(X.readme(o, g, X.plan(o), ['rhino']), /not storeys/);
 });
+test('exports: under a ground floor with several uses, a base for each, in its use', () => {
+  const o = option(A), t = o.buildings[0].tiers[0]; t.groundZones = [{ id: 'z', type: 'drawn', points: rect(E + 50, N + 50, 8, 10), use: 'retail', from: 0, storeys: 1 }, { id: 'y', type: 'drawn', points: rect(E + 60, N + 50, 5, 10), use: 'community', from: 1, storeys: 1 }];
+  seatAll(o); const b = X.bases(o), a = u => b.filter(q => q.use === u).length;
+  assert.deepEqual(b.map(q => q.id), ['B01-a-BASE-1', 'B01-a-BASE-2']); assert.equal(a('retail'), 1); assert.equal(a('residential'), 1);
+});
 console.log(`${n} tests passed`);

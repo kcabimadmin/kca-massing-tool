@@ -167,14 +167,17 @@ function make3d() {
   const mats = new Map(), matOf = (c, faded) => { const k = c + faded; if (!mats.has(k)) mats.set(k, mat({ color: new T.Color().setStyle(c), ...(faded ? { transparent: true, opacity: 0.14, depthWrite: false } : {}) })); return mats.get(k); };
   const edge = new T.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.6 }), edgeOff = new T.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.09 }), floor = new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5 }), floorOff = new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.08 });
   const all = new T.Box3(), blocks = [];
+  // a ground floor that runs down less than 1 m to the ground has no line at its level: it would look like a step
+  const thin = (b, z) => D.bases.some(q => q.b === b && Math.abs(q.z1 - z) < 0.001 && q.z1 - q.z0 <= 1.001);
+  const outline = (g, z) => { const e = new T.EdgesGeometry(g, 20); if (z === null) return e; const a = e.getAttribute('position').array, l = []; for (let k = 0; k < a.length; k += 6) if (Math.abs(a[k + 2] - z) > 0.001 || Math.abs(a[k + 5] - z) > 0.001) l.push(...a.slice(k, k + 6)); e.setAttribute('position', new T.Float32BufferAttribute(l, 3)); return e; };
   V.forEach((v, i) => v.polys.forEach(p => {
     const mesh = new T.Mesh(solid(p, v.z0, v.z1)), l = [];
     mesh.userData.i = i; mesh.geometry.computeBoundingBox(); all.union(mesh.geometry.boundingBox);
     for (let s = 1, z = v.z0 + v.first; s < v.storeys; s++, z += v.typical) for (const r of p) r.forEach((a, k) => { const b = r[(k + 1) % r.length]; l.push(...a, z, ...b, z); });
-    const e = new T.LineSegments(new T.EdgesGeometry(mesh.geometry, 20), edge), f = lines(l, floor);
+    const e = new T.LineSegments(outline(mesh.geometry, thin(v.b, v.z0) ? v.z0 : null), edge), f = lines(l, floor);
     scene.add(mesh, e, f); blocks.push({ i, v, mesh, e, f });
   }));
-  const feet = D.bases.flatMap(b => b.polys.map(p => { const mesh = new T.Mesh(solid(p, b.z0, b.z1)); scene.add(mesh); return { b, mesh }; }));
+  const feet = D.bases.flatMap(b => b.polys.map(p => { const mesh = new T.Mesh(solid(p, b.z0, b.z1)), e = new T.LineSegments(outline(mesh.geometry, b.z1), edge); scene.add(mesh, e); return { b, mesh, e }; }));
   const c = all.getCenter(new T.Vector3()), size = all.getSize(new T.Vector3()), far = Math.max(size.length() / 2, 20);
 
   // context
@@ -251,7 +254,7 @@ function make3d() {
 
   function paint() {
     for (const b of blocks) { const on = !picked.size || picked.has(b.i); b.mesh.material = matOf(colour(b.v), !on); b.mesh.renderOrder = on ? 0 : 1; b.e.material = on ? edge : edgeOff; b.f.material = on ? floor : floorOff; }
-    for (const f of feet) f.mesh.material = matOf(colour(f.b), picked.size > 0);
+    for (const f of feet) { f.mesh.material = matOf(colour(f.b), picked.size > 0); f.e.material = picked.size ? edgeOff : edge; }
     draw();
   }
   let sized = '';
