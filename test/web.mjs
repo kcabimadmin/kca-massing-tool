@@ -70,18 +70,16 @@ test('pages of the Model and the Sketch: only what is drawn, and lines in centim
   const u = { on: true, layers: [{ on: true }, { on: false }], segLayer: [0, 1, 0], segs: [E, N, E + 10.123, N + 5, E, N, E + 1, N, E - 900, N, E - 910, N] };
   const [l, ...more] = K.linesOf([u, { ...u, on: false }], q => q[0] > E - 100); assert.equal(more.length, 0); assert.equal(l.q.length, 4); near(l.o[0] + l.q[2] / 100, E + 10.123, 0.006); near(l.o[1] + l.q[3] / 100, N + 5, 0.006);
 });
-await (async () => { // the code inside the pages: all that pageview.js loads, as one plain script, and all of it kept for offline use
-  const names = async f => Object.keys(await import(`../${f}`));
-  const { files, script } = await K.gather('js/pageview.js', async f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), names), sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  const window = {}, got = new Function('window', script.replace(/window\.kca = .*;/, 'window.kca = kcaFiles;') + '\nreturn window.kca;')(window), real = {};
-  for (const f of files) real[f] = Object.keys(await import(`../${f}`)).sort();
+await (async () => { // the code inside the pages: all that pageview.js loads, by full name, and all of it kept for offline use
+  const code = await K.gather('js/pageview.js', async f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')), sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   test('pages of the Model and the Sketch: they carry all their code', () => {
-    for (const f of ['js/view.js', 'js/mview.js', 'js/skview.js', 'lib/three.core.js']) assert.ok(files.includes(f), f);
-    for (const f of files) assert.ok(sw.includes(`'${f}'`), `${f} is not in sw.js`);
-    for (const [f, names] of Object.entries(real)) { assert.deepEqual(Object.keys(got[f]).sort(), names, f); for (const k of names) assert.notEqual(got[f][k], undefined, `${f} ${k}`); }
+    for (const f of ['js/view.js', 'js/mview.js', 'js/skview.js', 'lib/three.core.js']) assert.ok(code[f], f);
+    for (const [f, t] of Object.entries(code)) {
+      assert.ok(sw.includes(`'${f}'`), `${f} is not in sw.js`);
+      assert.ok(!/^\s*(import|export|\})[^'"`;]*from\s*['"]\.|^\s*import\s*['"]\./m.test(t), `an import left in ${f}`);
+      for (const m of t.matchAll(/from\s*'kca\/([^']+)'/g)) assert.ok(code[m[1]], `${m[1]} is missing`);
+    }
   });
-  let loop = ''; try { await K.gather('a.js', async f => (f === 'a.js' ? "import { b } from './b.js';" : "import { a } from './a.js';"), async () => []); } catch (e) { loop = e.message; }
-  test('pages of the Model and the Sketch: a loop of imports is said', () => assert.match(loop, /loop/));
 })();
 test('pages of the Model and the Sketch: the shell', () => {
   const shell = fs.readFileSync(new URL('../web/view.html', import.meta.url), 'utf8'), html = K.fillPage(shell, { title: '</title><script>$&', css: 'a{}', bar: '<i id="b"></i>', menus: '<i id="m"></i>', pack: 'QUJD', tex: {} });

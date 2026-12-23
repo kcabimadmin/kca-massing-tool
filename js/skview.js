@@ -383,7 +383,7 @@ export function makeSketchView(ctx) {
     try {
       const c = await picture(w, h, crop), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('the picture is too large for this browser');
-      await (ctx.save || savePng)(blob, pngName(ctx.opt().name, 'Sketch'), `${w} × ${h} px`, ctx.toast);
+      await savePng(blob, pngName(ctx.opt().name, 'Sketch'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
   }
 
