@@ -86,4 +86,5 @@ test('pages of the Model and the Sketch: the shell', () => {
   assert.ok(html.includes('<title>&#60;/title&#62;&#60;script&#62;$&#38;</title>') && html.includes('id="pack">QUJD<') && html.includes('id="b"') && html.includes('id="m"')); assert.ok(!/(src|href)="|https?:/.test(shell));
   const index = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'); for (const id of ['frame', 'mwoods', 'skbox', 'sunbar', 'toast', 'mplinth', 'mwood', 'skset', 'mframe', 'mpng']) assert.ok(index.includes(`id="${id}"`), id);
 });
+test('pages of the Model and the Sketch: the looks of this computer, with the whole view', () => { for (const k of ['kca-plinth', 'kca-model-woods', 'kca-sketch', 'kca-sun']) assert.ok(K.LOOK.test(k), k); assert.ok(!K.LOOK.test('kca-model-frame')); });
 console.log(`${n} tests passed`);

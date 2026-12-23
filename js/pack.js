@@ -7,7 +7,7 @@ import { groundOf } from './seat.js';
 
 export const VIEWS = { model: ['Model', 'the scheme as a physical model'], sketch: ['Sketch', 'the scheme as a pen drawing'] };
 const MENUS = ['frame', 'mwoods', 'skbox', 'sunbar', 'toast'], BAR = ['mplinth', 'mwood', 'skset', 'mframe', 'mpng']; // taken from index.html as they are
-const LOOK = /^kca-(plinth|model-[a-z]+|sketch|sun)$/; // the settings of the looks, as this computer has them
+export const LOOK = /^kca-(plinth|model-(?!frame$)[a-z]+|sketch|sun)$/; // the settings of the looks, as this computer has them; not the frame: the pages open with the whole view (Max, 23/12/2026)
 
 const FROM = /^((?:import|export)\b[^'"`;]*?\bfrom\s*|import\s*|\}\s*from\s*)(['"])(\.{1,2}\/[^'"]+)\2/gm; // what a file imports when it loads
 export const importsOf = text => [...text.matchAll(FROM)].map(m => m[3]);
