@@ -2,6 +2,7 @@ import { View, fmtMm, axesAt, hex, ARROW, setAxis } from './view.js';
 import * as M from './model.js';
 import { area, bounds, joinBounds, clean, dist, inside, innerPoint, within, overlap, moveSide, isSquare, squareSnap, boxTakes, outlineOk, pathOk, segDist, nearestOnSeg, setLength, unit, TOL } from './geom.js';
 import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
+import { makeKeep, idOf, setLook } from './keep.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
 import { makeSite, GAP, bySite } from './site.js';
@@ -218,7 +219,7 @@ function step(from, to) {
   stopDraw(); view.part = null;
   to.push(snapText()); opt = JSON.parse(from.pop());
   if (!find(sel)) sel = null;
-  refresh();
+  matchUnders(); refresh();
 }
 function remember() {
   try { localStorage.setItem(KEY, JSON.stringify({ opt: snapText(), saved })); } catch { /* storage full or blocked: Save still works */ }
@@ -524,10 +525,11 @@ function underPanel() {
     const on = el('input', { type: 'checkbox', checked: u.on, title: 'Show' }), col = el('input', { type: 'color', value: u.colour, title: 'Colour', hidden: u.own });
     const own = el('select', { title: 'Colours' }, el('option', { value: '1', textContent: 'Layer colours' }), el('option', { value: '', textContent: 'One colour' }));
     own.value = u.own ? '1' : '';
-    own.onchange = () => { u.own = !!own.value; col.hidden = u.own; for (const b of boxes) paint(b); view.showLayers(); };
+    own.onchange = () => { u.own = !!own.value; col.hidden = u.own; for (const b of boxes) paint(b); view.showLayers(); keepLook(u); };
     const paint = b => { b.d.style.background = u.own ? hex(b.l.colour) : u.colour; };
-    on.onchange = () => { u.on = on.checked; view.showLayers(); };
+    on.onchange = () => { u.on = on.checked; view.showLayers(); keepLook(u); };
     col.oninput = () => { u.colour = col.value; for (const b of boxes) paint(b); view.showLayers(); };
+    col.onchange = () => keepLook(u);
     const x = el('button', { textContent: 'Remove' });
     x.onclick = () => {
       underlays = underlays.filter(v => v !== u);
@@ -537,12 +539,12 @@ function underPanel() {
     const rows = u.layers.map((l, i) => ({ l, i })).filter(q => q.l.count).sort((a, b) => a.l.name.localeCompare(b.l.name));
     const boxes = rows.map(({ l }) => {
       const c = el('input', { type: 'checkbox', checked: l.on });
-      c.onchange = () => { l.on = c.checked; view.showLayers(); };
+      c.onchange = () => { l.on = c.checked; view.showLayers(); keepLook(u); };
       const d = el('span', { className: 'dot' });
       return { l, c, d, e: el('label', {}, c, d, l.name) };
     });
     boxes.forEach(paint);
-    const all = v => () => { for (const b of boxes) b.l.on = b.c.checked = v; view.showLayers(); };
+    const all = v => () => { for (const b of boxes) b.l.on = b.c.checked = v; view.showLayers(); keepLook(u); };
     const a = el('button', { textContent: 'All' }), n = el('button', { textContent: 'None' });
     a.onclick = all(true); n.onclick = all(false);
     const left = Object.entries(u.ignored).map(([k, v]) => `${num(v)} ${k}`).join(', ');
@@ -554,12 +556,54 @@ function underPanel() {
       ...(kcaLayers(u) ? [el('p', {}, Object.assign(el('button', { textContent: 'Import masses', title: 'Import the buildings, site boundary and no-build areas drawn on its KCA layers' }), { onclick: () => buildFrom(u) }))] : [])));
   }
   if (!underlays.length && !miss.length) box.append(el('p', { className: 'note', textContent: 'None yet. You can also drop a DXF on the drawing.' }));
-  const again = miss.find(u => u.parcels), files = miss.filter(u => !u.parcels);
-  if (files.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${files.map(u => u.name).join(', ')}. Underlays are not saved in the option; load them again to see them.` }));
-  if (again) box.append(el('p', { className: 'note' }, 'The HMLR parcels are not kept in the option. ', Object.assign(el('button', { textContent: 'Fetch them again' }), { onclick: () => addParcels(again.parcels) })));
+  const coming = miss.filter(u => bringing.has(u.id)), gone = miss.filter(u => !bringing.has(u.id));
+  const again = gone.find(u => u.parcels), files = gone.filter(u => !u.parcels);
+  if (coming.length) box.append(el('p', { className: 'note', textContent: `Bringing back ${coming.map(u => u.name).join(', ')}…` }));
+  if (files.length) box.append(el('p', { className: 'note', textContent: `Drawn over: ${files.map(u => u.name).join(', ')}. There is no copy on this computer: load ${files.length > 1 ? 'them' : 'it'} once and ${files.length > 1 ? 'they come' : 'it comes'} back by ${files.length > 1 ? 'themselves' : 'itself'} from then on.` }));
+  if (again) box.append(el('p', { className: 'note' }, 'There is no copy of the HMLR parcels on this computer. ', Object.assign(el('button', { textContent: 'Fetch them again' }), { onclick: () => addParcels(again.parcels) })));
 }
 
 // ---------- underlays ----------
+// Each one is kept in this browser (keep.js) and comes back with the option that lists it, shown as it was there
+const copies = makeKeep(() => new Set([...underlays, ...opt.project.underlays].map(u => u.id).filter(Boolean))), bringing = new Set(); // bringing: ids on their way
+const keepLook = u => { if (u.id) copies.look(u, opt.name); };
+const isListed = u => opt.project.underlays.some(v => v.name === u.name && (!v.id || v.id === u.id)); // no id: an option saved before the copies
+async function keepUnder(u) { if (!await copies.put(u, opt.name)) toast(`This browser could not keep a copy of ${u.name}, so it will need loading again after a refresh.`, 9000); }
+// The option's entry for u, in its place if it was there, so loading the same file again changes nothing
+function listUnder(entry) {
+  const l = opt.project.underlays, i = l.findIndex(v => v.name === entry.name);
+  opt.project.underlays = i < 0 ? [...l, entry] : l.map((v, k) => (k === i ? entry : v));
+}
+// The underlays shown are those the option lists: others go, and those missing come back from their copy.
+// looks: also set those already here as this option had them. Says how many files have no copy here.
+async function matchUnders(looks = false) {
+  const here = underlays.filter(isListed), miss = opt.project.underlays.filter(v => typeof v.id === 'string' && !here.some(u => u.name === v.name) && !bringing.has(v.id)), name = opt.name;
+  if (here.length !== underlays.length) { underlays = here; view.setUnderlays(underlays); underPanel(); }
+  if (!miss.length && !looks) return 0;
+  for (const v of miss) bringing.add(v.id);
+  if (miss.length) underPanel();
+  const old = looks ? await Promise.all(here.map(u => u.id && copies.get(u.id, name, true))) : [];
+  const got = await Promise.all(miss.map(v => copies.get(v.id, name)));
+  for (const v of miss) bringing.delete(v.id);
+  old.forEach((k, i) => k && setLook(here[i], k.look));
+  const blank = !box(true), add = [];
+  miss.forEach((v, i) => {
+    if (!got[i] || underlays.some(u => u.name === v.name)) return; // no copy, or loaded meanwhile
+    const u = new Underlay(v.name, got[i].d, 1);
+    u.id = v.id; if (got[i].d.parcels) u.parcels = got[i].d.parcels;
+    setLook(u, got[i].look);
+    if (isListed(u)) add.push(u); // not if another option was opened meanwhile
+  });
+  if (add.length) {
+    const at = u => opt.project.underlays.findIndex(v => v.name === u.name);
+    underlays = [...underlays, ...add].sort((a, b) => at(a) - at(b));
+    if (blank) view.near([(add[0].box[0] + add[0].box[2]) / 2, (add[0].box[1] + add[0].box[3]) / 2]);
+    view.setUnderlays(underlays);
+    if (blank) view.fit(box(true));
+  } else if (looks) view.showLayers();
+  underPanel(); refresh();
+  return opt.project.underlays.filter(v => !v.parcels && !underlays.some(u => u.name === v.name)).length;
+}
 const readDxf = file => new Promise((ok, no) => {
   const w = new Worker(new URL('./dxfw.js', import.meta.url), { type: 'module' });
   const end = f => v => { w.terminate(); f(v); };
@@ -595,11 +639,12 @@ async function loadDxf(files, imp = false) { // imp: from Import DXF, which says
       $('toast').hidden = true;
       const k = await askUnits(f.name, d);
       if (!k) continue;
-      const u = new Underlay(f.name, d, k), old = underlays.find(v => v.name !== f.name), c = v => [(v.box[0] + v.box[2]) / 2, (v.box[1] + v.box[3]) / 2];
+      const id = idOf(new Uint8Array(await f.arrayBuffer()), k), u = Object.assign(new Underlay(f.name, d, k), { id }), old = underlays.find(v => v.name !== f.name), c = v => [(v.box[0] + v.box[2]) / 2, (v.box[1] + v.box[3]) / 2];
       u.colour = ['#7c8794', '#b4532a', '#3f7d58', '#7a5aa6'].find(v => !underlays.some(x => x.colour === v && x.name !== f.name)) || u.colour;
       const work = old ? c(old) : opt.buildings.length ? opt.buildings[0].tiers[0].outline.points[0] : null;
       underlays = [...underlays.filter(v => v.name !== f.name), u];
-      change(() => { opt.project.underlays = [...opt.project.underlays.filter(v => v.name !== f.name), { name: f.name, metresPerUnit: k }]; });
+      change(() => listUnder({ name: f.name, metresPerUnit: k, id }));
+      keepUnder(u);
       if (!work) view.near(c(u));
       view.setUnderlays(underlays);
       if (!work) view.fit(u.box);
@@ -658,7 +703,7 @@ async function buildFrom(u) {
     if (b) { if (view.mode !== 'plan') mode('plan'); view.fit(b); }
     // The KCA layers are now masses: hidden in the underlay, which stays as context. The file is not linked.
     for (const l of u.layers) if (['site', 'nobuild', 'court', 'mass'].includes(layerKind(l.name)?.kind)) l.on = false;
-    view.showLayers(); underPanel();
+    view.showLayers(); keepLook(u); underPanel();
   }
   checks = { name: u.name, list: [...pl.warn.map(x => ({ ...x, bad: true })), ...pl.fixed] }; look = null;
   showChecks();
@@ -717,6 +762,7 @@ function load(o, h) {
   stopDraw(); endLen(false); view.part = null; secs?.drop(); secs?.out(false);
   opt = o; handle = h; sel = null; undo = []; redo = []; seatAll(opt); saved = snapText();
   underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
+  matchUnders(true);
 }
 async function open() {
   if (!leaveOk()) return;
@@ -1971,7 +2017,7 @@ $('fimp').onchange = e => { const f = [...e.target.files]; e.target.value = ''; 
 // The tool's ground, 0, is set to Forma's terrain at the site (opt.project.ground, m AOD).
 $('impforma').onclick = () => { $('impforma').blur(); $('fforma').click(); };
 // Land Registry parcels (parcels.js) for what the plan shows, from planning.data.gov.uk: an underlay of their own,
-// not kept in the option (it keeps the area, to fetch them again)
+// not in the option file, which keeps the area to fetch them again where there is no copy (keep.js)
 let fetching = false;
 // The context area row under Underlays: its size, Draw area and Clear
 function areaPanel() {
@@ -2027,7 +2073,9 @@ async function addParcels(given = null) {
     u.colour = old?.colour || ['#b4532a', '#7a5aa6', '#3f7d58', '#7c8794'].find(v => !underlays.some(x => x.colour === v)) || '#b4532a';
     const first = !underlays.length && !opt.buildings.length && !(opt.project.sites || []).length;
     underlays = [...underlays.filter(v => v.name !== PARCELS), u];
-    change(() => { opt.project.underlays = [...opt.project.underlays.filter(v => v.name !== PARCELS), { name: PARCELS, metresPerUnit: 1, parcels: b.map(v => Math.round(v)) }]; });
+    u.id = idOf(new TextEncoder().encode(JSON.stringify(parcels)), 1);
+    change(() => listUnder({ name: PARCELS, metresPerUnit: 1, parcels: b.map(v => Math.round(v)), id: u.id }));
+    keepUnder(u);
     view.near([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
     view.setUnderlays(underlays);
     if (first) view.fit(b);
@@ -2210,8 +2258,9 @@ try {
   if (k) {
     opt = M.readOption(k.opt); saved = k.saved;
     seatAll(opt); if (k.opt === k.saved) saved = snapText(); // placing the buildings is not a change of the user's
-    if (opt.buildings.length) toast('Your last option is back. Underlays need loading again.');
+    if (opt.buildings.length) toast('Your last option is back.');
   }
 } catch { opt = M.newOption(); saved = snapText(); }
 underPanel(); refresh(); view.fit(box(false));
+matchUnders().then(n => { if (n && opt.buildings.length) toast('Your last option is back. Some underlays have no copy on this computer: load them once, in the Site tab.', 8000); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
