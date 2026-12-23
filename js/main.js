@@ -5,7 +5,7 @@ import { Underlay, snapTo, orthoDir, alongRay } from './snap.js';
 import { makeNotes, followNotes, TOOLS as NOTES } from './notes.js';
 import { makeRestrict, TOOLS as RESTRICT } from './restrict.js';
 import { makeSite, GAP, bySite } from './site.js';
-import { makeContext, readContext } from './ctx.js';
+import { makeContext, readContext, onSites } from './ctx.js';
 import { makeSpaces } from './space.js';
 import { makeShade } from './shade.js';
 import { makeVsc } from './vsc.js';
@@ -87,6 +87,7 @@ let siting = false; // what the Draw tool is drawing from a line of the underlay
 // Context buildings: the neighbours as prisms, so they cast shade (ctx.js)
 const ctxB = makeContext({
   view, opt: () => opt, change: f => change(f), toast, underlays: () => underlays, panel: $('clist'), hidden: () => !terrB.buildings, shown: () => view.crop?.context(),
+  ov: $('ov'), gl: $('gl'), hint: () => hint(), before: () => { carea?.stop(); cextent?.stop(); setTool('select'); if (sel) select(null); }, // Demolish
   prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o),
 });
 // Shadows on the ground in plan, while the Sun bar is on, and on the shadow study sheet (shade.js)
@@ -187,7 +188,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = secs?.hint() ?? carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = secs?.hint() ?? ctxB.hint() ?? carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
   const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
   if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
@@ -1467,7 +1468,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { terrB.after(); view.crop?.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); notes.draw(); secs?.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
+view.after = () => { terrB.after(); view.crop?.draw(); ctxB.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); notes.draw(); secs?.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
@@ -1593,8 +1594,8 @@ const coords = p => { const z = terrB.heightAt(p); $('xy').textContent = `E ${nf
 
 const ov = $('ov');
 const at = e => { const b = ov.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-carea = makeArea({ view, ov, opt: () => opt, change: f => change(f), hint, panel: () => areaPanel(), before: () => { if (view.mode !== 'plan') mode('plan'); setTool('select'); } });
-cextent = makeArea({ key: 'extent', name: 'Model extent', colour: '#b91c1c', what: 'nothing of the context is shown beyond it', on: () => opt.project.crop !== false, view, ov, opt: () => opt, change: f => change(f), hint, panel: () => extentPanel(), before: () => { carea.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); } });
+carea = makeArea({ view, ov, opt: () => opt, change: f => change(f), hint, panel: () => areaPanel(), before: () => { ctxB.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); } });
+cextent = makeArea({ key: 'extent', name: 'Model extent', colour: '#b91c1c', what: 'nothing of the context is shown beyond it', on: () => opt.project.crop !== false, view, ov, opt: () => opt, change: f => change(f), hint, panel: () => extentPanel(), before: () => { ctxB.stop(); carea.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); } });
 ov.addEventListener('contextmenu', e => e.preventDefault());
 const cursor = c => { if (view.foot) $('gl').style.cursor = { side: 'pointer', grab: 'move' }[c] || ''; else ov.className = c; };
 ov.addEventListener('pointerdown', down);
@@ -2068,15 +2069,16 @@ $('fforma').onchange = async e => {
     const ss = (opt.project.sites || []).map(q => q.points), sp = ss.length ? ss.reduce((a, q) => (area(q) > area(a) ? q : a)) : null, bs = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)).flat(); // ground level taken in the largest site
     const at = sp ? innerPoint(sp) : bs.length ? (b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])(bounds(bs)) : null;
     const r = await readForma(await f.arrayBuffer(), at);
-    const keep = ss.length ? r.buildings.filter(c => { const q = innerPoint(c.points); return !ss.some(p => inside(q, p)); }) : r.buildings, gone = r.buildings.length - keep.length; // inside any site: demolished
-    if (!keep.length) return toast('There are no buildings in this Forma export.', 8000);
-    // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights
-    const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, list = readContext(keep.map(c => ({ ...c, src: 'forma' })));
-    change(() => { const p = opt.project; p.context = list; p.ground = r.ground; p.forma = { file: f.name, date: new Date().toISOString().slice(0, 10), ...r.layers }; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (!p.trees?.some(t => t.src === 'open')) { if (r.trees.length) p.trees = r.trees; else delete p.trees; } seatTrees(p); }); // the trees of Add trees stay, on the new terrain: Forma has far fewer
-    const got = list.length, n = x => x.toLocaleString('en-GB'), ft = opt.project.trees?.some(t => t.src === 'open') ? 0 : r.trees.length; // Forma's trees, when they came in
+    if (!r.buildings.length) return toast('There are no buildings in this Forma export.', 8000);
+    // in place of all the context before, also that from an underlay (OpenStreetMap): the same neighbours, with no heights.
+    // All come in, also those on the site; those that stand where a demolished one stood stay demolished (ctx.js)
+    const old = opt.project.context || [], was = old.filter(c => c.src === 'forma').length, osm = old.length - was, all = readContext(r.buildings.map(c => ({ ...c, src: 'forma' })));
+    const dem = ctxB.again(all, opt.project.gone || []), list = dem.keep;
+    change(() => { const p = opt.project; p.context = list; if (dem.gone.length) p.gone = dem.gone; else delete p.gone; p.ground = r.ground; p.forma = { file: f.name, date: new Date().toISOString().slice(0, 10), ...r.layers }; if (r.terrain) p.terrain = r.terrain; else delete p.terrain; if (!p.trees?.some(t => t.src === 'open')) { if (r.trees.length) p.trees = r.trees; else delete p.trees; } seatTrees(p); }); // the trees of Add trees stay, on the new terrain: Forma has far fewer
+    const got = all.length, n = x => x.toLocaleString('en-GB'), ft = opt.project.trees?.some(t => t.src === 'open') ? 0 : r.trees.length, on = ss.length ? onSites(list, ss).length : 0; // Forma's trees, when they came in
     toast(`${n(got)} context buildings from Forma, with their heights${was ? `, in place of the ${n(was)} from before` : ''}${r.terrain ? `, the terrain${ft ? ` and ${n(ft)} trees` : ''}` : ft ? ` and ${n(ft)} trees` : ''}.${osm ? ` The ${n(osm)} from the underlay were removed, as they are the same neighbours with no heights; Ctrl+Z brings them back.` : ''}`
-      + (gone ? ` ${n(gone)} inside the site boundary left out, as demolished.` : sp ? '' : ' Draw the site boundary first to leave out the buildings on the site.')
-      + (got < keep.length ? ` ${n(keep.length - got)} with a faulty outline left out.` : ''), 12000);
+      + (dem.gone.length ? ` ${n(dem.gone.length)} stay demolished, as before.` : '') + (on ? ` ${n(on)} stand on the site: to demolish them, Demolish all on the sites or Demolish, under Context buildings.` : '')
+      + (got < r.buildings.length ? ` ${n(r.buildings.length - got)} with a faulty outline left out.` : ''), 12000);
   } catch (x) { toast(x.message, 9000); }
 };
 $('fdxf').onchange = e => { const f = [...e.target.files]; e.target.value = ''; loadFiles(f); };

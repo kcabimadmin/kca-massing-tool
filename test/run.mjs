@@ -511,13 +511,22 @@ test('open spaces and context buildings: the BRE test with and without the propo
   assert.ok(OS.verdict(55, 100).ok && OS.verdict(40, 48).ok && !OS.verdict(30, 48).ok); // half, or 0.8 of before
   const f = HO.summarise(cells.map(c => (c.kind === 3 && c.c[1] > -1 ? { ...c, site: false } : c)), hours, 2, 1);
   assert.ok(f.ground.a > 0 && Math.abs(f.ground.a - 50 * 25) < 1e-6); // the site figure leaves out an open space outside the site
-  // context from a layer of an underlay: closed outlines, small ones and the ones on the site left out
+  // context from a layer of an underlay: closed outlines, the small ones left out; all come in, also those on the site
   const u = { segs: [], segLayer: [], segEnt: [], entClosed: [] };
   const put = (e, p, closed) => { for (let i = 0; i < p.length - (closed ? 0 : 1); i++) { const a = p[i], b = p[(i + 1) % p.length]; u.segs.push(a[0], a[1], b[0], b[1]); u.segLayer.push(0); u.segEnt.push(e); } u.entClosed[e] = closed; };
   put(0, rect(E, N, 10, 10), true); put(1, rect(E + 50, N, 1, 1), true); put(2, rect(E + 100, N, 10, 10), true); put(3, [[E, N + 50], [E + 10, N + 50], [E + 10, N + 60]], false);
-  const r = CX.fromLayer(u, 0, 9, [rect(E + 95, N - 5, 20, 20)]);
-  assert.equal(r.list.length, 1); assert.equal(r.small, 1); assert.equal(r.demolished, 1); assert.equal(r.open, 1); near(r.list[0].h, 9);
-  assert.equal(CX.fromLayer(u, 0, 9, [rect(E + 95, N - 5, 20, 20), rect(E - 5, N - 5, 20, 20)]).demolished, 2); // on any of the sites
+  const all = CX.fromLayer(u, 0, 9);
+  assert.equal(all.list.length, 2); assert.equal(all.small, 1); assert.equal(all.open, 1); near(all.list[0].h, 9);
+  assert.equal(CX.onSites(all.list, [rect(E + 95, N - 5, 20, 20)]).length, 1); assert.equal(CX.onSites(all.list, [rect(E + 95, N - 5, 20, 20), rect(E - 5, N - 5, 20, 20)]).length, 2); // on any of the sites
+  assert.equal(CX.onSites(all.list, []).length, 0);
+  const r = { list: all.list.filter(c => !CX.onSites([c], [rect(E + 95, N - 5, 20, 20)]).length) }; // the one on the site demolished
+  { // coming in again: what stands where a demolished one stood stays demolished (same id, or the same place and size)
+    const was = all.list.find(c => !r.list.includes(c)), moved = { ...was, id: 'new', points: was.points.map(q => [q[0] + 0.5, q[1]]) }, other = { ...r.list[0], id: 'x' };
+    const a = CX.again([moved, other], [was]);
+    assert.deepEqual(a.gone.map(c => c.id), ['new']); assert.deepEqual(a.keep.map(c => c.id), ['x']);
+    assert.equal(CX.again([{ ...was, points: was.points.map(q => [q[0] * 1, q[1]]).map((q, i) => (i === 2 ? [q[0] + 20, q[1] + 20] : q)) , id: 'big' }], [was]).gone.length, 0); // much bigger: a new building
+    assert.deepEqual(CX.again([was], [{ ...was, points: rect(0, 0, 1, 1) }]).gone.length, 1); // the same id
+  }
   { // the open space test per site: each piece of open ground counts in the site it is in
     const f2 = HO.summarise(cells.map(c => (c.kind === 3 ? { ...c, site: c.c[1] > -1 ? 0 : 1 } : c)), hours, 2, 1);
     near(f2.sites[0].a, 200, 1e-6); near(f2.sites[1].a, 50 * 25, 1e-6); near(f2.ground.a, 200 + 50 * 25, 1e-6); near(f2.sites[0].pct, g.pct, 1e-6);
@@ -525,7 +534,9 @@ test('open spaces and context buildings: the BRE test with and without the propo
   assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 150).length, 0); assert.equal(CX.near(r.list, [E + 200, N, E + 210, N + 10], 250).length, 1);
   // they are kept in the option file; what cannot be read is left out
   const o = M.newOption(); o.project.context = [...r.list, { id: 'bad', points: [[0, 0]], h: 5 }]; o.project.spaces = [{ id: 's1', name: ' Sports ground ', points: rect(E, N, 50, 40) }, { id: 's2', name: '', points: rect(E, N, 5, 5) }];
+  o.project.gone = [all.list.find(c => !r.list.includes(c)), { id: 'bad2', points: [], h: 1 }];
   const back = M.readOption(JSON.stringify(o)).project;
+  assert.equal(back.gone.length, 1); // the demolished are kept too
   assert.equal(back.context.length, 1); assert.equal(back.context[0].src, 'osm'); assert.equal(back.spaces.length, 1); assert.equal(back.spaces[0].name, 'Sports ground');
   assert.equal(OS.nextName(back.spaces), 'Open space 1');
 });

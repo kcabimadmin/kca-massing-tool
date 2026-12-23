@@ -379,6 +379,7 @@ export function readOption(text) {
   { const s = readSections(o.project.sections); if (s.length) o.project.sections = s; else delete o.project.sections; } // section lines in plan (secs.js)
   { const s = readSites(o.project.sites, o.project.site); delete o.project.site; if (s.length) o.project.sites = s; else delete o.project.sites; } // site boundaries; an older file's one becomes Site A (site.js)
   if (o.project.context !== undefined) o.project.context = readContext(o.project.context); // neighbouring buildings (ctx.js)
+  if (o.project.gone !== undefined) { o.project.gone = readContext(o.project.gone); if (!o.project.gone.length) delete o.project.gone; } // the demolished ones (ctx.js)
   if (o.project.ground !== undefined && !num(o.project.ground, -500, 10000)) delete o.project.ground; // ground level at the site, m AOD (forma.js)
   if (o.project.terrain !== undefined) { const t = readTerrain(o.project.terrain); if (t) o.project.terrain = t; else delete o.project.terrain; } // terrain and trees from Forma (terr.js)
   if (o.project.seat !== false) delete o.project.seat; // false: our buildings on 0, not on the terrain (seat.js)

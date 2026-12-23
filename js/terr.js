@@ -284,12 +284,13 @@ export function makeTerrain(ctx) {
       const off = (text, title, f, said) => { const b = el('button', { textContent: text, title }); b.onclick = () => { b.blur(); ctx.change(() => f(ctx.opt().project)); ctx.toast(said + ' Ctrl+Z brings it back.', 8000); }; return b; };
       const all = off('Remove Forma import', 'Take off everything that came from this Forma export: its buildings, the terrain and its trees. Trees from Add trees, parcels and underlays stay', p => {
         p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context;
+        p.gone = (p.gone || []).filter(c => c.src !== 'forma'); if (!p.gone.length) delete p.gone; // and its demolished ones
         delete p.terrain; delete p.forma;
         if (p.trees) { p.trees = p.trees.filter(q => q.src === 'open'); if (!p.trees.length) delete p.trees; }
         seatTrees(p); // the trees of Add trees, on the flat ground
       }, 'Forma import removed: its buildings, the terrain and its trees. Our buildings stand on 0 again.');
       const btns = [all];
-      if (fb && (t || ft)) btns.push(off('Remove buildings only', 'Take off the Forma buildings and keep the terrain and the trees', p => { p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context; }, 'Forma buildings removed; the terrain and the trees stay.'));
+      if (fb && (t || ft)) btns.push(off('Remove buildings only', 'Take off the Forma buildings and keep the terrain and the trees', p => { p.context = (p.context || []).filter(c => c.src !== 'forma'); if (!p.context.length) delete p.context; p.gone = (p.gone || []).filter(c => c.src !== 'forma'); if (!p.gone.length) delete p.gone; }, 'Forma buildings removed; the terrain and the trees stay.'));
       top.push(el('p', { className: 'note' }, el('b', { textContent: 'Forma: ' }), `${fi.file || 'imported before the file name was kept'}${when}` + ` (${[fb && `${f(fb)} buildings`, t && 'terrain', ft && `${f(ft)} trees`].filter(Boolean).join(', ')}).`), el('p', { className: 'hbtns' }, ...btns));
     }
     ctx.panel.replaceChildren(...top, el('p', { className: 'note', textContent: 'Show:' }), ...rows);
