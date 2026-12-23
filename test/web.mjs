@@ -55,7 +55,7 @@ test('page: whatever is typed stays data', () => {
   const o = option(); o.name = '</script><script>alert(1)</script> $& $1'; o.buildings[0].name = '<img src=x onerror=alert(1)>';
   const page = fs.readFileSync(new URL('../web/page.html', import.meta.url), 'utf8'), three = fs.readFileSync(new URL('../lib/three.web.js', import.meta.url), 'utf8'), html = W.webPage(page, three, W.webData(o, { when }));
   assert.equal(html.split('</script>').length, 3); assert.ok(!html.includes('/*DATA*/null') && !html.includes('/*THREE*/'));
-  const D = JSON.parse(html.match(/const D = (.*);\n/)[1]); assert.equal(D.name, o.name);
+  const D = JSON.parse(html.match(/const D = (.*);\r?\n/)[1]); assert.equal(D.name, o.name);
   assert.ok(!/(src|href)="|https?:\/\/(?!schemas\.|www\.w3)/.test(page)); // nothing from the internet
 });
 test('choices: the PDF at first, and kept', () => { assert.equal(readPres(null).make, 'pdf'); const r = readPres({ make: 'web', context: false }); assert.deepEqual([r.make, r.context], ['web', false]); assert.equal(readPres({ make: 'x' }).make, 'pdf'); });
