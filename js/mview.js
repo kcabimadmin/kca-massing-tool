@@ -10,6 +10,7 @@ import { tierLevels } from './model.js';
 import { terrainAt } from './terr.js';
 import { along } from './seat.js';
 import { depth } from './crop.js';
+import { inside } from './geom.js';
 import { TREES, TREE_DEFAULT, shapes, stance, dice } from './mtree.js';
 
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
@@ -247,7 +248,7 @@ export function makeModelView(ctx) {
   // sky (ambient occlusion), and a faint fill so nothing is black
   const key1 = new T.DirectionalLight('#fff4e6', 8), skyL = [new T.DirectionalLight('#f1f4fb', 1.7), new T.DirectionalLight('#f1f4fb', 1.7)];
   const fill = new T.HemisphereLight('#ffffff', '#cfc8bd', 0.8);
-  for (const [l, s] of [[key1, 4096], ...skyL.map(l => [l, 2048])]) { l.castShadow = true; l.shadow.mapSize.set(s, s); l.shadow.bias = -0.0004; }
+  for (const [l, s] of [[key1, 4096], ...skyL.map(l => [l, 2048])]) { l.castShadow = true; l.shadow.mapSize.set(s, s); l.shadow.bias = 0; } // no depth bias: it let light in under the foot of each wall; the normal bias (fit) keeps the faces clean
 
   // Fullscreen passes: one to average, one to show (tone, sRGB, a faint vignette)
   const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new T.Mesh(new T.PlaneGeometry(2, 2)), quadScene = new T.Scene();
@@ -326,6 +327,7 @@ export function makeModelView(ctx) {
     scene.add(key1, key1.target, fill, ...skyL, ...skyL.map(l => l.target));
     const o = view.o, p = ctx.opt().project, P = plinthIn(plinthOf(rings(), ctx.axis(), size), rings(), view.crop?.faces());
     if (!P) { sphere = new T.Sphere(new T.Vector3(), 50); return scene; }
+    const grain = (g, z) => { const q = g.getAttribute('position').array.slice(); for (let i = 2; i < q.length; i += 3) q[i] += z; g.setAttribute('uv', new T.Float32BufferAttribute(planarUv(q), 2)); return g; }; // the grain by real height: it runs on across volumes that are flush
     const add = (g, m, edge = false) => { const x = new T.Mesh(g, m); x.castShadow = x.receiveShadow = true; x.userData.edge = edge; scene.add(x); return x; };
     const loc = q => [q[0] - o[0], q[1] - o[1]];
     // What the section box cuts, as the model sawn through; the base stays whole
@@ -347,7 +349,7 @@ export function makeModelView(ctx) {
     const feet = []; // the outlines that stand on the ground, for the contact shadow
     for (const b of ctx.opt().buildings) {
       const lv = tierLevels(b, view.rules);
-      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const z = t.on ? l.from : Math.min(l.foot, lowest(t.outline.points)), m = add(View.solid(t, { from: z, to: l.to }, o), mat.timber, true); m.position.z = z; if (!t.on) feet.push(t.outline.points); }
+      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const z = t.on ? l.from : Math.min(l.foot, lowest(t.outline.points)), m = add(grain(View.solid(t, { from: z, to: l.to }, o), z), mat.timber, true); m.position.z = z; const under = t.on && b.tiers.find(u => u.id === t.on); feet.push(under ? { ring: t.outline.points, z, on: under.outline.points } : { ring: t.outline.points }); }
     }
     const pos = [];
     for (const q of S.tris) { const w = loc(toReal(P, q)); pos.push(w[0], w[1], q[2]); }
@@ -404,14 +406,15 @@ export function makeModelView(ctx) {
       let z0 = x.base || 0, h = x.h;
       if (tr) { const g = lowest(q); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the lowest sheet under it, the roof where it was
       const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
-      feet.push(q);
+      feet.push({ ring: q });
     }
     // Contact shadow: a soft dark on the ground round each building and up the foot of its walls, as the sky light
     // cannot reach there (the shadow maps are too coarse to show it). Made once with the model: nothing while orbiting
     if (lines.contact > 0 && feet.length) {
       const d = Math.min(8, Math.max(1, span * 0.01)), up = d * 0.8, a = Math.min(0.95, 0.5 * lines.contact), pos = [], col = [];
       const quad = (A, B, C, D, ia, ib) => { for (const [v, al] of [[A, ia], [B, ia], [C, ib], [A, ia], [C, ib], [D, ib]]) { pos.push(...v); col.push(0, 0, 0, al); } };
-      for (const ring of feet) {
+      for (const { ring, z: fz, on } of feet) {
+        const at = q => fz ?? S.at(...toLocal(P, q)), over = q => !on || inside(q, on); // on a roof: at its level, and only over the roof
         const r0 = ring.filter((q, k) => Math.hypot(q[0] - ring[(k + 1) % ring.length][0], q[1] - ring[(k + 1) % ring.length][1]) > 1e-6);
         if (r0.length < 3) continue;
         let ar = 0; r0.forEach((q, k) => { const n = r0[(k + 1) % r0.length]; ar += q[0] * n[1] - n[0] * q[1]; });
@@ -419,9 +422,9 @@ export function makeModelView(ctx) {
         r0.forEach((q, k) => { const n = r0[(k + 1) % r0.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]), c = Math.max(1, Math.ceil(l)); for (let i = 0; i < c; i++) pts.push({ p: [q[0] + (n[0] - q[0]) * i / c, q[1] + (n[1] - q[1]) * i / c], k }); });
         const out = r0.map((q, k) => { const n = r0[(k + 1) % r0.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]); return [sg * (n[1] - q[1]) / l, -sg * (n[0] - q[0]) / l]; }); // outward, per side
         const norm = (j) => { const x = pts[j], prev = pts[(j + pts.length - 1) % pts.length]; if (prev.k === x.k) return out[x.k]; const u = out[prev.k], v = out[x.k], s = [u[0] + v[0], u[1] + v[1]], m = Math.hypot(...s) || 1, c = Math.max(0.5, (s[0] * u[0] + s[1] * u[1]) / m); return [s[0] / m / c, s[1] / m / c]; }; // mitred at the corners
-        const vs = pts.map((x, j) => { const nn = norm(j), w = loc(x.p), lp = toLocal(P, x.p), g = S.at(...lp) + 0.03, oq = [x.p[0] + nn[0] * d, x.p[1] + nn[1] * d], ow = loc(oq), og = S.at(...toLocal(P, oq)) + 0.03, e = [nn[0] * 0.02, nn[1] * 0.02];
-          return { inG: [w[0] + e[0], w[1] + e[1], g], outG: [ow[0], ow[1], og], wallLo: [w[0] + e[0], w[1] + e[1], g], wallHi: [w[0] + e[0], w[1] + e[1], g + up] }; });
-        vs.forEach((v, j) => { const n = vs[(j + 1) % vs.length]; quad(v.inG, n.inG, n.outG, v.outG, a, 0); quad(v.wallLo, n.wallLo, n.wallHi, v.wallHi, a * 0.8, 0); });
+        const vs = pts.map((x, j) => { const nn = norm(j), w = loc(x.p), g = at(x.p) + 0.03, dd = [d, d / 2, d / 4, d / 8].find(k => over([x.p[0] + nn[0] * k, x.p[1] + nn[1] * k])) ?? 0.3, oq = [x.p[0] + nn[0] * dd, x.p[1] + nn[1] * dd], ow = loc(oq), og = fz === undefined ? S.at(...toLocal(P, oq)) + 0.03 : g, e = [nn[0] * 0.02, nn[1] * 0.02];
+          return { ok: over([x.p[0] + nn[0] * 0.3, x.p[1] + nn[1] * 0.3]), inG: [w[0] + e[0], w[1] + e[1], g], outG: [ow[0], ow[1], og], wallLo: [w[0] + e[0], w[1] + e[1], g], wallHi: [w[0] + e[0], w[1] + e[1], g + up] }; });
+        vs.forEach((v, j) => { const n = vs[(j + 1) % vs.length]; if (!v.ok || !n.ok) return; quad(v.inG, n.inG, n.outG, v.outG, a, 0); quad(v.wallLo, n.wallLo, n.wallHi, v.wallHi, a * 0.8, 0); }); // a side flush with the roof's edge has none
       }
       const cg = new T.BufferGeometry(); cg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); cg.setAttribute('color', new T.Float32BufferAttribute(col, 4));
       const cm = new T.Mesh(cg, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
