@@ -210,6 +210,7 @@ export function makeModelView(ctx) {
   if (!PLINTHS[size]) size = 'medium';
   let scene = null, key = '', ver = 0, n = 0, busy = false, ticking = false, sky = [], sphere = null, rnd = Math.random, hi = false;
   let pngSize = +localStorage.getItem('kca-model-png'); if (!PNG_SIZES.includes(pngSize)) pngSize = 8000;
+  let bare = localStorage.getItem('kca-model-bare') === '1'; // Export PNG with a transparent background, to set the model on another picture
   const targets = { w: 0, h: 0, pass: null, acc: [null, null] };
 
   // Materials: three, one for each part of the model, picked from the team's woods (tex/, photographs of real
@@ -256,8 +257,8 @@ export function makeModelView(ctx) {
     fragmentShader: 'uniform sampler2D a, b; uniform float w; varying vec2 vUv; void main() { gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), w); }' });
   // The edges of the buildings: drawn where the normal or the distance jumps, in a render of normals and
   // distances (edgeMat), over the buildings and their outline; ew: their width in pixels, 0 for none
-  const show = new T.ShaderMaterial({ defines: { R: 1 }, uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
-    fragmentShader: `uniform sampler2D a, e; uniform float k, ew; uniform vec2 px; varying vec2 vUv;
+  const show = new T.ShaderMaterial({ defines: { R: 1 }, uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 }, bare: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D a, e; uniform float k, ew, bare; uniform vec2 px; varying vec2 vUv;
       vec3 tone(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
       float ink(vec2 uv) { // how far this pixel is from the nearest edge, as a share of the line: 1 on the line, 0 off it
@@ -269,10 +270,11 @@ export function makeModelView(ctx) {
         return clamp(ew * 0.5 + 0.5 - sqrt(best), 0.0, 1.0);
       }
       void main() {
-        vec3 c = tone(texture2D(a, vUv).rgb * k); vec2 d = vUv - 0.5; c *= 1.0 - 0.18 * dot(d, d) * 2.0;
+        vec4 s = texture2D(a, vUv); float sa = bare > 0.5 ? s.a : 1.0; // bare: no backdrop, the average holds how much of the pixel the model covers
+        vec3 c = tone((bare > 0.5 ? s.rgb / max(s.a, 1e-4) : s.rgb) * k); vec2 d = vUv - 0.5; if (bare < 0.5) c *= 1.0 - 0.18 * dot(d, d) * 2.0;
         c = srgb(c);
-        if (ew > 0.0) c = mix(c, vec3(0.09, 0.07, 0.05), 0.85 * ink(vUv) * min(1.0, ew)); // a solid line of even width, on the screen colours (after sRGB) so it reads dark also on dark woods
-        gl_FragColor = vec4(c, 1.0);
+        float ia = ew > 0.0 ? 0.85 * ink(vUv) * min(1.0, ew) : 0.0, oa = ia + sa * (1.0 - ia); // a solid line of even width, on the screen colours (after sRGB) so it reads dark also on dark woods
+        gl_FragColor = vec4((vec3(0.09, 0.07, 0.05) * ia + c * sa * (1.0 - ia)) / max(oa, 1e-4), oa);
       }` });
   // The edges one pixel wide, from the normals and distances: a crease (the normal turns) or a step in the distance
   // beyond what the surface's own slope gives, next to our buildings or the context; specks with no neighbours are left out
@@ -539,8 +541,9 @@ export function makeModelView(ctx) {
 
   // ---------- PNG ----------
   // The view as it is now, on a canvas of w x h pixels, in tiles; progress(share done) can stop it by throwing. Also for Presentation (pres.js)
-  async function picture(w, h, progress) {
+  async function picture(w, h, progress, clear = false) { // clear: with a transparent background
     busy = true;
+    const cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
     const most = Math.min(r.capabilities.maxTextureSize, TILE), scale = w / view.w;
     const M = Math.ceil(Math.max(1, ew) * scale) + 8, step = most - 2 * M; // each tile is drawn a little larger and cut, so the lines meet at the joins
     const nx = Math.ceil(w / step), ny = Math.ceil(h / step), c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -548,6 +551,7 @@ export function makeModelView(ctx) {
     const km = key1.shadow.mapSize.x, big = Math.min(8192, r.capabilities.maxTextureSize);
     try {
       hi = true; build(); aimCut();
+      if (clear) { scene.background = null; r.setClearColor(0x000000, 0); show.uniforms.bare.value = 1; }
       if (big > km) { key1.shadow.mapSize.set(big, big); key1.shadow.map?.dispose(); key1.shadow.map = null; } // sharper sun shadows for print
       view.cam.updateMatrixWorld();
       sky = skySet(2 * PRINT);
@@ -566,6 +570,7 @@ export function makeModelView(ctx) {
       return c;
     } finally {
       drop(t); out.dispose(); rnd = Math.random; hi = false;
+      if (clear) { show.uniforms.bare.value = 0; r.setClearColor(cc, ca); }
       if (key1.shadow.mapSize.x !== km) { key1.shadow.mapSize.set(km, km); key1.shadow.map?.dispose(); key1.shadow.map = null; }
       r.setRenderTarget(null); busy = false; view.draw();
     }
@@ -576,18 +581,19 @@ export function makeModelView(ctx) {
     ctx.toast('Making the model view…', 60000);
     const a = view.w / view.h, L = pngSize, w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L);
     try {
-      const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000)), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+      const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000), bare), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('the picture is too large for this browser');
       await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }
   }
 
   function set(v) { on = !!v; view.draw(); }
+  function setBare(v) { bare = !!v; localStorage.setItem('kca-model-bare', bare ? '1' : '0'); }
   function setPng(v) { if (!PNG_SIZES.includes(+v)) return; pngSize = +v; localStorage.setItem('kca-model-png', String(pngSize)); }
   function setLine(k, v) { if (!(k in lines)) return; lines[k] = Math.max(0, Math.min(3, +v || 0)); localStorage.setItem('kca-model-lines', JSON.stringify(lines)); view.draw(); }
   function setEdge(v) { ew = Math.max(0, Math.min(4, +v || 0)); localStorage.setItem('kca-model-edge', String(ew)); sig = ''; view.draw(); }
   function setWood(role, id) { if (!(role in WOOD_DEFAULT) || !WOODS.some(w => w.id === id)) return; pick[role] = id; localStorage.setItem('kca-model-woods', JSON.stringify(pick)); setMat(role, id); key = ''; view.draw(); }
   function setTree(id) { if (!TREES.some(x => x.id === id)) return; tree = id; localStorage.setItem('kca-model-trees', id); view.draw(); }
   function setSize(s) { if (!PLINTHS[s]) return; size = s; localStorage.setItem('kca-plinth', s); view.draw(); }
-  return { render, png, picture, set, setPng, get pngSize() { return pngSize; }, setSize, setWood, setTree, get tree() { return tree; }, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
+  return { render, png, picture, set, setPng, setBare, get bare() { return bare; }, get pngSize() { return pngSize; }, setSize, setWood, setTree, get tree() { return tree; }, setEdge, setLine, get edge() { return ew; }, get lines() { return { ...lines }; }, get woods() { return { ...pick }; }, get on() { return on; }, get size() { return size; }, get busy() { return busy; } };
 }

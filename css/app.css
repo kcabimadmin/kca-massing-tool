@@ -54,7 +54,7 @@ nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 
 #hlegend { position: absolute; left: 12px; bottom: 42px; width: 260px; padding: 8px 12px 6px; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 #hlegend small { color: var(--soft); } .hbar { height: 12px; border-radius: 2px; margin: 6px 0 2px; }
 .hticks { position: relative; height: 16px; margin: 0 4px; color: var(--soft); font-variant-numeric: tabular-nums; } .hticks span { position: absolute; transform: translateX(-50%); }
-#lens { position: absolute; right: 12px; top: 12px; max-width: calc(100% - 24px); flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+#lens { position: absolute; right: 12px; top: 12px; max-width: calc(100% - 24px); flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; z-index: 4; pointer-events: none; } #lens > * { pointer-events: auto; } /* above the view cube when the bar wraps, without blocking the cube between its buttons */
 #lens button { padding: 4px 12px; }
 #mextent .row { margin-bottom: 6px; } #mextent .row label { justify-content: flex-start; } #mextent .row input { width: auto; margin: 0 6px 0 0; }
 #lens #secbox { margin-left: 8px; border-radius: 5px; } #lens #secfit { margin-left: 4px; border-radius: 5px; } #lens #secout { margin-left: 8px; border-radius: 5px; } #lens #mview { margin-left: 8px; border-radius: 5px 0 0 5px; } #lens #skview { border-radius: 0 5px 5px 0; } #lens #skset { margin-left: 4px; border-radius: 5px; } #lens #mplinth { margin-left: 4px; } #lens #mpng { margin-left: 4px; border-radius: 5px; font-weight: 600; }
