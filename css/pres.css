@@ -1,6 +1,6 @@
 /* Presentation (pres.js) */
 #dpres { width: 600px; }
-#dpres fieldset label:not(.way) > input:not([type=checkbox]), #dpres .pair, #dpres fieldset label:not(.way) > select { width: 380px; }
+#dpres fieldset label:not(.way) > input:not([type=checkbox], [type=radio]), #dpres .pair, #dpres fieldset label:not(.way) > select { width: 380px; }
 #dpres .pair { display: flex; gap: 6px; } #dpres .pair select:first-child { flex: 1; min-width: 0; }
 #dpres label.way { display: flex; justify-content: flex-start; align-items: baseline; gap: 8px; margin: 5px 0; }
 #dpres label.way > span { flex: 1; width: auto; } #dpres label.way small { display: inline; }
@@ -11,3 +11,5 @@
 #dpres input[type=checkbox] { flex: none; width: auto; margin: 0; }
 #dpres .pwork { display: flex; align-items: center; gap: 10px; } #dpres .pwork[hidden] { display: none; }
 #dpres progress { width: 180px; }
+#dpres:not(.web) .wonly, #dpres.web .ponly { display: none !important; } /* for the PDF, for the interactive page */
+#dpres input[type=radio] { flex: none; width: auto; margin: 0; }

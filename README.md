@@ -20,8 +20,9 @@ Phase 0: the drawing test.
 | `js/sheet.js`, `js/pdf.js` | print sheet with title block; PDF writer |
 | `js/crop.js`, `js/section.js`, `js/secs.js` | model extent, section box, section lines in plan |
 | `js/pres.js` | Presentation: the option as a PDF of A3 pages |
+| `js/web.js`, `web/page.html` | Presentation as an interactive page: the 3D and the tables in one HTML file |
 | `sw.js` | offline copy; add new files to its list |
-| `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js` |
+| `lib/` | three.js 0.187.0 (MIT), unmodified except the import path in `orbit.js`; `three.web.js` is the part of it that `web/page.html` uses, bundled with `esbuild --bundle --minify --format=iife --global-name=THREE` |
 
 Run locally: `python -m http.server` in this folder, then open http://localhost:8000.
 Tests: `node test/run.mjs` (add DXF paths to read and time them).

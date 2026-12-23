@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Massing</title>
+<style>
+:root { --ink: #111827; --soft: #6b7280; --line: #d9dce1; --pick: #fde9c4; }
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; font: 13px/1.4 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; color: var(--ink); background: #fff; display: flex; flex-direction: column; overflow: hidden; }
+header { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 16px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+#meta { color: var(--soft); flex: 1; }
+button, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; cursor: pointer; }
+button:hover, select:hover { background: #f3f4f6; }
+button[aria-pressed=true], button[aria-selected=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
+main { flex: 1; display: flex; min-height: 0; }
+#left { width: 50%; min-width: 300px; display: flex; flex-direction: column; min-height: 0; }
+#split { flex: none; width: 7px; cursor: col-resize; background: var(--line); touch-action: none; }
+#split:hover, #split.drag { background: #9aa0a6; }
+#right { flex: 1; min-width: 300px; display: flex; flex-direction: column; min-height: 0; }
+#tabs { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px 0; border-bottom: 1px solid var(--line); }
+#tabs button { border-radius: 4px 4px 0 0; border-bottom: 0; }
+#tables { flex: 1; min-height: 0; overflow: auto; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; z-index: 1; background: var(--ink); color: #fff; font-weight: 600; text-align: left; vertical-align: bottom; padding: 6px 7px; }
+td { padding: 4px 7px; border-bottom: 1px solid #eceef1; white-space: nowrap; }
+.num { text-align: right; }
+tr.sum td { font-weight: 600; background: #f3f4f6; }
+tr.tot td { font-weight: 600; background: #f3f4f6; border-top: 1px solid var(--ink); position: sticky; bottom: 0; }
+tbody tr { cursor: pointer; }
+tbody tr:hover td { background: #fff6e5; }
+tbody tr.on td { background: var(--pick); }
+#notes { flex: none; max-height: 30%; overflow: auto; padding: 6px 12px 8px; color: var(--soft); font-size: 11px; border-top: 1px solid var(--line); }
+#notes p { margin: 2px 0; } #notes .warn { color: #b91c1c; font-weight: 600; }
+#view { position: relative; flex: 1; min-height: 200px; background: #f3f4f6; overflow: hidden; }
+#view canvas { display: block; touch-action: none; }
+#view > p { padding: 60px 20px; }
+#tools { position: absolute; left: 10px; top: 10px; right: 90px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; } #tools > * { pointer-events: auto; }
+#north { position: absolute; right: 14px; top: 12px; width: 64px; height: 64px; perspective: 300px; pointer-events: none; } #north svg { width: 100%; height: 100%; }
+#tip { position: absolute; display: none; pointer-events: none; background: rgba(17, 24, 39, .9); color: #fff; padding: 3px 7px; border-radius: 3px; font-size: 12px; white-space: nowrap; }
+#hint { position: absolute; right: 10px; bottom: 8px; color: #4b5563; font-size: 11px; text-align: right; pointer-events: none; background: rgba(243, 244, 246, .8); padding: 2px 5px; border-radius: 3px; }
+#legend { position: absolute; left: 10px; bottom: 10px; max-height: 55%; overflow: auto; background: rgba(255, 255, 255, .93); border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
+#legend.many { column-count: 2; column-gap: 6px; }
+#legend button { display: flex; width: 100%; align-items: center; gap: 7px; padding: 2px 4px; border: 0; background: none; font-size: 12px; text-align: left; break-inside: avoid; }
+#legend button:hover { background: #eceef1; }
+#legend i { flex: none; width: 12px; height: 12px; border-radius: 2px; } #legend b { margin-left: auto; padding-left: 10px; font-weight: 400; color: var(--soft); }
+#info { flex: none; height: 27%; min-height: 130px; overflow: auto; padding: 10px 14px; border-top: 1px solid var(--line); }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+#kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); column-gap: 24px; margin: 0; }
+#kv div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px solid #eceef1; }
+#kv dt { color: var(--soft); } #kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#names { color: var(--soft); font-size: 12px; margin: 6px 0 0; }
+@media (max-width: 800px) { body { overflow: auto; } html, body { height: auto; } main { flex-direction: column-reverse; } #left, #right { width: 100% !important; min-width: 0; } #split, #hint { display: none; } #view { height: 62vh; flex: none; } #info { height: auto; } #tables { overflow-x: auto; } tr.tot td { position: static; } }
+@media print { body, main, #left, #tables { display: block; overflow: visible; height: auto; } #right, #split, #tabs, #xlsx { display: none; } #left { width: 100% !important; } }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><span id="meta"></span><button id="xlsx" type="button" title="All the tables as one Excel workbook">Download Excel</button></header>
+<main>
+  <div id="left"><div id="tabs" role="tablist"></div><div id="tables"></div><div id="notes"></div></div>
+  <div id="split" title="Drag to resize"></div>
+  <div id="right">
+    <div id="view">
+      <div id="tools">
+        <button id="b3d" type="button" title="The whole scheme from the south-west">3D view</button><button id="btop" type="button" title="From above, north up">Plan</button>
+        <select id="views" aria-label="Saved views" hidden></select>
+        <button id="bcol" type="button" aria-pressed="false" title="Colour each building differently, or by use">Colour by building</button>
+        <button id="bfloors" type="button" aria-pressed="true" title="Show or hide the floor lines">Floor lines</button>
+        <button id="blabels" type="button" aria-pressed="false" title="Show or hide the names of the buildings">Labels</button>
+        <button id="bctx" type="button" aria-pressed="true" title="Show or hide the terrain, the neighbours and the trees">Context</button>
+        <button id="bclear" type="button" hidden>Clear selection</button>
+      </div>
+      <div id="north" aria-hidden="true"><svg viewBox="-32 -32 64 64"><circle r="21" fill="#fff" fill-opacity=".85" stroke="#6b7280"/><path d="M0-19 9 13 0 7Z" fill="#6b7280"/><path d="M0-19-9 13 0 7Z" fill="#111827"/><text y="-23" text-anchor="middle" font-size="10" font-weight="700" fill="#111827">N</text></svg></div>
+      <div id="legend"></div><div id="tip"></div>
+      <div id="hint">Drag to orbit · right-drag to pan · wheel to zoom<br>Click a volume, the legend or a table row to pick it out (Ctrl to add)</div>
+    </div>
+    <div id="info" aria-live="polite"><h2 id="what"></h2><dl id="kv"></dl><p id="names"></p></div>
+  </div>
+</main>
+<script>/*THREE*/</script>
+<script>
+// Made by the KCA Massing Tool (js/web.js): D is the option. Nothing here goes to the internet
+const D = /*DATA*/null;
+(() => {
+'use strict';
+const $ = id => document.getElementById(id), V = D.volumes, useOf = id => D.uses.find(u => u.id === id);
+const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), text == null ? {} : { textContent: text }, props);
+const nf = [0, 1, 2].map(n => new Intl.NumberFormat('en-GB', { minimumFractionDigits: n, maximumFractionDigits: n })), show = (v, n) => (v == null ? '–' : typeof v === 'number' ? nf[n || 0].format(v) : v);
+const natural = new Intl.Collator('en-GB', { numeric: true }).compare, press = (b, on) => b.setAttribute('aria-pressed', on);
+const heading = [D.project, D.name].filter(Boolean).join(' – ');
+document.title = `${heading} – massing`; $('title').textContent = heading;
+$('meta').textContent = [D.job && `Job no. ${D.job}`, D.client, D.date, 'KCA'].filter(Boolean).join(' · ');
+if (D.warn) $('notes').append(el('p', D.warn, { className: 'warn' }));
+for (const n of D.notes) $('notes').append(el('p', n));
+
+// ---------- colours and groups ----------
+const groups = key => { const m = new Map(); V.forEach((v, i) => { if (!m.has(v[key])) m.set(v[key], []); m.get(v[key]).push(i); }); return m; };
+const byUse = groups('use'), byBuilding = groups('b'), hues = new Map([...byBuilding.keys()].sort(natural).map((b, k) => [b, `hsl(${(k * 137.508 + 20) % 360}, ${[62, 52, 58][k % 3]}%, ${[46, 62, 38][k % 3]}%)`]));
+let perBuilding = false, picked = new Set(), three = null;
+const colour = v => (perBuilding ? hues.get(v.b) : useOf(v.use).colour);
+
+// ---------- what is picked ----------
+const add = e => e.ctrlKey || e.metaKey || e.shiftKey;
+function pick(list, more) {
+  if (more) { const s = new Set(picked), all = list.every(i => s.has(i)); for (const i of list) all ? s.delete(i) : s.add(i); picked = s; }
+  else picked = list.length === picked.size && list.every(i => picked.has(i)) ? new Set() : new Set(list);
+  for (const r of rows) r.tr.classList.toggle('on', picked.size > 0 && r.m.length === picked.size && r.m.every(i => picked.has(i)));
+  $('bclear').hidden = !picked.size;
+  info(); three?.paint();
+}
+function info() {
+  const list = [...picked].map(i => V[i]), kv = rows => $('kv').replaceChildren(...rows.map(([a, b]) => { const d = el('div'); d.append(el('dt', a), el('dd', b)); return d; }));
+  $('names').textContent = '';
+  if (!list.length) { $('what').textContent = 'Whole option'; return kv(D.figures.map(([t, v, n, u]) => [t, show(v, n) + (u === '%' ? '%' : u && ` ${u}`)])); }
+  const real = list.filter(v => v.use !== 'parking'), park = list.filter(v => v.use === 'parking'), sum = (l, f) => l.reduce((s, v) => s + f(v), 0), m2 = v => `${show(v)} m²`;
+  const areas = [...(real.length ? [...D.homes.map((h, k) => [`Homes at ${h} m² NIA`, show(sum(real, v => v.homes[k]))]), ['GEA', m2(sum(real, v => v.gea))], ['GIA', m2(sum(real, v => v.gia))], ['NIA', m2(sum(real, v => v.nia))]] : []), ...(park.length ? [['Parking GEA, not in the total', m2(sum(park, v => v.gea))]] : [])];
+  if (list.length === 1) { const v = list[0]; $('what').textContent = `Volume ${v.id}`; return kv([['Building', v.b], ['Use', useOf(v.use).name], ['Levels', v.levels], ['Storeys', show(v.storeys)], ['Height', `${show(v.z1 - v.z0, 1)} m`], ['Floor area, each storey', m2(v.area)], ...areas]); }
+  const b = new Set(list.map(v => v.b)), whole = b.size === 1 && byBuilding.get(list[0].b).length === list.length;
+  $('what').textContent = whole ? `Building ${list[0].b}` : `${list.length} volumes picked`;
+  kv([['Volumes', show(list.length)], ...areas]);
+  const names = list.map(v => v.id).sort(natural); $('names').textContent = names.slice(0, 60).join(', ') + (names.length > 60 ? ` and ${names.length - 60} more` : '');
+}
+$('bclear').onclick = () => pick([]);
+addEventListener('keydown', e => { if (e.key === 'Escape') pick([]); });
+
+function legend() {
+  const g = perBuilding ? byBuilding : byUse, keys = perBuilding ? [...g.keys()].sort(natural) : D.uses.map(u => u.id).filter(k => g.has(k));
+  $('legend').classList.toggle('many', keys.length > 14);
+  $('legend').replaceChildren(...keys.map(k => { const b = el('button', null, { type: 'button' }), i = el('i'); i.style.background = perBuilding ? hues.get(k) : useOf(k).colour; b.append(i, perBuilding ? k : useOf(k).name, el('b', String(g.get(k).length), { title: 'Volumes' })); b.onclick = e => pick(g.get(k), add(e)); return b; }));
+}
+$('bcol').onclick = () => { perBuilding = !perBuilding; press($('bcol'), perBuilding); legend(); three?.paint(); };
+
+// ---------- tables ----------
+const rows = [], tables = D.tables.map((t, n) => {
+  const b = el('button', t.title, { type: 'button' }), table = el('table'), head = el('tr'), body = el('tbody'), top = el('thead'), num = i => (t.cols[i][1] === null ? '' : 'num');
+  b.setAttribute('role', 'tab'); b.onclick = () => tab(n);
+  t.cols.forEach(([name], i) => head.append(el('th', name, { className: num(i), scope: 'col' })));
+  for (const r of t.rows) {
+    const tr = el('tr', null, { className: r.k });
+    r.c.forEach((v, i) => tr.append(el('td', v === null ? (num(i) && r.k === 'row' ? '–' : '') : show(v, t.cols[i][1]), { className: num(i) })));
+    tr.onclick = e => { if (!String(getSelection())) pick(r.k === 'tot' ? [] : r.m, add(e)); };
+    if (r.k !== 'tot') rows.push({ tr, m: r.m, n });
+    body.append(tr);
+  }
+  top.append(head); table.append(top, body); $('tabs').append(b); $('tables').append(table);
+  return { b, table };
+});
+function tab(n) { tables.forEach((t, i) => { t.table.hidden = i !== n; t.b.setAttribute('aria-selected', i === n); }); $('tables').scrollTop = 0; reveal(); }
+const reveal = () => rows.find(r => r.tr.classList.contains('on') && !r.tr.closest('table').hidden)?.tr.scrollIntoView({ block: 'center' });
+
+// ---------- 3D ----------
+function make3d() {
+  const T = THREE, box = $('view'), gl = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }), scene = new T.Scene(), cam = new T.PerspectiveCamera(40, 1, 1, 50000), TAN = Math.tan(Math.PI / 9);
+  cam.up.set(0, 0, 1); gl.setPixelRatio(Math.min(devicePixelRatio, 2)); gl.setClearColor('#f3f4f6'); box.prepend(gl.domElement);
+  const turn = new T.OrbitControls(cam, gl.domElement);
+  turn.enableDamping = true; turn.dampingFactor = 0.15; turn.maxPolarAngle = Math.PI * 0.495; turn.zoomToCursor = true;
+  let dirty = true;
+  const draw = () => { dirty = true; };
+  const mat = (o, back) => new T.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: back ? 2 : 1, polygonOffsetUnits: back ? 2 : 1, ...o });
+  const lines = (list, m) => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(list, 3)); return new T.LineSegments(g, m); };
+  const solid = ([outer, ...holes], z0, z1) => { const s = new T.Shape(outer.map(q => new T.Vector2(...q))); s.holes = holes.map(h => new T.Path(h.map(q => new T.Vector2(...q)))); const g = new T.ExtrudeGeometry(s, { depth: z1 - z0, bevelEnabled: false }); g.translate(0, 0, z0); return g; };
+
+  // our volumes, and what runs down under them to the ground
+  const mats = new Map(), matOf = (c, faded) => { const k = c + faded; if (!mats.has(k)) mats.set(k, mat({ color: new T.Color().setStyle(c), ...(faded ? { transparent: true, opacity: 0.14, depthWrite: false } : {}) })); return mats.get(k); };
+  const edge = new T.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.6 }), edgeOff = new T.LineBasicMaterial({ color: '#1f2937', transparent: true, opacity: 0.09 }), floor = new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5 }), floorOff = new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.08 });
+  const all = new T.Box3(), blocks = [];
+  V.forEach((v, i) => v.polys.forEach(p => {
+    const mesh = new T.Mesh(solid(p, v.z0, v.z1)), l = [];
+    mesh.userData.i = i; mesh.geometry.computeBoundingBox(); all.union(mesh.geometry.boundingBox);
+    for (let s = 1, z = v.z0 + v.first; s < v.storeys; s++, z += v.typical) for (const r of p) r.forEach((a, k) => { const b = r[(k + 1) % r.length]; l.push(...a, z, ...b, z); });
+    const e = new T.LineSegments(new T.EdgesGeometry(mesh.geometry, 20), edge), f = lines(l, floor);
+    scene.add(mesh, e, f); blocks.push({ i, v, mesh, e, f });
+  }));
+  const feet = D.bases.flatMap(b => b.polys.map(p => { const mesh = new T.Mesh(solid(p, b.z0, b.z1)); scene.add(mesh); return { b, mesh }; }));
+  const c = all.getCenter(new T.Vector3()), size = all.getSize(new T.Vector3()), far = Math.max(size.length() / 2, 20);
+
+  // context
+  const ctx = [], C = D.context;
+  if (C) {
+    const tri = [], edges = [];
+    const grey = mat({ color: '#d5d8dd' }), line = new T.LineBasicMaterial({ color: '#8b929c', transparent: true, opacity: 0.45 });
+    for (const b of C.buildings) { const g = solid([b.p], b.z0, b.z1).toNonIndexed(), a = g.getAttribute('position').array; for (const x of a) tri.push(x); b.p.forEach((q, k) => { const r = b.p[(k + 1) % b.p.length]; edges.push(...q, b.z1, ...r, b.z1, ...q, b.z0, ...q, b.z1); }); }
+    if (tri.length) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(tri, 3)); g.computeVertexNormals(); ctx.push(new T.Mesh(g, grey), lines(edges, line)); }
+    const t = C.terrain;
+    if (t) {
+      const g = new T.BufferGeometry(), pos = [], idx = [];
+      for (let j = 0; j < t.ny; j++) for (let i = 0; i < t.nx; i++) pos.push(t.p[0] + i * t.step, t.p[1] + j * t.step, t.z[j * t.nx + i] ?? 0);
+      for (let j = 0; j + 1 < t.ny; j++) for (let i = 0; i + 1 < t.nx; i++) { const a = j * t.nx + i, q = [a, a + 1, a + t.nx, a + t.nx + 1]; if (q.every(k => t.z[k] !== null)) idx.push(q[0], q[1], q[3], q[0], q[3], q[2]); }
+      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      ctx.push(new T.Mesh(g, mat({ color: '#e6e4da', side: T.DoubleSide }, true)));
+    }
+    if (C.trees.length) {
+      const crown = new T.InstancedMesh(new T.IcosahedronGeometry(1, 1), new T.MeshLambertMaterial({ color: '#a9c79d' }), C.trees.length), stick = new T.InstancedMesh(new T.CylinderGeometry(0.15, 0.2, 1, 5).rotateX(Math.PI / 2), new T.MeshLambertMaterial({ color: '#8a7560' }), C.trees.length), m = new T.Matrix4();
+      C.trees.forEach(([x, y, z, h, r], i) => { const up = Math.min(h * 0.4, r * 1.2); crown.setMatrixAt(i, m.makeScale(r, r, up).setPosition(x, y, z + h - up)); stick.setMatrixAt(i, m.makeScale(1, 1, h - up).setPosition(x, y, z + (h - up) / 2)); });
+      ctx.push(crown, stick);
+    }
+    scene.add(...ctx);
+  }
+  // a flat ground, for when there is no terrain or it is hidden
+  const flat = new T.Mesh(new T.PlaneGeometry(far * 6 + 400, far * 6 + 400), mat({ color: '#e8e9ec' }, true));
+  flat.position.set(c.x, c.y, Math.min(0, all.min.z) - 0.05); scene.add(flat);
+  const red = new T.LineDashedMaterial({ color: '#c0392b', dashSize: 6, gapSize: 3 });
+  for (const s of D.sites) { const l = lines(s.line.flatMap((a, k) => { const b = s.line[(k + 1) % s.line.length]; return [a[0], a[1], a[2] + 0.25, b[0], b[1], b[2] + 0.25]; }), red); l.computeLineDistances(); scene.add(l); }
+  const ground = on => { for (const m of ctx) m.visible = on; flat.visible = !(on && C?.terrain); draw(); };
+  ground(true); $('bctx').hidden = !ctx.length;
+  $('bctx').onclick = () => { const on = $('bctx').getAttribute('aria-pressed') !== 'true'; press($('bctx'), on); ground(on); };
+
+  scene.add(new T.HemisphereLight('#ffffff', '#b8bcc4', 2.1));
+  const sun = new T.DirectionalLight('#ffffff', 1.9); sun.position.set(c.x - far * 1.4, c.y - far, c.z + far * 2.4); sun.target.position.copy(c); scene.add(sun, sun.target);
+
+  // names over the buildings, the same size on screen at any distance
+  const labels = [...byBuilding].map(([name, list]) => {
+    const b = new T.Box3(), cv = el('canvas'), g = cv.getContext('2d'), font = '600 40px "Segoe UI", Arial, sans-serif';
+    for (const q of blocks) if (list.includes(q.i)) b.union(q.mesh.geometry.boundingBox);
+    g.font = font; cv.width = Math.ceil(g.measureText(name).width) + 28; cv.height = 60;
+    g.font = font; g.fillStyle = 'rgba(17,24,39,.88)'; g.beginPath(); g.roundRect(0, 0, cv.width, 60, 10); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(name, 14, 32);
+    const map = new T.CanvasTexture(cv); map.colorSpace = T.SRGBColorSpace;
+    const s = new T.Sprite(new T.SpriteMaterial({ map, depthTest: false, sizeAttenuation: false })); s.center.set(0.5, -0.3); s.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.max.z); s.renderOrder = 10; s.visible = false; s.userData.r = cv.width / 60; scene.add(s); return s;
+  });
+  $('blabels').onclick = () => { const on = $('blabels').getAttribute('aria-pressed') !== 'true'; press($('blabels'), on); for (const s of labels) s.visible = on; draw(); };
+  $('bfloors').onclick = () => { const on = $('bfloors').getAttribute('aria-pressed') !== 'true'; press($('bfloors'), on); for (const b of blocks) b.f.visible = on; draw(); };
+
+  // ---------- where to look from ----------
+  const look = (pos, tgt, zoom = 1) => { cam.zoom = zoom; cam.updateProjectionMatrix(); turn.target.set(...tgt); cam.position.set(...pos); turn.update(); draw(); };
+  const away = () => { const k = Math.min(1, cam.aspect); return far / Math.sin(Math.atan(TAN * k)) * 0.9; };
+  const iso = () => { const d = away(), e = 0.6; look([c.x - d * Math.cos(e) * Math.SQRT1_2, c.y - d * Math.cos(e) * Math.SQRT1_2, c.z + d * Math.sin(e)], [c.x, c.y, c.z]); };
+  $('b3d').onclick = iso; $('btop').onclick = () => look([c.x, c.y - 0.001 * away(), c.z + away()], [c.x, c.y, c.z]);
+  if (D.views.length) {
+    $('views').hidden = false; $('views').append(new Option('Saved views…', ''), ...D.views.map((v, i) => new Option(v.name, i)));
+    $('views').onchange = () => { const v = D.views[$('views').value]; $('views').value = ''; if (!v) return;
+      if (v.kind === 'persp') return look(v.pos, v.tgt, v.zoom);
+      const d = v.half / (v.zoom || 1) / TAN, w = v.pos.map((x, k) => x - v.tgt[k]), n = Math.hypot(...w) || 1; look(v.tgt.map((x, k) => x + w[k] / n * d), v.tgt); }; // an axonometric, as near as a perspective gets
+  }
+
+  // ---------- picking ----------
+  const ray = new T.Raycaster(), meshes = blocks.map(b => b.mesh), tip = $('tip');
+  const under = e => { const r = gl.domElement.getBoundingClientRect(); ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); const h = ray.intersectObjects(meshes, false).map(x => x.object.userData.i); return (picked.size ? h.find(i => picked.has(i)) : undefined) ?? h[0] ?? -1; };
+  let down = null, last = 0;
+  gl.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; tip.style.display = 'none'; });
+  gl.domElement.addEventListener('pointerup', e => { if (!down || e.button || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; const i = under(e); if (i >= 0) pick([i], add(e)); else if (!add(e)) pick([]); reveal(); });
+  gl.domElement.addEventListener('pointermove', e => {
+    if (e.buttons || e.timeStamp - last < 40) return; last = e.timeStamp;
+    const i = under(e), r = box.getBoundingClientRect(); gl.domElement.style.cursor = i < 0 ? '' : 'pointer'; tip.style.display = i < 0 ? 'none' : 'block'; if (i < 0) return;
+    tip.textContent = `${V[i].id} · ${useOf(V[i].use).name} · ${V[i].storeys} ${V[i].storeys === 1 ? 'storey' : 'storeys'}`;
+    tip.style.left = `${Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 4)}px`; tip.style.top = `${e.clientY - r.top + 12}px`;
+  });
+  gl.domElement.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+
+  function paint() {
+    for (const b of blocks) { const on = !picked.size || picked.has(b.i); b.mesh.material = matOf(colour(b.v), !on); b.mesh.renderOrder = on ? 0 : 1; b.e.material = on ? edge : edgeOff; b.f.material = on ? floor : floorOff; }
+    for (const f of feet) f.mesh.material = matOf(colour(f.b), picked.size > 0);
+    draw();
+  }
+  let sized = '';
+  function resize() {
+    const w = box.clientWidth, h = box.clientHeight; if (!w || !h || sized === `${w},${h}`) return; sized = `${w},${h}`;
+    gl.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix();
+    for (const s of labels) { const k = 22 / h * 2 * TAN; s.scale.set(k * s.userData.r, k, 1); }
+    dirty = false; gl.render(scene, cam);
+  }
+  new ResizeObserver(resize).observe(box);
+  resize(); iso(); paint();
+  turn.addEventListener('change', draw);
+  const dial = $('north').firstElementChild;
+  (function loop() {
+    requestAnimationFrame(loop); turn.update();
+    if (!dirty) return; dirty = false; gl.render(scene, cam);
+    dial.style.transform = `rotateX(${turn.getPolarAngle() * 0.75}rad) rotate(${turn.getAzimuthalAngle()}rad)`;
+  })();
+  return { paint };
+}
+
+// ---------- Excel: a workbook of the tables, written here ----------
+function workbook() {
+  const x = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''), col = n => (n > 25 ? col(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + n % 26);
+  // styles: 0 text, 1 bold; then whole numbers, one decimal, two decimals, each plain and bold
+  const sheet = (rows, freeze) => {
+    const w = []; for (const r of rows) if (r.c.length > 1) r.c.forEach((v, i) => { w[i] = Math.max(w[i] || 9, Math.min(60, String(typeof v === 'number' ? Math.round(v) : v ?? '').length + 3)); });
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">${freeze ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : ''}</sheetView></sheetViews>${w.length ? `<cols>${w.map((v, i) => `<col min="${i + 1}" max="${i + 1}" width="${v}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${rows.map((r, n) => `<row r="${n + 1}">${r.c.map((v, i) => (v == null || v === '' ? '' : typeof v === 'number' ? `<c r="${col(i)}${n + 1}" s="${2 + 2 * (r.d?.[i] || 0) + (r.b ? 1 : 0)}"><v>${v}</v></c>` : `<c r="${col(i)}${n + 1}" s="${r.b ? 1 : 0}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  };
+  const about = [{ c: ['Option', D.name] }, { c: ['Project', D.project] }, { c: ['Job number', D.job] }, { c: ['Exported', D.date] }, { c: [] }, { c: ['Key figures'], b: 1 }, ...D.figures.map(([t, v, n, u]) => ({ c: [t + (u ? ` (${u})` : ''), v], d: [0, n] })), { c: [] }, { c: ['Notes'], b: 1 }, ...[D.warn, ...D.notes].filter(Boolean).map(n => ({ c: [n] })), ...(D.sources?.length ? [{ c: [] }, { c: ['Context', 'Source', 'By', 'Accuracy'], b: 1 }, ...D.sources.map(c => ({ c }))] : [])];
+  const list = [['About', sheet(about)], ...D.tables.map(t => [t.title, sheet([{ c: t.cols.map(q => q[0]), b: 1 }, ...t.rows.map(r => ({ c: r.c, d: t.cols.map(q => q[1]), b: r.k !== 'row' }))], true)])];
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', pack = 'http://schemas.openxmlformats.org/package/2006', type = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  const font = b => `<font>${b ? '<b/>' : ''}<sz val="10"/><name val="Arial"/></font>`, xf = (n, b) => `<xf numFmtId="${n}" fontId="${b}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>`;
+  return zip([
+    ['[Content_Types].xml', `${head}<Types xmlns="${pack}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/>${list.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${type}.worksheet+xml"/>`).join('')}</Types>`],
+    ['_rels/.rels', `${head}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `${head}<workbook xmlns="${main}" xmlns:r="${rel}"><sheets>${list.map(([n], i) => `<sheet name="${x(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${pack}/relationships">${list.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${rel}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${list.length + 1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', `${head}<styleSheet xmlns="${main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.0"/></numFmts><fonts count="2">${font(0)}${font(1)}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">${[0, 3, 164, 4].map(n => xf(n, 0) + xf(n, 1)).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ...list.map(([, s], i) => [`xl/worksheets/sheet${i + 1}.xml`, s]),
+  ]);
+}
+function zip(files) { // stored, not compressed
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }), enc = new TextEncoder(), parts = [], dir = [];
+  const bytes = (...f) => { const d = new DataView(new ArrayBuffer(f.reduce((s, [n]) => s + n, 0))); let o = 0; for (const [n, v] of f) { if (n === 2) d.setUint16(o, v, true); else d.setUint32(o, v, true); o += n; } return new Uint8Array(d.buffer); };
+  let off = 0;
+  for (const [path, text] of files) {
+    const name = enc.encode(path), data = enc.encode(text); let c = 0xffffffff; for (const b of data) c = table[(c ^ b) & 255] ^ (c >>> 8);
+    const same = [[2, 0x0800], [2, 0], [2, 0], [2, 0x21], [4, (c ^ 0xffffffff) >>> 0], [4, data.length], [4, data.length], [2, name.length], [2, 0]];
+    parts.push(bytes([4, 0x04034b50], [2, 20], ...same), name, data); dir.push(bytes([4, 0x02014b50], [2, 20], [2, 20], ...same, [2, 0], [2, 0], [2, 0], [4, 0], [4, off]), name);
+    off += 30 + name.length + data.length;
+  }
+  return new Blob([...parts, ...dir, bytes([4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, dir.reduce((s, d) => s + d.length, 0)], [4, off], [2, 0])], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+$('xlsx').onclick = () => { const a = el('a', null, { href: URL.createObjectURL(workbook()), download: `${D.name.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Option'}_Areas_${D.day}.xlsx` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
+
+// ---------- the bar between the tables and the 3D ----------
+{ const s = $('split'); let on = false;
+  s.onpointerdown = e => { on = true; s.classList.add('drag'); s.setPointerCapture(e.pointerId); };
+  s.onpointermove = e => { if (on) $('left').style.width = `${Math.min(78, Math.max(20, e.clientX / innerWidth * 100))}%`; };
+  s.onpointerup = s.onpointercancel = () => { on = false; s.classList.remove('drag'); }; }
+
+legend(); tab(0); info();
+try { three = make3d(); } catch (e) { console.error(e); $('view').replaceChildren(el('p', 'This browser cannot show the 3D. The tables work as usual; for the 3D, open the file in Chrome or Edge.')); }
+})();
+</script>
+</body>
+</html>
