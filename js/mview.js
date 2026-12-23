@@ -257,8 +257,8 @@ export function makeModelView(ctx) {
     fragmentShader: 'uniform sampler2D a, b; uniform float w; varying vec2 vUv; void main() { gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), w); }' });
   // The edges of the buildings: drawn where the normal or the distance jumps, in a render of normals and
   // distances (edgeMat), over the buildings and their outline; ew: their width in pixels, 0 for none
-  const show = new T.ShaderMaterial({ defines: { R: 1 }, uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 }, bare: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
-    fragmentShader: `uniform sampler2D a, e; uniform float k, ew, bare; uniform vec2 px; varying vec2 vUv;
+  const show = new T.ShaderMaterial({ defines: { R: 1 }, uniforms: { a: { value: null }, k: { value: 0.52 }, e: { value: null }, px: { value: new T.Vector2() }, ew: { value: 0 }, bare: { value: 0 }, back: { value: 0 }, full: { value: new T.Vector4(0, 0, 1, 1) } }, vertexShader: vs, depthTest: false, depthWrite: false,
+    fragmentShader: `uniform sampler2D a, e; uniform float k, ew, bare, back; uniform vec4 full; uniform vec2 px; varying vec2 vUv;
       vec3 tone(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
       float ink(vec2 uv) { // how far this pixel is from the nearest edge, as a share of the line: 1 on the line, 0 off it
@@ -270,8 +270,10 @@ export function makeModelView(ctx) {
         return clamp(ew * 0.5 + 0.5 - sqrt(best), 0.0, 1.0);
       }
       void main() {
-        vec4 s = texture2D(a, vUv); float sa = bare > 0.5 ? s.a : 1.0; // bare: no backdrop, the average holds how much of the pixel the model covers
-        vec3 c = tone((bare > 0.5 ? s.rgb / max(s.a, 1e-4) : s.rgb) * k); vec2 d = vUv - 0.5; if (bare < 0.5) c *= 1.0 - 0.18 * dot(d, d) * 2.0;
+        vec4 s = texture2D(a, vUv); vec2 fu = full.xy + vUv * full.zw; // fu: where in the whole picture, as a PNG is made in tiles
+        if (back > 0.5) s = vec4(s.rgb + pow(mix(vec3(0.839, 0.820, 0.788), vec3(0.957, 0.949, 0.933), fu.y), vec3(2.2)) * (1.0 - s.a), 1.0); // the studio backdrop, once over the whole picture
+        float sa = bare > 0.5 ? s.a : 1.0; // bare: no backdrop, the average holds how much of the pixel the model covers
+        vec3 c = tone((bare > 0.5 ? s.rgb / max(s.a, 1e-4) : s.rgb) * k); vec2 d = fu - 0.5; if (bare < 0.5) c *= 1.0 - 0.18 * dot(d, d) * 2.0;
         c = srgb(c);
         float ia = ew > 0.0 ? 0.85 * ink(vUv) * min(1.0, ew) : 0.0, oa = ia + sa * (1.0 - ia); // a solid line of even width, on the screen colours (after sRGB) so it reads dark also on dark woods
         gl_FragColor = vec4((vec3(0.09, 0.07, 0.05) * ia + c * sa * (1.0 - ia)) / max(oa, 1e-4), oa);
@@ -551,7 +553,7 @@ export function makeModelView(ctx) {
     const km = key1.shadow.mapSize.x, big = Math.min(8192, r.capabilities.maxTextureSize);
     try {
       hi = true; build(); aimCut();
-      if (clear) { scene.background = null; r.setClearColor(0x000000, 0); show.uniforms.bare.value = 1; }
+      scene.background = null; r.setClearColor(0x000000, 0); show.uniforms.bare.value = clear ? 1 : 0; show.uniforms.back.value = clear ? 0 : 1; // the backdrop added in the last step, over the whole picture, not once in each tile
       if (big > km) { key1.shadow.mapSize.set(big, big); key1.shadow.map?.dispose(); key1.shadow.map = null; } // sharper sun shadows for print
       view.cam.updateMatrixWorld();
       sky = skySet(2 * PRINT);
@@ -561,6 +563,7 @@ export function makeModelView(ctx) {
         edges(t, view.cam, off);
         let src = null;
         for (let i = 0; i < PRINT; i++) { src = pass(t, i, view.cam, PRINT, off, true); if (i % 4 === 3) { await new Promise(ok => requestAnimationFrame(ok)); progress((ty * nx + tx + (i + 1) / PRINT) / (nx * ny)); } }
+        show.uniforms.full.value.set((x - M) / w, 1 - (y - M + most) / h, most / w, most / h);
         present(src, out, t, scale);
         await r.readRenderTargetPixelsAsync(out, M, most - M - th, tw, th, px); // WebGL counts rows from the bottom
         const img = g.createImageData(tw, th);
@@ -570,7 +573,7 @@ export function makeModelView(ctx) {
       return c;
     } finally {
       drop(t); out.dispose(); rnd = Math.random; hi = false;
-      if (clear) { show.uniforms.bare.value = 0; r.setClearColor(cc, ca); }
+      show.uniforms.bare.value = show.uniforms.back.value = 0; show.uniforms.full.value.set(0, 0, 1, 1); r.setClearColor(cc, ca);
       if (key1.shadow.mapSize.x !== km) { key1.shadow.mapSize.set(km, km); key1.shadow.map?.dispose(); key1.shadow.map = null; }
       r.setRenderTarget(null); busy = false; view.draw();
     }
