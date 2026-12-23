@@ -490,6 +490,23 @@ export class View {
     const k = this.sunL.shadow.camera; k.left = k.bottom = -R; k.right = k.top = R; k.near = 1; k.far = 2 * d + e.top; k.updateProjectionMatrix();
     this.sunL.target.updateMatrixWorld(); this.sunL.updateMatrixWorld();
   }
+  // In 3D, whether a point (BNG, z from our 0) is in front of the camera: what is behind it would show mirrored in the sky
+  ahead(p, z) {
+    if (this.mode !== '3d') return true;
+    const v = new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], z).project(this.cam);
+    return v.z > -1 && v.z < 1;
+  }
+  // In 3D, whether one of our buildings stands between the camera and a point (the context and the terrain are
+  // tested by terr.js, faster than with their meshes)
+  hidden(p, z) {
+    if (this.mode !== '3d') return false;
+    const to = new T.Vector3(p[0] - this.o[0], p[1] - this.o[1], z), from = this.cam.getWorldPosition(new T.Vector3()), d = to.distanceTo(from);
+    if (d < 1) return false;
+    const r = this.hider || (this.hider = new T.Raycaster());
+    r.set(from, to.clone().sub(from).normalize()); r.far = d - Math.max(1, d * 0.01); // not the ground the point sits on
+    const solid = this.masses.children.filter(m => m.isMesh && m.visible && m.userData.id);
+    return r.intersectObjects(solid, false).some(h => !this.crop?.gone?.([h.point.x + this.o[0], h.point.y + this.o[1]], h.point.z));
+  }
   pick(x, y) {
     const r = new T.Raycaster();
     r.setFromCamera(new T.Vector2(x / this.w * 2 - 1, 1 - y / this.h * 2), this.cam);

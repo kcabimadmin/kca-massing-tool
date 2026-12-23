@@ -150,13 +150,39 @@ export function makeTerrain(ctx) {
     return out;
   }
   // in plan or 3D: drawn over the terrain, upright, with the level in m AOD
+  // In 3D, whether a context building or the terrain stands between the camera and a point (BNG, z from our 0):
+  // the ray is tested against the prisms in plan and walked over the terrain grid, far faster than their meshes
+  const boxes = new WeakMap(); // the box of each context building in plan, while it is the same object
+  function blocked(p, z) {
+    const e = view.cam.position, a = [e.x + view.o[0], e.y + view.o[1], e.z], d = [p[0] - a[0], p[1] - a[1], z - a[2]], len = Math.hypot(d[0], d[1]);
+    if (len < 1) return false;
+    const end = 1 - Math.min(0.5, 3 / len); // the last metres: the ground the point sits on
+    const zAt = k => a[2] + d[2] * k;
+    const x0 = Math.min(a[0], p[0]), x1 = Math.max(a[0], p[0]), y0 = Math.min(a[1], p[1]), y1 = Math.max(a[1], p[1]);
+    if (show.b) for (const c of ctx.opt().project.context || []) {
+      let b = boxes.get(c); if (!b) { const xs = c.points.map(q => q[0]), ys = c.points.map(q => q[1]); boxes.set(c, b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]); }
+      if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1) continue;
+      const lo = c.base - (c.foot || 0), hi = c.base + c.h, q = c.points;
+      for (let i = 0; i < q.length; i++) { // where the ray crosses a side, is it between the foot and the top?
+        const u = q[i], v = q[(i + 1) % q.length], s = [v[0] - u[0], v[1] - u[1]], den = d[0] * s[1] - d[1] * s[0];
+        if (Math.abs(den) < 1e-12) continue;
+        const k = ((u[0] - a[0]) * s[1] - (u[1] - a[1]) * s[0]) / den, m = ((u[0] - a[0]) * d[1] - (u[1] - a[1]) * d[0]) / den;
+        if (k > 0 && k < end && m >= 0 && m <= 1) { const h = zAt(k); if (h >= lo && h <= hi) return true; }
+      }
+    }
+    const t = show.t ? terr() : null;
+    if (t) { const g0 = ground(), n = Math.ceil(len / (t.step / 2)); for (let i = 1; i < n * end; i++) { const k = i / n, h = terrainAt(t, a[0] + d[0] * k, a[1] + d[1] * k); if (h !== null && h - g0 > zAt(k) + 0.2) return true; } }
+    return false;
+  }
   function labels() {
     const t = show.t ? terr() : null; if (!t) return;
     const c = lines(t), g = view.g, g0 = ground(), plan = view.mode === 'plan', dec = show.step < 1 ? 1 : 0;
     for (const [x, y, a, lv] of c.tags) {
       if (view.crop?.gone([x, y], lv - g0, false)) continue;
+      if (!plan && !view.ahead([x, y], lv - g0)) continue; // behind the camera: it would show in the sky
       const p = view.toScreen([x, y], plan ? undefined : lv - g0);
       if (!p.every(Number.isFinite) || p[0] < -40 || p[1] < -40 || p[0] > view.w + 40 || p[1] > view.h + 40) continue;
+      if (!plan) { if (blocked([x, y], lv - g0 + 0.3) || view.hidden([x, y], lv - g0 + 0.3)) continue; } // behind a building or a hill
       const q = view.toScreen([x + Math.cos(a), y + Math.sin(a)], plan ? undefined : lv - g0);
       let ang = Math.atan2(q[1] - p[1], q[0] - p[0]);
       if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI;
