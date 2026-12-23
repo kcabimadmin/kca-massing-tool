@@ -16,6 +16,21 @@ import { TREES, TREE_DEFAULT, shapes, stance, dice } from './mtree.js';
 export const PLINTHS = { tight: [1.25, 15], medium: [1.8, 30], wide: [2.8, 50] }; // times the scheme's half size, plus metres
 const LIVE = 48, PRINT = 160; // renders averaged on screen and for the PNG
 const STILL = [[0.35, 0.2, 0.91], [-0.3, -0.25, 0.92]]; // the two sky lights of the steady render
+// The frame of Export PNG, as in a render program's safe frame: a width to height ratio, or none for the whole view.
+// 'page': the picture on a page of Presentation (pres.js: 392 × 250 mm on A3)
+export const FRAMES = [['view', 'Frame: whole view', 0], ['page', 'Frame: Presentation page', 392 / 250], ['a', 'Frame: A3 / A4 (√2 : 1)', Math.SQRT2], ['16:9', 'Frame: 16 : 9', 16 / 9], ['3:2', 'Frame: 3 : 2', 3 / 2], ['4:3', 'Frame: 4 : 3', 4 / 3], ['1:1', 'Frame: square', 1], ['4:5', 'Frame: 4 : 5 upright', 4 / 5]];
+export const frameOf = id => FRAMES.find(f => f[0] === id) || FRAMES[0];
+// The largest rectangle of that ratio in the view, centred, in CSS pixels
+export function frameRect(ratio, W, H) {
+  if (!ratio) return { x: 0, y: 0, w: W, h: H };
+  const w = Math.min(W, H * ratio), h = w / ratio;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+// The size of the PNG for a frame of the view: L pixels on its long side; and where it is in the whole view drawn at that scale
+export function pngBox(view, ratio, L) {
+  const f = frameRect(ratio, view.w, view.h), a = f.w / f.h, w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L), k = w / f.w;
+  return { w, h, crop: { W: Math.round(view.w * k), H: Math.round(view.h * k), x: Math.round(f.x * k), y: Math.round(f.y * k) } };
+}
 export const PNG_SIZES = [4000, 8000, 12000]; // pixels on the long side of the PNG, made in tiles so any graphics card can
 const TILE = 2048; // the largest piece rendered at once
 // The same random numbers for every tile of a PNG, so the soft shadows match across the joins
@@ -550,10 +565,10 @@ export function makeModelView(ctx) {
 
   // ---------- PNG ----------
   // The view as it is now, on a canvas of w x h pixels, in tiles; progress(share done) can stop it by throwing. Also for Presentation (pres.js)
-  async function picture(w, h, progress, clear = false) { // clear: with a transparent background
+  async function picture(w, h, progress, clear = false, crop = null) { // clear: with a transparent background; crop: w x h is this part of a view drawn W x H (the frame)
     busy = true;
-    const cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
-    const most = Math.min(r.capabilities.maxTextureSize, TILE), scale = w / view.w;
+    const cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha(), F = crop || { W: w, H: h, x: 0, y: 0 };
+    const most = Math.min(r.capabilities.maxTextureSize, TILE), scale = F.W / view.w;
     const M = Math.ceil(Math.max(1, ew) * scale) + 8, step = most - 2 * M; // each tile is drawn a little larger and cut, so the lines meet at the joins
     const nx = Math.ceil(w / step), ny = Math.ceil(h / step), c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d'), t = makeTargets(most, most), out = new T.WebGLRenderTarget(most, most), px = new Uint8Array(most * most * 4);
@@ -565,7 +580,7 @@ export function makeModelView(ctx) {
       view.cam.updateMatrixWorld();
       sky = skySet(2 * PRINT);
       for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
-        const x = tx * step, y = ty * step, tw = Math.min(step, w - x), th = Math.min(step, h - y), off = { W: w, H: h, x: x - M, y: y - M };
+        const x = tx * step, y = ty * step, tw = Math.min(step, w - x), th = Math.min(step, h - y), off = { W: F.W, H: F.H, x: F.x + x - M, y: F.y + y - M };
         rnd = seeded(20261221);
         edges(t, view.cam, off);
         let src = null;
@@ -589,9 +604,9 @@ export function makeModelView(ctx) {
     if (!on || busy) return;
     if (!ctx.opt().buildings.length) return ctx.toast('Nothing to show yet: draw a building first.');
     ctx.toast('Making the model view…', 60000);
-    const a = view.w / view.h, L = pngSize, w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L);
+    const { w, h, crop } = pngBox(view, frameOf(ctx.frame?.()).at(2), pngSize);
     try {
-      const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000), bare), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+      const c = await picture(w, h, k => ctx.toast(`Making the model view… ${Math.round(100 * k)} %`, 60000), bare, crop), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('the picture is too large for this browser');
       await savePng(blob, pngName(ctx.opt().name, 'Model view'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }

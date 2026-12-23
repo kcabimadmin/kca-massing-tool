@@ -12,7 +12,7 @@ import { footOf } from './seat.js';
 import { inside, signedArea } from './geom.js';
 import { contours } from './terr.js';
 import { cutLine } from './crop.js';
-import { savePng, pngName } from './mview.js';
+import { savePng, pngName, pngBox, frameOf } from './mview.js';
 
 const TILE = 2048; // the largest piece of a PNG rendered at once
 const REF = 1500; // widths below are in pixels of a picture this long
@@ -357,7 +357,8 @@ export function makeSketchView(ctx) {
 
   // ---------- PNG ----------
   // The view as it is now, on a canvas of w x h pixels, in tiles; also for Presentation (pres.js)
-  async function picture(w, h) {
+  async function picture(w, h, crop = null) { // crop: w x h is this part of a view drawn W x H (the frame of Export PNG)
+    const F = crop || { W: w, H: h, x: 0, y: 0 };
     build(); busy = true;
     const size = Math.min(TILE, r.capabilities.maxTextureSize);
     const out = new T.WebGLRenderTarget(size, size, { samples: 4 }), px = new Uint8Array(size * size * 4), c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -365,7 +366,7 @@ export function makeSketchView(ctx) {
     try {
       view.cam.updateMatrixWorld();
       for (let y = 0; y < h; y += size) for (let x = 0; x < w; x += size) {
-        draw(out, w, h, { x, y, size });
+        draw(out, F.W, F.H, { x: F.x + x, y: F.y + y, size });
         await r.readRenderTargetPixelsAsync(out, 0, 0, size, size, px);
         const img = g.createImageData(size, size);
         for (let k = 0; k < size; k++) img.data.set(px.subarray((size - 1 - k) * size * 4, (size - k) * size * 4), k * size * 4); // WebGL counts rows from the bottom
@@ -378,9 +379,9 @@ export function makeSketchView(ctx) {
     if (!on || busy) return;
     if (!ctx.opt().buildings.length) return ctx.toast('Nothing to show yet: draw a building first.');
     ctx.toast('Making the sketch…', 60000);
-    const a = view.w / view.h, L = ctx.pngSize(), w = Math.round(a >= 1 ? L : L * a), h = Math.round(a >= 1 ? L / a : L);
+    const { w, h, crop } = pngBox(view, frameOf(ctx.frame?.()).at(2), ctx.pngSize());
     try {
-      const c = await picture(w, h), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+      const c = await picture(w, h, crop), blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('the picture is too large for this browser');
       await savePng(blob, pngName(ctx.opt().name, 'Sketch'), `${w} × ${h} px`, ctx.toast);
     } catch (e) { ctx.toast(`The PNG could not be made: ${e.message}`, 8000); }

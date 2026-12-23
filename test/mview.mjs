@@ -1,6 +1,6 @@
 // node test/mview.mjs   Model view: the plinth around the scheme and the context cut at its edge
 import assert from 'node:assert/strict';
-import { plinthOf, cutToPlinth, toLocal, toReal, sheets, groove, planarUv, WOODS, WOOD_DEFAULT } from '../js/mview.js';
+import { plinthOf, cutToPlinth, toLocal, toReal, sheets, groove, planarUv, WOODS, WOOD_DEFAULT, frameRect, pngBox, frameOf } from '../js/mview.js';
 
 let n = 0;
 const test = (name, f) => { f(); n++; console.log('ok  ' + name); };
@@ -59,5 +59,12 @@ test('model materials: texture coordinates in metres, and the defaults are woods
   assert.deepEqual(planarUv([0, 0, 5, 10, 0, 5, 0, 10, 5]), [0, 0, 10, 0, 0, 10]); // a top: by plan position
   assert.deepEqual(planarUv([0, 0, 0, 10, 0, 0, 10, 0, 3]), [0, 0, 10, 0, 10, 3]); // a side along x: by length and height
   for (const v of Object.values(WOOD_DEFAULT)) assert.ok(WOODS.some(w => w.id === v));
+});
+test('export frame: the largest rectangle of the ratio, centred; the PNG is that part of the view', () => {
+  assert.deepEqual(frameRect(0, 1000, 600), { x: 0, y: 0, w: 1000, h: 600 });
+  assert.deepEqual(frameRect(1, 1000, 600), { x: 200, y: 0, w: 600, h: 600 });
+  const b = pngBox({ w: 1000, h: 600 }, 2, 4000); // a wide frame in a less wide view: the full width
+  assert.deepEqual([b.w, b.h], [4000, 2000]); assert.deepEqual(b.crop, { W: 4000, H: 2400, x: 0, y: 200 });
+  assert.equal(frameOf('nonsense')[0], 'view'); near(frameOf('page')[2], 392 / 250);
 });
 console.log(`${n} tests passed`);
