@@ -3,7 +3,7 @@
 // double click, with no internet and no tool. web/page.html is the page and lib/three.web.js its 3D; this file works out
 // what goes in it, and is kept apart from the screen so it can be tested. In the page: metres from a point near the
 // scheme, z from the option's 0. Asked for in the Presentation dialog (pres.js).
-import { figures, USES, useOf, topStoreys, storeysOf, heightOf, levelName, overlaps } from './model.js';
+import { figures, USES, useOf, topStoreys, storeysOf, heightOf, levelName, overlaps, rateRows } from './model.js';
 import { volumes, bases } from './exp.js';
 import { bySite } from './site.js';
 import { groundOf, footOf } from './seat.js';
@@ -57,7 +57,7 @@ export function webData(opt, { context = true, near = opt.project.context || [],
   const sites = p.sites || [], [x0, y0, x1, y1] = bounds([...opt.buildings.flatMap(b => b.tiers.flatMap(t => t.outline.points)), ...sites.flatMap(s => s.points)]);
   const o = [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)], xy = q => [r3(q[0] - o[0]), r3(q[1] - o[1])], g0 = groundOf(p), t = context ? p.terrain : null;
   const by = [x0 - AROUND, y0 - AROUND, x1 + AROUND, y1 + AROUND], close = q => q[0] >= by[0] && q[0] <= by[2] && q[1] >= by[1] && q[1] <= by[3];
-  const F = figures(opt.buildings, rules), sa = sites.reduce((s, q) => s + area(q.points), 0), rate = v => `${nf.format(v * 100)}%`, R = rules.rates;
+  const F = figures(opt.buildings, rules), sa = sites.reduce((s, q) => s + area(q.points), 0);
 
   const D = {
     name: opt.name, project: p.name || '', job: p.job || '', client: p.client || '',
@@ -71,9 +71,8 @@ export function webData(opt, { context = true, near = opt.project.context || [],
       ...(F.byUse.parking.gea > 0.5 ? [['Parking GEA, not in the total', F.byUse.parking.gea, 0, 'm²']] : []), ['Footprint', F.footprint, 0, 'm²'],
       ...(sa ? [[sites.length > 1 ? `Site area, ${sites.length} sites` : 'Site area', sa, 0, 'm²'], ['Site coverage', F.footprint / sa * 100, 0, '%'], ['Plot ratio (GEA ÷ site)', F.total.gea / sa, 2, '']] : [])],
     tables: tablesOf(opt, vols),
-    notes: ['Early-stage massing study: areas and homes are estimates.',
-      `GEA is the outline drawn times the storeys. GIA is ${rate(R.gia)} of it. NIA is ${rate(R.niaResidential)} for residential (${rate(R.niaResidentialGround)} on the ground floor) and ${rate(R.niaOther)} for other uses. Homes = residential NIA ÷ average home.`],
-    warn: '', context: null,
+    notes: ['Early-stage massing study: areas and homes are estimates.'],
+    rates: rateRows(rules), warn: '', context: null,
   };
   if (sites.length > 1) D.notes.push('Each building counts in the site under most of its footprint.');
   const n = overlaps(opt.buildings).length;

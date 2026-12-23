@@ -34,7 +34,7 @@ tbody tr { cursor: pointer; }
 tbody tr:hover td { background: #fff6e5; }
 tbody tr.on td { background: var(--pick); }
 #notes { flex: none; max-height: 30%; overflow: auto; padding: 6px 12px 8px; color: var(--soft); font-size: 11px; border-top: 1px solid var(--line); }
-#notes p { margin: 2px 0; } #notes .warn { color: #b91c1c; font-weight: 600; }
+#notes p { margin: 2px 0; } #notes .rates { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 2px 0 6px; font-size: 12px; color: var(--ink); } #notes .warn { color: #b91c1c; font-weight: 600; }
 #view { position: relative; flex: 1; min-height: 200px; background: #f3f4f6; overflow: hidden; }
 #view canvas { display: block; touch-action: none; }
 #view > p { padding: 60px 20px; }
@@ -94,6 +94,7 @@ const heading = [D.project, D.name].filter(Boolean).join(' – ');
 document.title = `${heading} – massing`; $('title').textContent = heading;
 $('meta').textContent = [D.job && `Job no. ${D.job}`, D.client, D.date, 'KCA'].filter(Boolean).join(' · ');
 if (D.warn) $('notes').append(el('p', D.warn, { className: 'warn' }));
+{ const r = el('p', null, { className: 'rates' }); for (const [a, b] of D.rates) { const s = el('span', `${a}: `); s.append(el('b', b)); r.append(s); } $('notes').append(r); }
 for (const n of D.notes) $('notes').append(el('p', n));
 
 // ---------- colours and groups ----------
@@ -284,7 +285,7 @@ function workbook() {
     const w = []; for (const r of rows) if (r.c.length > 1) r.c.forEach((v, i) => { w[i] = Math.max(w[i] || 9, Math.min(60, String(typeof v === 'number' ? Math.round(v) : v ?? '').length + 3)); });
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">${freeze ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : ''}</sheetView></sheetViews>${w.length ? `<cols>${w.map((v, i) => `<col min="${i + 1}" max="${i + 1}" width="${v}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${rows.map((r, n) => `<row r="${n + 1}">${r.c.map((v, i) => (v == null || v === '' ? '' : typeof v === 'number' ? `<c r="${col(i)}${n + 1}" s="${2 + 2 * (r.d?.[i] || 0) + (r.b ? 1 : 0)}"><v>${v}</v></c>` : `<c r="${col(i)}${n + 1}" s="${r.b ? 1 : 0}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`)).join('')}</row>`).join('')}</sheetData></worksheet>`;
   };
-  const about = [{ c: ['Option', D.name] }, { c: ['Project', D.project] }, { c: ['Job number', D.job] }, { c: ['Exported', D.date] }, { c: [] }, { c: ['Key figures'], b: 1 }, ...D.figures.map(([t, v, n, u]) => ({ c: [t + (u ? ` (${u})` : ''), v], d: [0, n] })), { c: [] }, { c: ['Notes'], b: 1 }, ...[D.warn, ...D.notes].filter(Boolean).map(n => ({ c: [n] })), ...(D.sources?.length ? [{ c: [] }, { c: ['Context', 'Source', 'By', 'Accuracy'], b: 1 }, ...D.sources.map(c => ({ c }))] : [])];
+  const about = [{ c: ['Option', D.name] }, { c: ['Project', D.project] }, { c: ['Job number', D.job] }, { c: ['Exported', D.date] }, { c: [] }, { c: ['Key figures'], b: 1 }, ...D.figures.map(([t, v, n, u]) => ({ c: [t + (u ? ` (${u})` : ''), v], d: [0, n] })), { c: [] }, { c: ['How the areas and homes are worked out'], b: 1 }, ...D.rates.map(c => ({ c })), { c: [] }, { c: ['Notes'], b: 1 }, ...[D.warn, ...D.notes].filter(Boolean).map(n => ({ c: [n] })), ...(D.sources?.length ? [{ c: [] }, { c: ['Context', 'Source', 'By', 'Accuracy'], b: 1 }, ...D.sources.map(c => ({ c }))] : [])];
   const list = [['About', sheet(about)], ...D.tables.map(t => [t.title, sheet([{ c: t.cols.map(q => q[0]), b: 1 }, ...t.rows.map(r => ({ c: r.c, d: t.cols.map(q => q[1]), b: r.k !== 'row' }))], true)])];
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', pack = 'http://schemas.openxmlformats.org/package/2006', type = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
   const font = b => `<font>${b ? '<b/>' : ''}<sz val="10"/><name val="Arial"/></font>`, xf = (n, b) => `<xf numFmtId="${n}" fontId="${b}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>`;

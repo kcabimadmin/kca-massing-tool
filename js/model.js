@@ -41,7 +41,7 @@ export const newOption = () => ({
   format: FORMAT, version: VERSION, name: 'Option 1',
   project: { name: '', units: 'm', underlays: [], rules: defaultRules(), dirs: [{ id: 'main', name: 'Main', a: 0 }], dir: 'main', restricted: [] }, // dirs: design directions (see below); restricted: see restrict.js
   buildings: [],
-  views: [], // saved 3D views: { name, kind: 'axo' | 'persp', pos, tgt (real coordinates, metres), half, zoom }
+  views: [], // saved 3D views: { name, kind: 'axo' | 'persp', pos, tgt (real coordinates, metres), half, zoom, section (its box; null: none), style: 'model' | 'sketch' | 'plain' (none in an old file) } (views.js)
   notes: [], // dimensions, angles and text in plan; see notes.js
 });
 
@@ -272,6 +272,11 @@ export function followSides(t, old) {
   }
 }
 
+// How the figures are worked out, with the percentages in Settings: [[figure, how]]
+export function rateRows(rules) {
+  const r = rules.rates, p = v => `${Math.round(v * 1000) / 10}% of GEA`;
+  return [['GEA', 'outline drawn × storeys'], ['GIA', p(r.gia)], ['NIA, residential', p(r.niaResidential)], ['NIA, residential on the ground floor', p(r.niaResidentialGround)], ['NIA, other uses', p(r.niaOther)], ['Homes', `residential NIA ÷ ${rules.homeSizes.map(m => Math.round(m * 10) / 10).join(' or ')} m²`]];
+}
 export function figures(buildings, rules) {
   const r = rules.rates, byUse = {};
   for (const u of USES) byUse[u.id] = { gea: 0, gia: 0, nia: 0 };
@@ -390,6 +395,7 @@ export function readOption(text) {
   if (origin) o.project.origin = origin; else delete o.project.origin;
   const v3 = p => Array.isArray(p) && p.length === 3 && p.every(x => num(x, -1e9, 1e9));
   o.views = (Array.isArray(o.views) ? o.views : []).filter(v => typeof v?.name === 'string' && v.name.trim() && (v.kind === 'axo' || v.kind === 'persp') && v3(v.pos) && v3(v.tgt) && num(v.half, 0.01, 1e7) && num(v.zoom, 1e-6, 1e6));
+  for (const v of o.views) if (!['model', 'sketch', 'plain'].includes(v.style)) delete v.style;
   for (const v of o.views) if (v.section) { v.section = readSection(v.section); if (!v.section) delete v.section; } // the section box saved with a view; null: none
   o.notes = readNotes(o.notes);
   if (o.pres !== undefined && (typeof o.pres !== 'object' || !o.pres)) delete o.pres; // what Presentation exports; pres.js reads it with care

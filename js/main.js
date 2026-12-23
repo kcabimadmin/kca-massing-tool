@@ -20,6 +20,7 @@ import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
 import { makePres } from './pres.js';
+import { makeViews } from './views.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
 import { fetchTrees, MOST_KM2 as TREES_KM2, MOST as TREES_MOST } from './trees.js';
@@ -52,7 +53,7 @@ let mv = null; // Move, once its first point is clicked: { p, z, angles }
 let rt = null; // Rotate, once its centre is clicked: { c, z, from: angle of the start line in degrees, or null, r }
 const busy = () => !!(mv || rt);
 const shifting = t => t === 'move' || t === 'rotate';
-let picked = null; // the saved view just picked, until the camera moves
+let views = null; // the saved 3D views (views.js)
 let pickAxis = null; // the points clicked to take a design direction from the drawing
 let zsel = null; // the ground floor zone or courtyard being edited, of the selected volume
 let zoneFor = null, zoneAsk = false; // the volume a zone is being drawn in; waiting for the side of a new strip
@@ -248,7 +249,7 @@ function refresh() {
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
   $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw' || library.placing);
-  figs(); selPanel(); list(); hint(); remember(); viewList(); areaPanel(); extentPanel(); secs?.refresh(); secBar();
+  figs(); selPanel(); list(); hint(); remember(); views?.refresh(); areaPanel(); extentPanel(); secs?.refresh(); secBar();
 }
 function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs'), top = $('sum'), warns = $('warns'); // the summary and the warnings stay in view above the tabs
@@ -801,7 +802,7 @@ function mode(m) {
   view.snap = null; secs?.drop(); if (m === 'plan') secs?.out(); // a section stays open only in 3D
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
-  $('xy').textContent = ''; $('lens').hidden = m !== '3d'; showFrame();
+  $('xy').textContent = ''; $('lens').hidden = m !== '3d'; showFrame(); views?.close();
   sun.refresh();
   hint();
 }
@@ -1857,55 +1858,7 @@ $('undo').onclick = () => step(undo, redo); $('redo').onclick = () => step(redo,
 $('plan').onclick = () => mode('plan'); $('v3d').onclick = () => mode('3d');
 const axo = on => { view.setAxo(on); $('axo').setAttribute('aria-pressed', on); $('persp').setAttribute('aria-pressed', !on); };
 
-// ---------- saved 3D views ----------
-function viewList() {
-  const s = $('views'), list = opt.views || [];
-  s.replaceChildren(el('option', { value: '', textContent: list.length ? 'Views…' : 'Views' }), ...list.map((v, i) => el('option', { value: String(i), textContent: v.name })),
-    ...(secs?.list().length ? [el('optgroup', { label: 'Sections' }, ...secs.list().map(x => el('option', { value: `s:${x.id}`, textContent: x.name })))] : []),
-    el('option', { value: 'save', textContent: 'Save this view…' }));
-  s.value = picked !== null && list[picked] ? String(picked) : secs?.active ? `s:${secs.active}` : '';
-  $('vdel').hidden = picked === null || !list[picked];
-}
-$('views').onchange = () => {
-  const v = $('views').value;
-  if (v === 'save') {
-    const n = $('vname'); n.hidden = false; $('views').hidden = true; $('vdel').hidden = true;
-    let k = (opt.views || []).length + 1; while ((opt.views || []).some(x => x.name === `View ${k}`)) k++;
-    n.value = `View ${k}`; n.focus(); n.select();
-    return;
-  }
-  if (v === '') { picked = null; return viewList(); }
-  if (v.startsWith('s:')) { picked = null; secs.open(v.slice(2)); viewList(); return $('views').blur(); } // a section line
-  secs.out(false);
-  const w = opt.views[+v];
-  if (w.section !== undefined && JSON.stringify(w.section) !== JSON.stringify(opt.project.section?.on ? opt.project.section : null)) change(() => { if (w.section) opt.project.section = structuredClone(w.section); else opt.project.section.on = false; }); // the view's section box
-  fly(view, w); picked = +v;
-  $('axo').setAttribute('aria-pressed', w.kind === 'axo'); $('persp').setAttribute('aria-pressed', w.kind !== 'axo');
-  viewList(); $('views').blur();
-};
-function endName(keep) {
-  const n = $('vname'), name = n.value.trim();
-  if (n.hidden) return;
-  n.hidden = true; $('views').hidden = false;
-  if (keep && name) {
-    const v = { name, ...view.getView(), section: view.crop.box }, i = (opt.views || []).findIndex(x => x.name === name);
-    change(() => { opt.views ??= []; if (i >= 0) opt.views[i] = v; else opt.views.push(v); });
-    picked = i >= 0 ? i : opt.views.length - 1;
-    toast(i >= 0 ? `View "${name}" updated.` : `View "${name}" saved. Save the option to keep it.`);
-  }
-  viewList();
-}
-$('vname').onkeydown = e => { if (e.key === 'Enter') endName(true); else if (e.key === 'Escape') endName(false); else return; e.preventDefault(); e.stopPropagation(); };
-$('vname').onblur = () => endName(true);
-$('vdel').onclick = () => {
-  const i = picked;
-  if (i === null || !opt.views?.[i]) return;
-  const name = opt.views[i].name;
-  picked = null;
-  change(() => { opt.views.splice(i, 1); });
-  toast(`View "${name}" deleted. Ctrl+Z brings it back.`);
-};
-for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => { if (picked !== null) { picked = null; viewList(); } }, { passive: true }); // the camera moves: no view is current
+for (const t of ['pointerdown', 'wheel']) $('gl').addEventListener(t, () => views?.moved(), { passive: true }); // the camera moves: no view is current
 $('axo').onclick = () => axo(true); $('persp').onclick = () => axo(false);
 // Model view: the 3D view as a photograph of a physical model, saved as a PNG (mview.js)
 let frame = frameOf(localStorage.getItem('kca-model-frame'))[0]; // the frame of Export PNG, per computer
@@ -1941,7 +1894,7 @@ secs = makeSections({
   solids: () => [...opt.buildings.flatMap(b => { const lv = M.tierLevels(b, rules()); return b.tiers.map(t => ({ points: t.outline.points, from: lv.get(t.id).from, to: lv.get(t.id).to })); }), ...(terrB.buildings === false ? [] : view.crop.context()).map(c => ({ points: c.points, from: c.base, to: c.base + c.h }))],
   high: p => { const h = terrB.shown ? terrB.heightAt(p) : null; return h == null ? null : h - terrB.ground(); },
   shown: () => notes.shown, show: () => $('nshow').click(), panel: $('xlist'), to3d: () => { $('toast').hidden = true; mode('3d'); }, axo: () => { const a = view.cam === view.axo; $('axo').setAttribute('aria-pressed', a); $('persp').setAttribute('aria-pressed', !a); },
-  bar: () => { $('nsect').setAttribute('aria-pressed', secs?.on ?? false); viewList(); secBar(); },
+  bar: () => { $('nsect').setAttribute('aria-pressed', secs?.on ?? false); views?.refresh(); secBar(); },
 });
 $('nsect').onclick = () => { $('nsect').blur(); secs.on ? secs.stop() : secs.start(); };
 $('secout').onclick = () => { $('secout').blur(); secs.out(); };
@@ -1966,6 +1919,9 @@ for (const k of ['site', 'under', 'contact']) { const e = $('mw-' + k), v = () =
 $('mwood').onclick = () => { $('mwood').blur(); woods($('mwoods').hidden); };
 $('mplinth').value = mview.size;
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
+// The saved 3D views, each with its camera, section box and style (views.js)
+views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: () => (mview.on ? 'model' : skview.on ? 'sketch' : 'plain'),
+  setStyle: s => { if (s === 'model') { if (!mview.on) modelOn(true); } else if (s === 'sketch') { if (!skview.on) sketchOn(true); } else { if (mview.on) modelOn(false); if (skview.on) sketchOn(false); } } });
 $('mplinth').onchange = () => { mview.setSize($('mplinth').value); $('mplinth').blur(); };
 $('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
 // The frame of Export PNG over the 3D, as a render program's safe frame: what is outside it is dimmed and left out of the PNG
@@ -1978,7 +1934,7 @@ sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d
 hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing, changed: () => { list(); spaces.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
 vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast,
   fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1], 20) * 0.8; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); } }); // neighbour daylight, VSC (vsc.js)
-makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => { if (picked !== null) { picked = null; viewList(); } }, toast }); // view cube and Home (cube.js)
+makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => views?.moved(), toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;

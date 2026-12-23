@@ -6,7 +6,7 @@
 import * as T from '../lib/three.module.js';
 import { PdfPage, pdfFile, textWidth } from './pdf.js';
 import { barLength, write } from './sheet.js';
-import { figures, USES, useOf, activeDir, toRad, tierLevels, topStoreys, storeysOf, heightOf, netArea, zoneOn, overlaps } from './model.js';
+import { figures, USES, useOf, activeDir, toRad, tierLevels, topStoreys, storeysOf, heightOf, netArea, zoneOn, overlaps, rateRows } from './model.js';
 import { bySite } from './site.js';
 import { area } from './geom.js';
 import { zip } from './zip.js';
@@ -45,10 +45,10 @@ export function readPres(p) {
   if (o.views && typeof o.views === 'object') for (const [k, v] of Object.entries(o.views).slice(0, 200)) if (v && typeof v === 'object') Object.defineProperty(views, k.slice(0, 200), { value: { on: v.on !== false, style: style(v.style) }, enumerable: true, configurable: true, writable: true });
   return { make: o.make === 'web' ? 'web' : 'pdf', context: o.context !== false, title: str(o.title), subtitle: typeof o.subtitle === 'string' ? str(o.subtitle) : 'Massing option', cover: { view: str(o.cover?.view, 200), style: style(o.cover?.style) }, pages: on, views, main: o.main === true, notes: o.notes === true, sun: o.sun === true };
 }
-// The views on offer: Home first. Home has its page only when nothing else is saved, unless it is ticked
+// The views on offer, each in the style saved with it (views.js); one with none, as was picked here. Home first. Home has its page only when nothing else is saved, unless it is ticked
 export function viewRows(opt, P) {
-  const saved = opt.views || [], get = (n, on) => (Object.hasOwn(P.views, n) ? P.views[n] : { on, style: 'sketch' });
-  return [{ name: HOME, title: 'Aerial view', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...get(v.name, true) })), ...(opt.project?.sections || []).map(s => ({ name: `section ${s.id}`, section: s.id, title: s.name, ...get(`section ${s.id}`, true) }))]; // the section lines drawn in plan, each a page
+  const saved = opt.views || [], own = v => ({ ...get(v.name, true), ...(v.style ? { style: v.style } : {}) }), get = (n, on) => (Object.hasOwn(P.views, n) ? P.views[n] : { on, style: 'sketch' });
+  return [{ name: HOME, title: 'Aerial view', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...own(v) })), ...(opt.project?.sections || []).map(s => ({ name: `section ${s.id}`, section: s.id, title: s.name, ...get(`section ${s.id}`, true) }))]; // the section lines drawn in plan, each a page
 }
 
 // ---------- heights ----------
@@ -123,7 +123,7 @@ export function makePres(ctx) {
     webOnly(el('fieldset', {}, el('legend', { textContent: 'Interactive page' }), way(context, 'Context', 'terrain, neighbouring buildings and trees near the scheme, within the model extent'),
       el('p', { className: 'note', textContent: 'Tables: areas by use, by building, uses by building and, with several, by site. A click on a volume picks out its row, and the other way round; the tables also download as Excel. Saved 3D views come with it. Anyone with the file has the areas and the massing, so send it as you would a drawing.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Pages' }), ...PAGES.map(([k, t, s]) => way(ticks[k], t, s)))),
-    pdfOnly(el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'To add a page, turn the 3D to the view you want and pick Views… › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' }))),
+    pdfOnly(el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'The style is the one saved with the view, as in Views: changed here, it changes there. To add a page, turn the 3D to the view you want and pick Views › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Drawings' }), field('Plans', main), way(notes, 'Dimensions and notes on the plans', ''), way(sun, 'Shadows in Sketch and Colours by use', sunText))),
     pdfOnly(way(shots, 'Also save the pictures', 'in a folder with the PDF, for InDesign or a board')));
   const dlg = el('dialog', { id: 'dpres' }, el('form', { method: 'dialog' }, el('h2', { textContent: 'Presentation' }), all, work, el('menu', {}, cancel, go)));
@@ -131,6 +131,7 @@ export function makePres(ctx) {
   dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (!working) go.click(); };
   const pv = all.querySelector('.pv'), dim = () => { pv.hidden = !ticks.views.checked; };
   const label = () => { const w = kind() === 'web'; dlg.classList.toggle('web', w); go.textContent = w ? 'Export page' : shots.checked && window.showDirectoryPicker ? 'Choose a folder and export' : 'Export PDF'; };
+  coverView.onchange = () => { const v = (opt().views || []).find(q => q.name === coverView.value); if (v?.style) coverStyle.value = lines.find(l => l.name === v.name)?.style.value ?? v.style; }; // the cover starts with the view's own style
   ticks.views.onchange = dim; for (const i of Object.values(makes)) i.onchange = label;
   let lines = []; // the rows of the views: { name, tick, style }
 
@@ -143,7 +144,7 @@ export function makePres(ctx) {
     for (const [k] of PAGES) ticks[k].checked = P.pages[k];
     ticks.shadows.disabled = !ctx.sunAt(3, 21, 12); if (ticks.shadows.disabled) ticks.shadows.checked = false;
     ticks.shadows.parentElement.title = ticks.shadows.disabled ? 'Set the project location in Settings first' : '';
-    lines = list.map(v => ({ name: v.name, tick: box(v.on), style: styles(v.style), title: v.title }));
+    lines = list.map(v => ({ name: v.name, tick: box(v.on), style: styles(v.style), was: v.style, title: v.title }));
     rows.replaceChildren(...lines.map(l => el('div', { className: 'row' }, el('label', {}, l.tick, ' ', l.title), l.style)));
     main.value = P.main ? '1' : ''; notes.checked = P.notes; sun.checked = P.sun && !!s; sun.disabled = !s;
     sunText.textContent = s ? `${s.text}, as set in Sun` : 'set the project location in Settings first';
@@ -161,7 +162,8 @@ export function makePres(ctx) {
     for (const l of lines) Object.defineProperty(views, l.name, { value: { on: l.tick.checked, style: l.style.value }, enumerable: true });
     const P = readPres({ make: kind(), context: context.checked, title: f.title.value.trim(), subtitle: f.subtitle.value.trim(), cover: { view: coverView.value, style: coverStyle.value }, pages: Object.fromEntries(PAGES.map(([k]) => [k, ticks[k].disabled ? was.pages[k] : ticks[k].checked])), views, main: !!main.value, notes: notes.checked, sun: sun.disabled ? was.sun : sun.checked });
     const p = { name: f.project.value.trim(), client: f.client.value.trim(), job: f.job.value.trim() }, q = { name: str(o.project.name), client: str(o.project.client), job: str(o.project.job) };
-    if (JSON.stringify([P, p]) !== JSON.stringify([o.pres ?? null, q])) ctx.change(() => { opt().pres = P; Object.assign(opt().project, p); });
+    const turned = lines.filter(l => l.style.value !== l.was && (o.views || []).some(v => v.name === l.name)); // the style of a view changed here is kept with the view
+    if (turned.length || JSON.stringify([P, p]) !== JSON.stringify([o.pres ?? null, q])) ctx.change(() => { opt().pres = P; Object.assign(opt().project, p); for (const l of turned) { opt().views.find(v => v.name === l.name).style = l.style.value; l.was = l.style.value; } });
     return { ...P, pages: Object.fromEntries(PAGES.map(([k]) => [k, ticks[k].checked])), sun: sun.checked };
   }
 
@@ -282,7 +284,11 @@ export function makePres(ctx) {
     if (sa) { y = pair(g, sites.length > 1 ? `Site area, ${sites.length} sites` : 'Site area', `${num(sa)} m²`, y); y = pair(g, 'Site coverage', `${Math.round(F.footprint / sa * 100)}%`, y); y = pair(g, 'Plot ratio (GEA ÷ site)', (F.total.gea / sa).toFixed(2), y); }
     return y;
   }
-  const rates = () => { const r = opt().project.rules.rates, p = v => `${Math.round(v * 1000) / 10}%`; return `GEA is the outline drawn times the storeys. GIA is ${p(r.gia)} of it. NIA is ${p(r.niaResidential)} for residential (${p(r.niaResidentialGround)} on the ground floor) and ${p(r.niaOther)} for other uses. Homes = residential NIA ÷ average home.`; };
+  function assumptions(g, y) { // as large as the figures: the percentages are part of them
+    y = head(g, 'HOW THE AREAS AND HOMES ARE WORKED OUT', y);
+    for (const [a, b] of rateRows(opt().project.rules)) y = pair(g, a, b, y);
+    return y;
+  }
   function warn(g, y) { // areas counted twice have to be said
     const n = overlaps(opt().buildings).length;
     return n ? para(g, `${n === 1 ? 'Two buildings overlap' : `${n} pairs of buildings overlap`}: that area is counted twice.`, SIDE, y + 2, 2.8, X1 - SIDE, { colour: RED, bold: true }) : y;
@@ -312,9 +318,9 @@ export function makePres(ctx) {
       over(g, left, names3d);
       let y = head(g, 'USES, GEA OF ALL STOREYS', TOP + 4);
       for (const u of uses) y = pair(g, u.name, `${num(F.byUse[u.id].gea)} m²`, y, { dot: u === main ? mix('#ffffff', pale(u.colour), GLASS) : u.colour });
-      if (main) y = para(g, `${main.name}, the main use, is drawn as glass: the other uses show inside and under it, on the storeys they take.`, SIDE, y + 1, 2.5, X1 - SIDE, { colour: GREY });
+      if (main) y = para(g, `${main.name}, the main use, is drawn as glass: the other uses show inside and under it, on the storeys they take.`, SIDE, y + 1, 3.1, X1 - SIDE);
       y = warn(g, keyFigures(g, y + 6, F));
-      para(g, rates(), SIDE, y + 3, 2.5, X1 - SIDE, { colour: GREY });
+      assumptions(g, y + 6);
       return [g];
     });
     if (P.pages.heights) add('Building heights', async (n, of) => {
@@ -331,9 +337,9 @@ export function makePres(ctx) {
       y = pair(g, 'Buildings', String(hs.length), y);
       y = pair(g, 'Tallest', `${top.b.name}, ${top.s} storeys, ${top.h.toFixed(1)} m`, y);
       const res = o.buildings.filter(b => b.tiers.some(t => t.use === 'residential')).length; if (res && res < hs.length) y = pair(g, 'With homes', String(res), y);
-      y = warn(g, keyFigures(g, y + 6, F));
+      y = assumptions(g, warn(g, keyFigures(g, y + 6, F)) + 6);
       const fh = rules.floorHeights;
-      para(g, `Each volume takes the colour of its top storey, counted from the ground. Heights are above the base of the building, with a ground floor of ${fh.ground} m and ${fh.typical} m for the rest unless a volume has its own. Axonometric, not to scale.`, SIDE, y + 3, 2.5, X1 - SIDE, { colour: GREY });
+      para(g, `Each volume takes the colour of its top storey, counted from the ground. Heights are above the base of the building, with a ground floor of ${fh.ground} m and ${fh.typical} m for the rest unless a volume has its own. Axonometric, not to scale.`, SIDE, y + 6, 3.1, X1 - SIDE);
       return [g];
     });
     if (P.pages.ground) add('Ground floor uses (L00)', (n, of) => {
@@ -346,9 +352,9 @@ export function makePres(ctx) {
       line('', 'GEA', 'GIA', 'NIA', { colour: GREY });
       for (const u of USES) { const a = G.byUse[u.id]; if (a.gea > 0.5) line(u.name, num(a.gea), num(a.gia), u.excluded ? '–' : num(a.nia), { dot: u.colour }); }
       rule(g, SIDE, X1, y - 4.2); line('Total', num(G.total.gea), num(G.total.gia), num(G.total.nia), { bold: true });
-      if (G.byUse.parking.gea) y = para(g, 'Parking is not in the total.', SIDE, y, 2.5, X1 - SIDE, { colour: GREY });
+      if (G.byUse.parking.gea) y = para(g, 'Parking is not in the total.', SIDE, y, 3.1, X1 - SIDE);
       y = warn(g, y);
-      para(g, rates(), SIDE, y + 3, 2.5, X1 - SIDE, { colour: GREY });
+      assumptions(g, y + 6);
       return [g];
     });
     if (P.pages.views) for (const r of viewRows(o, P)) if (r.on) add(r.title, async (n, of) => {
@@ -367,7 +373,7 @@ export function makePres(ctx) {
         for (const { site, buildings } of per.per) list.push({ c: cells(site.name, '', '', figures(buildings, rules)), top: site === per.per[0].site });
         if (per.none.length) list.push({ c: cells('In no site', '', '', figures(per.none, rules)) });
       }
-      const room = 40, parts = []; for (let i = 0; i < list.length; i += room) parts.push(list.slice(i, i + room));
+      const room = 37, parts = []; for (let i = 0; i < list.length; i += room) parts.push(list.slice(i, i + room));
       add('Areas by building', (n, of) => parts.map((part, k) => {
         const g = sheetOf(P, `Areas by building${parts.length > 1 ? `, ${k + 1} of ${parts.length}` : ''}`, n + k, of), top = TOP + 3;
         cols.forEach(([t, w, dot], i) => { const ls = wrap(t, 2.5, (w || spare) - 5).slice(0, 4); if (dot) swatch(g, xs[i] - 3, top + (4 - ls.length) * 3.4 + 0.4, dot, 3); ls.forEach((l, j) => write(g, l, i ? xs[i] : X0, top + (4 - ls.length + j) * 3.4 + 4, 2.5, { align: i ? 'right' : 'left', bold: true, colour: GREY })); });
@@ -377,7 +383,7 @@ export function makePres(ctx) {
           r.c.forEach((v, i) => write(g, v, i ? xs[i] : X0, y, 2.9, { align: i ? 'right' : 'left', bold: r.bold || !i, w: i ? undefined : 32 }));
           y += 5; if (!r.bold) rule(g, X0, x, y - 3.7, 0.1, '#d1d5db');
         }
-        if (k === parts.length - 1) { const m = overlaps(o.buildings).length; para(g, rates() + (per ? ' Each building counts in the site under most of its footprint.' : '') + (m ? ` ${m === 1 ? 'Two buildings overlap' : `${m} pairs of buildings overlap`}: that area is counted twice.` : ''), X0, Math.min(y + 3, END - 1), 2.5, X1 - X0, { colour: m ? RED : GREY }); }
+        if (k === parts.length - 1) { const m = overlaps(o.buildings).length; y = para(g, `${rateRows(rules).map(r => r.join(': ')).join('.  ')}.` + (per ? ' Each building counts in the site under most of its footprint.' : '') + (m ? ` ${m === 1 ? 'Two buildings overlap' : `${m} pairs of buildings overlap`}: that area is counted twice.` : ''), X0, y + 5, 3.1, X1 - X0, { colour: m ? RED : INK }); }
         return g;
       }), parts.length);
     }
