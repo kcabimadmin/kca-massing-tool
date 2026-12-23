@@ -2186,7 +2186,7 @@ $('dset').onclose = () => {
 
 // ---------- export ----------
 // Everything into one folder for Rhino, SketchUp, Revit and Forma (expui.js, exp.js); the export origin shows in plan
-const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dialog: $('dexp'), $ });
+const exporter = makeExport({ opt: () => opt, change: f => change(f), toast, dialog: $('dexp'), $, underlays: () => underlays });
 $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); };
 { const u = view.under; view.under = () => { u?.(); drawOrigin(view, opt); }; }
 { const a = view.after; view.after = () => { a?.(); drawLook(); pics.draw(mouse); }; } // the import check being looked at; the image being scaled, moved or turned

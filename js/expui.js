@@ -5,12 +5,13 @@ import { originOf, isSet, suggest, warning, fmtEN } from './orig.js';
 import { isBng } from './geo.js';
 import { zip } from './zip.js';
 
-const KEYS = ['rhino', 'sketchup', 'revit', 'ifc', 'csv']; // the choices; the option file and README always go
+const KEYS = ['rhino', 'sketchup', 'context', 'revit', 'ifc', 'csv']; // the choices; the option file and README always go
 const STORE = 'kca-export-formats';
 
-export function makeExport({ opt, change, toast, dialog, $ }) {
+export function makeExport({ opt, change, toast, dialog, $, underlays = () => [] }) {
   const chosen = () => KEYS.filter(k => $(`x_${k}`).checked);
-  try { const s = JSON.parse(localStorage.getItem(STORE)); if (Array.isArray(s)) for (const k of KEYS) $(`x_${k}`).checked = s.includes(k); } catch { /* defaults */ }
+  // kept as { on, all }: a choice added later (context, 23/12/2026) starts ticked for those who exported before it
+  try { const s = JSON.parse(localStorage.getItem(STORE)), on = Array.isArray(s) ? s : s?.on, all = Array.isArray(s) ? ['rhino', 'sketchup', 'revit', 'ifc', 'csv'] : s?.all; if (Array.isArray(on) && Array.isArray(all)) for (const k of KEYS) if (all.includes(k)) $(`x_${k}`).checked = on.includes(k); } catch { /* defaults */ }
 
   function open() {
     const o = opt();
@@ -34,7 +35,7 @@ export function makeExport({ opt, change, toast, dialog, $ }) {
 
   async function run() {
     const want = chosen();
-    localStorage.setItem(STORE, JSON.stringify(want));
+    localStorage.setItem(STORE, JSON.stringify({ on: want, all: KEYS }));
     if (!isSet(opt())) { const s = suggest(opt()); change(() => { opt().project.origin = s; }); }
     const o = opt(), og = originOf(o), p = X.plan(o), vols = X.volumes(o), when = new Date(), enc = new TextEncoder(), out = [], problems = [];
     const put = (key, data) => { const f = p.files.find(x => x.key === key); out.push({ key, path: f.name, data: typeof data === 'string' ? enc.encode(data) : data }); };
@@ -45,14 +46,16 @@ export function makeExport({ opt, change, toast, dialog, $ }) {
     }
     toast('Exporting…', 60000);
     put('option', JSON.stringify(o, null, 1));
+    // the context goes into Rhino and SketchUp only (Max, 23/12/2026)
+    const ctx = want.includes('context') && (want.includes('rhino') || want.includes('sketchup')) ? X.contextOf(o, og, underlays()) : null;
     if (want.includes('rhino')) {
-      try { const r = await rhino(X.rhinoData(o, og, vols)); put('rhino', r.ok); if (r.problems.length) problems.push(`Rhino: ${r.problems.join(', ')} could not be made as solids.`); } catch (e) { problems.push(`Rhino file not made: ${e.message}.`); }
+      try { const r = await rhino(X.rhinoData(o, og, vols, ctx)); put('rhino', r.ok); if (r.problems.length) problems.push(`Rhino: ${r.problems.join(', ')} could not be made as solids.`); } catch (e) { problems.push(`Rhino file not made: ${e.message}.`); }
     }
-    if (want.includes('sketchup')) put('sketchup', X.dae(o, og, vols, when));
+    if (want.includes('sketchup')) put('sketchup', X.dae(o, og, vols, when, ctx));
     if (want.includes('revit')) { put('revit', X.revitJson(o, og, vols, when)); put('dxf', X.dxf(o, og, vols)); }
     if (want.includes('ifc')) { const c = vols[0]?.polys[0][0][0]; put('ifc', X.ifc(o, vols, when, !!c && isBng(c[0], c[1]))); }
     if (want.includes('csv')) put('csv', X.csv(o, vols));
-    put('readme', X.readme(o, og, p, out.map(f => f.key), when));
+    put('readme', X.readme(o, og, p, out.map(f => f.key), when, ctx));
     try {
       if (dir) {
         let root;

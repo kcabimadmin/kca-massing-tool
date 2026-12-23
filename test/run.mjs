@@ -605,6 +605,36 @@ test('export: origin, volumes and files', () => {
   o.project.origin = og; assert.deepEqual(M.readOption(JSON.stringify(o)).project.origin, og);
   o.project.origin = { e: 'x' }; assert.equal(M.readOption(JSON.stringify(o)).project.origin, undefined);
 });
+test('export: the context in Rhino and SketchUp', () => {
+  const o = M.newOption(), og = { e: E - 100, n: N - 100 };
+  o.buildings.push(M.newBuilding(o, rect(E, N, 40, 20), 4, 'residential'));
+  o.project.sites = [{ id: 's1', name: 'Site A', points: rect(E - 5, N - 5, 50, 30) }];
+  o.project.context = [{ id: 'in', points: rect(E + 60, N, 10, 10), base: 0, h: 9, src: 'osm' }, { id: 'cut', points: rect(E + 190, N, 20, 10), base: 0, h: 6, src: 'osm' }, { id: 'out', points: rect(E + 400, N, 10, 10), base: 0, h: 9, src: 'osm' }];
+  o.project.gone = [{ id: 'old', points: rect(E + 80, N, 10, 10), base: 0, h: 9, src: 'osm' }];
+  o.project.trees = [{ id: 't1', p: [E + 100, N + 50], aod: 12, h: 10, r: 3, src: 'open' }, { id: 't2', p: [E + 500, N], aod: 12, h: 10, r: 3, src: 'open' }];
+  o.project.ground = 10;
+  o.project.terrain = { x0: E - 100, y0: N - 100, step: 10, nx: 41, ny: 31, base: 10, z: Array.from({ length: 41 * 31 }, (_, k) => (k % 41) * 2), src: 'forma' }; // rises 0.2 m every 10 m to the east
+  o.project.extent = [E - 50, N - 50, E + 200, N + 150];
+  const u = { name: 'OSM', on: true, layers: [{ name: 'KCA_ROADS', on: true }, { name: 'KCA_OFF', on: false }], segs: [E - 100, N + 100, E + 300, N + 100, E, N, E + 10, N], segLayer: [0, 1], segEnt: [0, 1] };
+  const c = XP.contextOf(o, og, [u]);
+  assert.equal(c.extent, true); assert.deepEqual(c.buildings.map(b => b.id), ['in', 'cut']); // the demolished and the one beyond the extent left out
+  assert.equal(Math.max(...c.buildings[1].rings[0].map(q => q[0])), 300000); // cut at the extent: E + 200 is 300 m from the origin
+  assert.equal(c.trees.length, 1); assert.deepEqual([c.trees[0].z0, c.trees[0].top, c.trees[0].cr], [2000, 9000, 3000]); // 12 m AOD on our 0 at 10; crown 3 m
+  assert.ok(c.terrain && c.terrain.P.every(q => q[0] >= 50000 && q[0] <= 300000 && q[1] >= 50000 && q[1] <= 250000)); // within the extent
+  near(c.terrain.T.length, 25 * 20 * 2, 0); // 250 by 200 m in cells of 10 m
+  const z = c.terrain.P.find(q => q[0] === 200000 && q[1] === 100000); assert.equal(z[2], 4000); // E + 100: 20 cells east, 4 m up
+  assert.equal(c.lines.length, 1); assert.equal(c.lines[0].layer, 'KCA_ROADS'); assert.equal(c.lines[0].lines.length, 1); // the layer that is off left out
+  const l = c.lines[0].lines[0]; assert.equal(l[0][0], 50000); assert.equal(l.at(-1)[0], 300000); // cut at the extent
+  near(l.at(-1)[2], 6000, 1); // on the terrain: E + 200 is 30 cells east, 6 m up
+  const m = XP.marks(o, og, c); assert.ok(m.sites[0].pts.some(q => q[2] > 0)); assert.ok(XP.marks(o, og).sites[0].pts.every(q => q[2] === 0)); // the site on the terrain only with it
+  const r = XP.rhinoData(o, og, XP.volumes(o), c); assert.equal(r.context.trees.length, 1); assert.ok(r.context.crown.T.length === 80 && r.context.trunk.T.length === 6 * 2 + 4 * 2);
+  assert.equal(XP.rhinoData(o, og).context, null);
+  const d = XP.dae(o, og, XP.volumes(o), new Date(0), c);
+  for (const s of ['name="Context"', 'name="Existing buildings"', 'name="Terrain"', 'name="Trees"', 'name="Underlays"', 'name="KCA_ROADS"', '<library_nodes>', 'instance_node url="#ln-crown"']) assert.ok(d.includes(s), s);
+  assert.ok(!XP.dae(o, og, XP.volumes(o), new Date(0)).includes('Context'));
+  assert.match(XP.readme(o, og, XP.plan(o), ['rhino'], new Date(0), c), /the terrain, 2 existing buildings, 1 tree.*within the model extent/s);
+  o.project.crop = false; assert.equal(XP.contextOf(o, og, [u]).extent, false); assert.equal(XP.contextOf(o, og).buildings.length, 3); // 600 m round the scheme
+});
 test('sheet: paper, scale and the plan', () => {
   const s = SH.newSheet([E, N], 30); s.size = 'A1';
   const L = SH.layout(s); assert.equal(L.W, 841); assert.equal(L.H, 594);
