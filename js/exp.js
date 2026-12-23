@@ -226,7 +226,9 @@ export function contextOf(opt, o, under = []) {
   if (!reach) return out;
   const F = facesOf(reach.box), g0 = groundOf(p), t = p.terrain || null;
   const xy = q => [mm(q[0] - o.e), mm(q[1] - o.n)], xyz = q => [...xy(q), mm(q[2])];
-  out.buildings = cropContext(p.context || [], F).map(c => ({ id: c.id, rings: [clean(c.points.map(xy))], z0: mm(footOf(c)), z1: mm((c.base || 0) + c.h) })).filter(c => c.rings[0].length > 2 && c.z1 > c.z0);
+  // anticlockwise, as Rhino extrudes a clockwise outline downwards (Max, 23/12/2026: Forma's outlines come clockwise)
+  const ccw = r => (signedArea(r) < 0 ? r.reverse() : r);
+  out.buildings = cropContext(p.context || [], F).map(c => ({ id: c.id, rings: [ccw(clean(c.points.map(xy)))], z0: mm(footOf(c)), z1: mm((c.base || 0) + c.h) })).filter(c => c.rings[0].length > 2 && c.z1 > c.z0);
   if (t) { // the grid's two triangles a cell, as the tool draws it, cut at the edge
     const P = [], T = [], at = new Map(), z = (i, j) => t.z[j * t.nx + i], pt = (i, j) => [t.x0 + i * t.step, t.y0 + j * t.step, t.base + z(i, j) / 10 - g0];
     const vi = (i, j) => { const k = j * t.nx + i; if (!at.has(k)) { at.set(k, P.length); P.push(xyz(pt(i, j))); } return at.get(k); };

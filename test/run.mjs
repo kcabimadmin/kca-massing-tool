@@ -609,7 +609,7 @@ test('export: the context in Rhino and SketchUp', () => {
   const o = M.newOption(), og = { e: E - 100, n: N - 100 };
   o.buildings.push(M.newBuilding(o, rect(E, N, 40, 20), 4, 'residential'));
   o.project.sites = [{ id: 's1', name: 'Site A', points: rect(E - 5, N - 5, 50, 30) }];
-  o.project.context = [{ id: 'in', points: rect(E + 60, N, 10, 10), base: 0, h: 9, src: 'osm' }, { id: 'cut', points: rect(E + 190, N, 20, 10), base: 0, h: 6, src: 'osm' }, { id: 'out', points: rect(E + 400, N, 10, 10), base: 0, h: 9, src: 'osm' }];
+  o.project.context = [{ id: 'in', points: rect(E + 60, N, 10, 10), base: 0, h: 9, src: 'osm' }, { id: 'cut', points: rect(E + 190, N, 20, 10).reverse(), base: 0, h: 6, src: 'forma' }, { id: 'out', points: rect(E + 400, N, 10, 10), base: 0, h: 9, src: 'osm' }];
   o.project.gone = [{ id: 'old', points: rect(E + 80, N, 10, 10), base: 0, h: 9, src: 'osm' }];
   o.project.trees = [{ id: 't1', p: [E + 100, N + 50], aod: 12, h: 10, r: 3, src: 'open' }, { id: 't2', p: [E + 500, N], aod: 12, h: 10, r: 3, src: 'open' }];
   o.project.ground = 10;
@@ -618,7 +618,7 @@ test('export: the context in Rhino and SketchUp', () => {
   const u = { name: 'OSM', on: true, layers: [{ name: 'KCA_ROADS', on: true }, { name: 'KCA_OFF', on: false }], segs: [E - 100, N + 100, E + 300, N + 100, E, N, E + 10, N], segLayer: [0, 1], segEnt: [0, 1] };
   const c = XP.contextOf(o, og, [u]);
   assert.equal(c.extent, true); assert.deepEqual(c.buildings.map(b => b.id), ['in', 'cut']); // the demolished and the one beyond the extent left out
-  assert.equal(Math.max(...c.buildings[1].rings[0].map(q => q[0])), 300000); // cut at the extent: E + 200 is 300 m from the origin
+  assert.equal(Math.max(...c.buildings[1].rings[0].map(q => q[0])), 300000); assert.ok(c.buildings.every(b => G.signedArea(b.rings[0]) > 0)); // anticlockwise, also a clockwise one from Forma // cut at the extent: E + 200 is 300 m from the origin
   assert.equal(c.trees.length, 1); assert.deepEqual([c.trees[0].z0, c.trees[0].top, c.trees[0].cr], [2000, 9000, 3000]); // 12 m AOD on our 0 at 10; crown 3 m
   assert.ok(c.terrain && c.terrain.P.every(q => q[0] >= 50000 && q[0] <= 300000 && q[1] >= 50000 && q[1] <= 250000)); // within the extent
   near(c.terrain.T.length, 25 * 20 * 2, 0); // 250 by 200 m in cells of 10 m
