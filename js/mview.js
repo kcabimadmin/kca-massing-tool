@@ -299,8 +299,10 @@ export function makeModelView(ctx) {
   let ew = +(localStorage.getItem('kca-model-edge') ?? 1);
   if (!(ew >= 0 && ew <= 4)) ew = 1;
   // How thick the engraved lines are, as a share of their usual width: the site boundaries and the underlay
-  const lines = (() => { try { return { site: 0.5, under: 1, ...JSON.parse(localStorage.getItem('kca-model-lines') || '{}') }; } catch { return { site: 0.5, under: 1 }; } })();
-  for (const k of ['site', 'under']) if (!(lines[k] >= 0 && lines[k] <= 3)) lines[k] = k === 'site' ? 0.5 : 1;
+  // and the soft dark where the buildings meet the ground (contact)
+  const LINES = { site: 0.5, under: 1, contact: 1 };
+  const lines = (() => { try { return { ...LINES, ...JSON.parse(localStorage.getItem('kca-model-lines') || '{}') }; } catch { return { ...LINES }; } })();
+  for (const k in LINES) if (!(lines[k] >= 0 && lines[k] <= 3)) lines[k] = LINES[k];
 
   // ---------- the model ----------
   function rings() {
@@ -338,9 +340,10 @@ export function makeModelView(ctx) {
     const S = sheets(H, nu, nv, P.hu, P.hv, tr ? ctx.step() : 0, g0, board);
     // Our buildings, down to the lowest sheet under their outline
     const lowest = ring => Math.min(...along(ring).map(q => S.at(...toLocal(P, q))));
+    const feet = []; // the outlines that stand on the ground, for the contact shadow
     for (const b of ctx.opt().buildings) {
       const lv = tierLevels(b, view.rules);
-      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const z = t.on ? l.from : Math.min(l.foot, lowest(t.outline.points)), m = add(View.solid(t, { from: z, to: l.to }, o), mat.timber, true); m.position.z = z; }
+      for (const t of b.tiers) { const l = lv.get(t.id); if (!l) continue; const z = t.on ? l.from : Math.min(l.foot, lowest(t.outline.points)), m = add(View.solid(t, { from: z, to: l.to }, o), mat.timber, true); m.position.z = z; if (!t.on) feet.push(t.outline.points); }
     }
     const pos = [];
     for (const q of S.tris) { const w = loc(toReal(P, q)); pos.push(w[0], w[1], q[2]); }
@@ -397,6 +400,28 @@ export function makeModelView(ctx) {
       let z0 = x.base || 0, h = x.h;
       if (tr) { const g = lowest(q); h = Math.max(0.5, z0 + h - g); z0 = g; } // on the lowest sheet under it, the roof where it was
       const m = add(View.solid({ outline: { points: q }, courts: [] }, { from: 0, to: h }, o), mat.card, true); m.position.z = z0;
+      feet.push(q);
+    }
+    // Contact shadow: a soft dark on the ground round each building and up the foot of its walls, as the sky light
+    // cannot reach there (the shadow maps are too coarse to show it). Made once with the model: nothing while orbiting
+    if (lines.contact > 0 && feet.length) {
+      const d = Math.min(8, Math.max(1, span * 0.01)), up = d * 0.8, a = Math.min(0.95, 0.5 * lines.contact), pos = [], col = [];
+      const quad = (A, B, C, D, ia, ib) => { for (const [v, al] of [[A, ia], [B, ia], [C, ib], [A, ia], [C, ib], [D, ib]]) { pos.push(...v); col.push(0, 0, 0, al); } };
+      for (const ring of feet) {
+        const r0 = ring.filter((q, k) => Math.hypot(q[0] - ring[(k + 1) % ring.length][0], q[1] - ring[(k + 1) % ring.length][1]) > 1e-6);
+        if (r0.length < 3) continue;
+        let ar = 0; r0.forEach((q, k) => { const n = r0[(k + 1) % r0.length]; ar += q[0] * n[1] - n[0] * q[1]; });
+        const sg = ar > 0 ? 1 : -1, pts = [];
+        r0.forEach((q, k) => { const n = r0[(k + 1) % r0.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]), c = Math.max(1, Math.ceil(l)); for (let i = 0; i < c; i++) pts.push({ p: [q[0] + (n[0] - q[0]) * i / c, q[1] + (n[1] - q[1]) * i / c], k }); });
+        const out = r0.map((q, k) => { const n = r0[(k + 1) % r0.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]); return [sg * (n[1] - q[1]) / l, -sg * (n[0] - q[0]) / l]; }); // outward, per side
+        const norm = (j) => { const x = pts[j], prev = pts[(j + pts.length - 1) % pts.length]; if (prev.k === x.k) return out[x.k]; const u = out[prev.k], v = out[x.k], s = [u[0] + v[0], u[1] + v[1]], m = Math.hypot(...s) || 1, c = Math.max(0.5, (s[0] * u[0] + s[1] * u[1]) / m); return [s[0] / m / c, s[1] / m / c]; }; // mitred at the corners
+        const vs = pts.map((x, j) => { const nn = norm(j), w = loc(x.p), lp = toLocal(P, x.p), g = S.at(...lp) + 0.03, oq = [x.p[0] + nn[0] * d, x.p[1] + nn[1] * d], ow = loc(oq), og = S.at(...toLocal(P, oq)) + 0.03, e = [nn[0] * 0.02, nn[1] * 0.02];
+          return { inG: [w[0] + e[0], w[1] + e[1], g], outG: [ow[0], ow[1], og], wallLo: [w[0] + e[0], w[1] + e[1], g], wallHi: [w[0] + e[0], w[1] + e[1], g + up] }; });
+        vs.forEach((v, j) => { const n = vs[(j + 1) % vs.length]; quad(v.inG, n.inG, n.outG, v.outG, a, 0); quad(v.wallLo, n.wallLo, n.wallHi, v.wallHi, a * 0.8, 0); });
+      }
+      const cg = new T.BufferGeometry(); cg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); cg.setAttribute('color', new T.Float32BufferAttribute(col, 4));
+      const cm = new T.Mesh(cg, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      cm.userData.dispose = true; cm.userData.fx = true; scene.add(cm);
     }
     // Trees, of the kind picked under Materials (mtree.js): a few shapes, each repeated for many trees
     const kind = TREES.find(x => x.id === tree), plants = [];
@@ -451,12 +476,12 @@ export function makeModelView(ctx) {
   function edges(t, cam, off) {
     if (!(ew > 0)) return;
     const was = [], bg = scene.background, auto = r.shadowMap.autoUpdate, cc = r.getClearColor(new T.Color()), ca = r.getClearAlpha();
-    scene.traverse(m => { if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.cut ? 3 : m.userData.edge ? 1 : m.userData.tree ? 2 : 0]; } });
+    scene.traverse(m => { if (m.userData.fx) { m.visible = false; was.push([m, m.material]); return; } if (m.isMesh) { was.push([m, m.material]); m.material = edgeMat[m.userData.cut ? 3 : m.userData.edge ? 1 : m.userData.tree ? 2 : 0]; } });
     scene.background = null; r.shadowMap.autoUpdate = false; r.setClearColor(0x000000, 0);
     if (off) cam.setViewOffset(off.W, off.H, off.x, off.y, t.w, t.h);
     r.setRenderTarget(t.edge); r.clear(); r.render(scene, cam);
     if (off) cam.clearViewOffset();
-    for (const [m, x] of was) m.material = x;
+    for (const [m, x] of was) { m.material = x; if (m.userData.fx) m.visible = true; }
     scene.background = bg; r.shadowMap.autoUpdate = auto; r.setClearColor(cc, ca);
     thin.uniforms.e.value = t.edge.texture; thin.uniforms.px.value.set(1 / t.w, 1 / t.h);
     const Hf = off ? off.H : t.h; // pixels over the whole picture's height
