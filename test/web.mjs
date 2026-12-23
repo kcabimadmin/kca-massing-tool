@@ -46,7 +46,8 @@ test('context: near the scheme, within the extent, and only if wanted', () => {
   const D = W.webData(o, { when, inside: q => q[0] > E - 100 }), C = D.context;
   assert.equal(C.buildings.length, 1); assert.equal(C.trees.length, 1); near(C.trees[0][2], 1, 0.001);
   assert.equal(C.terrain.z.length, C.terrain.nx * C.terrain.ny); assert.ok(C.terrain.z.includes(null)); near(C.terrain.z.find(v => v !== null), 1, 0.001);
-  assert.equal(D.sites[0].line.length, 4); assert.ok(D.sites[0].line.every(q => q.length === 3 && Math.abs(q[2] - 1) < 0.001)); // level ground assert.ok(D.sources.length >= 2);
+  assert.equal(D.sites[0].line.length, 4); assert.ok(D.sites[0].line.every(q => q.length === 3 && Math.abs(q[2] - 1) < 0.001)); // level ground
+  assert.ok(D.sources.length >= 2);
   z.forEach((_, i) => { z[i] = (i * i * 7) % 61; }); assert.ok(W.webData(o, { when }).sites[0].line.length > 40); // rough ground: the boundary follows it
   const none = W.webData(o, { context: false, when }); assert.equal(none.context, null); assert.equal(none.sources, undefined);
   assert.ok(Math.max(...D.volumes.flatMap(v => v.polys.flat(2).flat().map(Math.abs))) < 1000); // near 0,0, for the graphics card
