@@ -312,6 +312,25 @@ export function makeNotes(ctx) {
   }
 
   // ---------- placing ----------
+  // Where the far end of a reference line from o goes, with the cursor at w and snap the point caught there: a corner or a
+  // midpoint wins; then the square to a side (perpendicular); then, with Snap on, the design directions and the sides of the
+  // buildings near it, as section lines do, up to a line caught on the way; then a point on a line; else free.
+  function lineEnd(o, w, skip) {
+    if (snap?.kind === 'Corner' || snap?.kind === 'Midpoint') return snap.p;
+    const r = 11 / view.px(), f = perpendicular(o, w, r, ctx.segs(w, r).filter(s => !skip || !(s[0] === skip.a && s[1] === skip.b)));
+    if (f) { snap = f; return f.p; }
+    const al = ctx.aim?.(o, w);
+    if (al) {
+      const u = unit(o, al.p), l = snap?.angles?.length && polar(snap.angles[0]), x = l && cross(u, l);
+      if (l && Math.abs(x) > 1e-6) { // where the direction meets the line caught
+        const q = add(o, u, cross(sub(snap.p, o), l) / x);
+        if (dist(q, w) < r) { snap = { p: q, kind: `${al.name}, on line` }; return q; }
+      }
+      snap = { p: al.p, kind: al.name };
+      return al.p;
+    }
+    return snap ? snap.p : w;
+  }
   function track(m, sh) {
     square = sh;
     const w = view.toWorld(...m), point = tool === 'dim' ? pts.length < 2 : tool === 'line' || tool === 'spot' || (tool === 'angle' && !rays && !par);
@@ -322,6 +341,7 @@ export function makeNotes(ctx) {
       redraw();
       return cur;
     }
+    if (tool === 'line' && pts.length) { cur = lineEnd(pts[0], w); redraw(); return cur; }
     if (tool === 'dim' && pts.length === 1 && snap?.kind !== 'Corner') { // the square from the first point to a face wins over a midpoint or a point on it
       const r = 11 / view.px(), f = perpendicular(pts[0], w, r, ctx.segs(w, r));
       if (f) snap = f;
@@ -431,11 +451,10 @@ export function makeNotes(ctx) {
     const n = find(drag.id), w = view.toWorld(...m), d = sub(w, drag.from), was = drag.was;
     if (!n) { drag = null; return false; }
     snap = null;
-    if (n.type === 'line' && drag.end) { // catches corners and lines, but not the line itself; Shift keeps it square
-      const k = drag.end, o = k === 'a' ? n.b : n.a;
-      snap = ctx.catchAt(w, n.id);
-      let q = snap ? snap.p : add(was[k], d);
-      if (ctx.ortho ? ctx.ortho() : ctx.shift?.()) q = squareTo(o, q, ctx.axis());
+    if (n.type === 'line' && drag.end) { // catches as when drawn, but not the line itself; Ortho keeps it square
+      const k = drag.end, o = k === 'a' ? n.b : n.a, p = add(was[k], d);
+      snap = ctx.catchAt(p, n.id);
+      const q = (ctx.ortho ? ctx.ortho() : ctx.shift?.()) ? squareTo(o, snap ? snap.p : p, ctx.axis()) : lineEnd(o, p, n);
       if (dist(q, o) >= 0.1) n[k] = q;
     } else if (n.type === 'line') { n.a = add(was.a, d); n.b = add(was.b, d); }
     else if (n.type === 'dim') n.at = add(was.at, d);
@@ -503,7 +522,7 @@ export function makeNotes(ctx) {
         : !pts.length ? 'Click a corner where two lines meet, or pick two lines, as in Revit. Or click the vertex, then a point on each side.' : pts.length === 1 ? 'Click a point on the first side.' : 'Click a point on the second side.';
       if (tool === 'line') return !pts.length ? 'Click where the reference line starts. It catches corners, midpoints and lines.'
         : ctx.ortho?.() ? 'Click where it ends. Ortho keeps it along the main direction or square to it; hold Shift, or F8, for any angle.'
-        : 'Click where it ends. Hold Shift to keep it along the main direction or square to it. Buildings catch these lines.';
+        : 'Click where it ends. With Snap on it follows the design directions and the sides of buildings near it, and catches the square to a side. Shift keeps it along the main direction.';
       if (tool === 'text') return 'Click where the note goes and type it. Enter finishes; the tool stays on for the next one.';
       if (tool === 'spot') return 'Click a point to mark the height of the terrain there, in m AOD. It shows in plan and 3D; the tool stays on for the next one.';
       const n = sel && find(sel);

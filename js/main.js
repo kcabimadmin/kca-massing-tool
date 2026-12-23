@@ -30,7 +30,7 @@ import { makeModelView, WOODS, PNG_SIZES } from './mview.js';
 import { TREES } from './mtree.js';
 import { makeSketchView } from './skview.js';
 import { makeSection } from './section.js';
-import { makeSections } from './secs.js';
+import { makeSections, along as onDir } from './secs.js';
 import { extentOf } from './crop.js';
 import { makePics, isPicture } from './pic.js';
 
@@ -64,6 +64,7 @@ let vsc = { refresh() { }, under() { } }; // neighbour daylight (vsc.js), made a
 const notes = makeNotes({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), axis: () => mainAxis(), toast, hint, input: $('note'),
   catchAt: (w, skip) => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r, skip && new Set([skip]))); }, segs: (w, r) => nearSegs(w, r), shift: () => shift, ortho: () => ortho(),
+  aim: (a, w) => (snapOn ? onDir(a, w, [...designDirs(), ...sidesNear(a, w)]) : null), // a reference line follows the directions and nearby sides, as section lines do
   deselect: () => { if (sel) select(null); }, locked: o => pin.lock(o),
   heightAt: p => terrB.heightAt(p), ground: () => terrB.ground(), // spot heights read the terrain (terr.js)
 });
@@ -933,6 +934,9 @@ function nearSegs(p, r, skip) {
   out.push(...restrict.segs()); // and the edges of restricted areas, to draw up to them
   out.push(...site.segs()); // and the site boundary
   out.push(...notes.segs(skip)); // and the reference lines
+  if (terrB?.buildings !== false) for (const c of view.crop?.context() || opt.project.context || []) { // and the context buildings near p
+    const b = bounds(c.points); if (p[0] > b[0] - r && p[0] < b[2] + r && p[1] > b[1] - r && p[1] < b[3] + r) out.push(...edges(c.points));
+  }
   return out;
 }
 const ortho = () => orthoOn !== shift;
@@ -1867,17 +1871,20 @@ view.crop = makeSection({
   view, opt: () => opt, change: f => change(f), toast, ground: terrB.ground, terrain: () => (terrB.shown ? opt.project.terrain : null), context: () => (terrB.buildings === false ? [] : view.crop.context()), axis: mainAxis,
   chosen: () => [sel, ...more].filter(Boolean).map(find).filter(Boolean), free: () => tool === 'select' && !view.foot, changed: () => { secBar(); hint(); }, cut: () => secs?.cut() ?? null, recut: (b, was) => secs.recut(b, was),
 });
+// The design directions, the active one first, and the sides of the buildings and sites a line from a to w crosses or ends near:
+// what section lines and reference lines follow (secs.along)
+function designDirs() { const on = M.activeDir(opt.project), l = opt.project.dirs || [on]; return [on, ...l.filter(d => d !== on)].map(d => { const n = d.name === 'Main' ? 'main direction' : d.name; return { a: M.toRad(d), name: n, along: d.name === 'Main' ? 'Main direction' : `Along ${n}` }; }); }
+function sidesNear(a, w) { // of the buildings and sites the line crosses, or that its ends are close to
+  const r = 30 / view.px(), out = [], cross = (p, q) => { const s = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); return s(a, w, p) !== s(a, w, q) && s(p, q, a) !== s(p, q, w); };
+  const add = (p, name, within = true) => { const e = edges(p); if (e.some(([p, q]) => cross(p, q) || segDist(a, p, q) < r || segDist(w, p, q) < r) || (within && inside(w, p))) for (const [p, q] of e) if (dist(p, q) > 1) out.push({ a: Math.atan2(q[1] - p[1], q[0] - p[0]), name, along: `Along ${name}` }); };
+  for (const b of opt.buildings) for (const t of b.tiers) add(t.outline.points, b.name);
+  for (const s of opt.project.sites || []) add(s.points, s.name || 'the site', false);
+  return out;
+}
 // Section lines in plan: each opens the 3D cut along it (secs.js)
 secs = makeSections({
   view, ov, opt: () => opt, change: f => change(f), toast, hint, fly,
-  dirs: () => { const on = M.activeDir(opt.project), l = opt.project.dirs || [on]; return [on, ...l.filter(d => d !== on)].map(d => { const n = d.name === 'Main' ? 'main direction' : d.name; return { a: M.toRad(d), name: n, along: d.name === 'Main' ? 'Main direction' : `Along ${n}` }; }); },
-  sides: (a, w) => { // of the buildings and sites the line crosses, or that its ends are close to
-    const r = 30 / view.px(), out = [], cross = (p, q) => { const s = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); return s(a, w, p) !== s(a, w, q) && s(p, q, a) !== s(p, q, w); };
-    const add = (p, name, within = true) => { const e = edges(p); if (e.some(([p, q]) => cross(p, q) || segDist(a, p, q) < r || segDist(w, p, q) < r) || (within && inside(w, p))) for (const [p, q] of e) if (dist(p, q) > 1) out.push({ a: Math.atan2(q[1] - p[1], q[0] - p[0]), name, along: `Along ${name}` }); };
-    for (const b of opt.buildings) for (const t of b.tiers) add(t.outline.points, b.name);
-    for (const s of opt.project.sites || []) add(s.points, s.name || 'the site', false);
-    return out;
-  },
+  dirs: designDirs, sides: sidesNear,
   snap: () => snapOn, catch: w => { if (!snapOn) return null; const r = 9 / view.px(), c = snapTo(w, r, nearSegs(w, r)); return c && c.kind !== 'On line' ? c : null; },
   free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
   other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
