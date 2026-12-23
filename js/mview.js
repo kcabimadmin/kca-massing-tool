@@ -248,8 +248,9 @@ export function makeModelView(ctx) {
       }
       void main() {
         vec3 c = tone(texture2D(a, vUv).rgb * k); vec2 d = vUv - 0.5; c *= 1.0 - 0.18 * dot(d, d) * 2.0;
-        if (ew > 0.0) { float l = 0.6 * edge(vUv, max(1.0, ew * 0.5)) + 0.4 * edge(vUv, max(1.0, ew)); c = mix(c, vec3(0.16, 0.13, 0.11), 0.65 * l * min(1.0, ew)); }
-        gl_FragColor = vec4(srgb(c), 1.0);
+        c = srgb(c);
+        if (ew > 0.0) { float l = 0.6 * edge(vUv, max(1.0, ew * 0.5)) + 0.4 * edge(vUv, max(1.0, ew)); c = mix(c, vec3(0.09, 0.07, 0.05), 0.85 * l * min(1.0, ew)); } // the ink on the screen colours (after sRGB), so it reads dark also on dark woods
+        gl_FragColor = vec4(c, 1.0);
       }` });
   const edgeMat = [0, 1, 0, 1].map((m, i) => new T.ShaderMaterial({ uniforms: { m: { value: m } }, clipping: i === 1 || i === 2, side: T.DoubleSide, // 1 and 2: what the section box cuts; 3: its cut faces
     vertexShader: 'varying vec3 vN; varying float vZ;\n#include <clipping_planes_pars_vertex>\nvoid main() { vec4 q = vec4(position, 1.0);\n#ifdef USE_INSTANCING\nq = instanceMatrix * q;\n#endif\nvN = normalize(normalMatrix * normal); vec4 mvPosition = modelViewMatrix * q;\n#include <clipping_planes_vertex>\nvZ = -mvPosition.z; gl_Position = projectionMatrix * mvPosition; }',
