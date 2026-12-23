@@ -283,7 +283,11 @@ export function makeModelView(ctx) {
   // beyond what the surface's own slope gives, next to our buildings or the context; specks with no neighbours are left out
   const thin = new T.ShaderMaterial({ uniforms: { e: { value: null }, px: { value: new T.Vector2() }, po: { value: 0 }, ps: { value: 0 } }, vertexShader: vs, depthTest: false, depthWrite: false,
     fragmentShader: `uniform sampler2D e; uniform vec2 px; uniform float po, ps; varying vec2 vUv; // po, ps: a pixel's size in metres, fixed (axonometric) and per metre away (perspective)
-      vec4 at(vec2 uv) { return texture2D(e, uv); }
+      float dn(vec4 a, vec4 b) { return 1.0 - dot(a.rgb * 2.0 - 1.0, b.rgb * 2.0 - 1.0); }
+      vec4 at(vec2 uv) { // a lone pixel unlike the four round it, which agree, is taken as them: where two volumes meet flush, a hidden face inside can win a pixel here and there (a row of dots)
+        vec4 c = texture2D(e, uv), l = texture2D(e, uv - vec2(px.x, 0.0)), r = texture2D(e, uv + vec2(px.x, 0.0)), d = texture2D(e, uv - vec2(0.0, px.y)), u = texture2D(e, uv + vec2(0.0, px.y));
+        return dn(c, l) > 0.3 && max(max(dn(l, r), dn(l, d)), dn(l, u)) < 0.05 && abs(l.a - r.a) + abs(d.a - u.a) < 0.02 * abs(l.a) + 0.05 ? vec4(l.rgb, 0.5 * (l.a + r.a)) : c;
+      }
       float z(vec4 p) { return abs(p.a) < 1e-6 ? 1e9 : abs(p.a); }
       float ours(vec4 p) { return step(1e-6, p.a); } // our buildings and the context carry a positive distance
       float pair(vec4 a, vec4 b, vec4 c) { // between b and c, with a the pixel before b
