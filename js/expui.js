@@ -16,7 +16,7 @@ export function makeExport({ opt, change, toast, dialog, $ }) {
     const o = opt();
     if (!o.buildings.length) return toast('There is nothing to export yet: draw a building first.');
     const p = X.plan(o), og = originOf(o), w = warning(o, og);
-    $('xwhere').textContent = `Into a new folder ${p.root}, with the option file and a README.`;
+    $('xwhere').textContent = `Into one new folder, ${p.root}, with the option file and a README. Each file is named for the software it is for.`;
     $('xorg').textContent = `Export origin ${fmtEN(og)}${isSet(o) ? '' : ' (suggested: it is kept with the option from this export on; change it in Settings)'}. Revit, Rhino, SketchUp and the DXF are truncated to it; the IFC keeps the real coordinates.`;
     $('xwarn').textContent = w; $('xwarn').hidden = !w;
     $('xgo').textContent = window.showDirectoryPicker ? 'Choose a folder and export' : 'Download as ZIP';
@@ -37,7 +37,7 @@ export function makeExport({ opt, change, toast, dialog, $ }) {
     localStorage.setItem(STORE, JSON.stringify(want));
     if (!isSet(opt())) { const s = suggest(opt()); change(() => { opt().project.origin = s; }); }
     const o = opt(), og = originOf(o), p = X.plan(o), vols = X.volumes(o), when = new Date(), enc = new TextEncoder(), out = [], problems = [];
-    const put = (key, data) => { const f = p.files.find(x => x.key === key); out.push({ key, path: `${f.folder}/${f.name}`, data: typeof data === 'string' ? enc.encode(data) : data }); };
+    const put = (key, data) => { const f = p.files.find(x => x.key === key); out.push({ key, path: f.name, data: typeof data === 'string' ? enc.encode(data) : data }); };
     // pick the folder first: browsers only allow it straight after the click
     let dir = null;
     if (window.showDirectoryPicker) {
@@ -60,8 +60,7 @@ export function makeExport({ opt, change, toast, dialog, $ }) {
         if (root && !confirm(`There is already a folder ${p.root} there. Replace the files in it?`)) return toast('Not exported.');
         root ||= await dir.getDirectoryHandle(p.root, { create: true });
         for (const f of out) {
-          const [folder, name] = f.path.split('/'), d = await root.getDirectoryHandle(folder, { create: true });
-          const w = await (await d.getFileHandle(name, { create: true })).createWritable();
+          const w = await (await root.getFileHandle(f.path, { create: true })).createWritable();
           await w.write(f.data); await w.close();
         }
         toast(`Exported ${out.length} files to ${dir.name}\\${p.root}.${problems.length ? ' ' + problems.join(' ') : ''}`, problems.length ? 12000 : 6000);

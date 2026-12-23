@@ -598,7 +598,10 @@ test('export: origin, volumes and files', () => {
   const dae = XP.dae(o, og, v); assert.equal((dae.match(/<geometry /g) || []).length, 5 + 2); // volumes, site boundary, origin
   const t = XP.prism([[[0, 0], [10, 0], [10, 10], [0, 10]], [[2, 2], [2, 4], [4, 4], [4, 2]]], 0, 3); assert.equal(t.T.length, 8 * 2 + 8 * 2); // floor and roof, 8 walls
   assert.ok(XP.dxf(o, og, v).includes('KCA-ORIGIN') && XP.csv(o, v).split('\r\n').length > 6);
-  assert.equal(XP.plan(o, '2026-12-16').root, 'OP01-Test_2026-12-16'); assert.equal(XP.safe('a/b: c*'), 'a-b-c');
+  const pl = XP.plan(o, '2026-12-16'); assert.equal(pl.root, 'OP01-Test_Models_2026-12-16'); // one folder, no subfolders
+  assert.ok(pl.files.every(f => !f.folder && f.name.startsWith('OP01-Test_')) && new Set(pl.files.map(f => f.name)).size === pl.files.length);
+  assert.equal(pl.files.find(f => f.key === 'revit').name, 'OP01-Test_REVIT-MASSES_TRUNCATED_mm.json'); // Massing Import looks for this ending
+  assert.match(XP.readme(o, og, pl, ['option', 'revit']), /\r\n {2}OP01-Test_REVIT-MASSES_TRUNCATED_mm\.json\r\n/); assert.equal(XP.safe('a/b: c*'), 'a-b-c');
   o.project.origin = og; assert.deepEqual(M.readOption(JSON.stringify(o)).project.origin, og);
   o.project.origin = { e: 'x' }; assert.equal(M.readOption(JSON.stringify(o)).project.origin, undefined);
 });

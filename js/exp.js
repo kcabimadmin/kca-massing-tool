@@ -1,10 +1,13 @@
-// Export (Max, 16/12/2026): the option for the software of the office, in one folder.
-//   00_Option   the option file (real coordinates) and a README
-//   01_Rhino    Rhino 7 .3dm (made in rhino.js)
-//   02_SketchUp COLLADA .dae
-//   03_Revit    masses JSON for the KCA pyRevit button "Massing Import", and the footprints as a 2D DXF
-//   04_IFC      IFC4 in real coordinates (Forma, viewers)
-//   05_Data     the figures per volume, CSV
+// Export (Max, 16/12/2026): the option for the software of the office, in one folder <Option>_Models_<date>,
+// with no subfolders (Max, 23/12/2026): each file says in its name what it is for.
+//   <Option>_OPTION.json                      the option file (real coordinates), to open again in the tool
+//   <Option>_README.txt                       what each file is, and the export origin
+//   <Option>_RHINO_TRUNCATED_mm.3dm           Rhino 7 (made in rhino.js)
+//   <Option>_SKETCHUP_TRUNCATED_mm.dae        COLLADA: File > Import in SketchUp
+//   <Option>_REVIT-MASSES_TRUNCATED_mm.json   for the KCA pyRevit button "Massing Import"
+//   <Option>_FOOTPRINTS_TRUNCATED_mm.dxf      the footprints in 2D
+//   <Option>_IFC_REAL_m.ifc                   IFC4 in real coordinates (Forma, viewers)
+//   <Option>_FIGURES.csv                      the figures per volume
 // Everything but the IFC is truncated: the export origin (orig.js) becomes 0,0,0. Lengths in millimetres in the
 // files that have no units of their own; levels from the tool's 0.
 import pc from '../lib/clip.js';
@@ -146,20 +149,20 @@ export function areasOf(v, rules) {
 export const safe = s => (s || 'Option').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'Option';
 const pad = n => String(n).padStart(2, '0');
 export const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-// The folder and its files, by format: [{ key, folder, name }]
+// The folder and its files, by format: [{ key, name }], all in the one folder
 export function plan(opt, date = today()) {
   const n = safe(opt.name);
   return {
-    root: `${n}_${date}`,
+    root: `${n}_Models_${date}`,
     files: [
-      { key: 'option', folder: '00_Option', name: `${n}.json` },
-      { key: 'readme', folder: '00_Option', name: 'README.txt' },
-      { key: 'rhino', folder: '01_Rhino', name: `${n}_MASSING_TRUNCATED_mm.3dm` },
-      { key: 'sketchup', folder: '02_SketchUp', name: `${n}_MASSING_TRUNCATED_mm.dae` },
-      { key: 'revit', folder: '03_Revit', name: `${n}_REVIT-MASSES_TRUNCATED_mm.json` },
-      { key: 'dxf', folder: '03_Revit', name: `${n}_FOOTPRINTS_TRUNCATED_mm.dxf` },
-      { key: 'ifc', folder: '04_IFC', name: `${n}_MASSING_REAL_m.ifc` },
-      { key: 'csv', folder: '05_Data', name: `${n}_FIGURES.csv` },
+      { key: 'option', name: `${n}_OPTION.json` },
+      { key: 'readme', name: `${n}_README.txt` },
+      { key: 'rhino', name: `${n}_RHINO_TRUNCATED_mm.3dm` },
+      { key: 'sketchup', name: `${n}_SKETCHUP_TRUNCATED_mm.dae` },
+      { key: 'revit', name: `${n}_REVIT-MASSES_TRUNCATED_mm.json` },
+      { key: 'dxf', name: `${n}_FOOTPRINTS_TRUNCATED_mm.dxf` },
+      { key: 'ifc', name: `${n}_IFC_REAL_m.ifc` },
+      { key: 'csv', name: `${n}_FIGURES.csv` },
     ],
   };
 }
@@ -383,7 +386,7 @@ export function ifc(opt, vols = volumes(opt), when = new Date(), bng = false) {
   }
   if (buildings.length) add(`IFCRELAGGREGATES(${str(guid(key + '|agg-b'))},$,$,$,${site},(${buildings.join(',')}))`);
   const stamp = when.toISOString().replace(/\.\d+Z$/, '');
-  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\nFILE_NAME(${str(key + '_MASSING_REAL_m.ifc')},'${stamp}',(''),('KCA'),'KCA Massing Tool','KCA Massing Tool','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${L.map((s, i) => `#${i + 1}=${s};`).join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');\nFILE_NAME(${str(key + '_IFC_REAL_m.ifc')},'${stamp}',(''),('KCA'),'KCA Massing Tool','KCA Massing Tool','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${L.map((s, i) => `#${i + 1}=${s};`).join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
 }
 
 // ---------- Rhino: plain data for rhino.js, which runs in a worker ----------
@@ -406,7 +409,7 @@ export function rhinoData(opt, o, vols = volumes(opt)) {
 // ---------- README ----------
 export function readme(opt, o, p, made, when = new Date()) {
   const has = k => made.includes(k), f = k => p.files.find(x => x.key === k);
-  const line = k => (has(k) ? `  ${f(k).folder}\\${f(k).name}` : null);
+  const line = k => (has(k) ? `  ${f(k).name}` : null);
   return [
     `${opt.name} - exported from the KCA Massing Tool on ${when.toLocaleString('en-GB')}`,
     '',
@@ -419,7 +422,7 @@ export function readme(opt, o, p, made, when = new Date()) {
     '',
     'Files',
     ...[
-      [line('option'), 'the option file: open it again in the tool (real coordinates)'],
+      [line('option'), 'the option file: open it again in the tool (real coordinates); not for Revit'],
       [line('rhino'), 'Rhino 7, millimetres: one solid per volume on a layer per use, with its figures as attribute user text'],
       [line('sketchup'), 'SketchUp: File > Import > COLLADA (.dae). Millimetres; a group per building, a material per use'],
       [line('revit'), 'Revit masses: KCA tab > BIM Management > Projects > Massing Import (pyRevit, KCA extension)'],
