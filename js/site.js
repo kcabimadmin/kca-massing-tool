@@ -350,7 +350,7 @@ export function makeSite(ctx) {
     const s = newSite(points, list());
     ctx.change(() => { const p = ctx.opt().project; p.sites = [...sitesOf(ctx.opt()), s]; });
     sel = null; part = null; key = ''; focus = s.id;
-    ctx.toast(`${s.name}: ${num(area(points))} m². Rename it in the Site tab.${told ? ' ' + told : ''}`, 7000);
+    ctx.toast(`${s.name}: ${num(area(points))} m². Rename it under Site boundaries, in Set up.${told ? ' ' + told : ''}`, 7000);
   }
 
   // ---------- panel ----------

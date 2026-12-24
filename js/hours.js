@@ -247,7 +247,7 @@ export function makeHours(view, opts) {
     const bre = res.p.month === 3 && res.p.day === 21 && res.p.h0 === 0 && res.p.h1 === 24 && res.p.thr === 2;
     out.replaceChildren(head, big, ...perSite,
       ...(sp.length ? [el('p', { className: 'note' }, el('b', { className: bad ? 'warnt' : 'okt', textContent: bad ? `${bad} of ${sp.length} open spaces below the BRE test. ` : `All ${sp.length} open spaces pass. ` }), bre ? 'See Open spaces.' : 'See Open spaces; the BRE test is on 21 March, 0 to 24 h, target 2 h.')] : []),
-      el('p', { className: 'note', textContent: 'Per building: the ☀ columns in Buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
+      el('p', { className: 'note', textContent: 'Per building: the ☀ columns in the list of buildings.' }), el('p', { className: 'hbtns' }, tog, clr),
       el('p', { className: 'note', textContent: (res.site ? '' : 'Draw the site boundary to get the open space figure; the colours on the ground reach 30 m round the buildings. ') + 'Facades are the vertical faces; faces against another volume are grey and not counted. '
         + (res.nctx ? `The buildings drawn and ${nf(res.nctx)} context buildings cast shade.` : 'Only the buildings drawn cast shade: add context buildings for the neighbours.') }));
   }
@@ -295,6 +295,12 @@ export function makeHours(view, opts) {
     refresh() { // after any change: is the result still for this option? With Auto, work it out again
       if (res) { const was = stale; stale = key() !== res.key; if (was !== stale) { results(); drawLegend(); opts.changed?.(); } }
       later();
+    },
+    // the open space of the sites against the target, for the list of checks (stage.js); null before a calculation
+    summary() {
+      if (!res) return null;
+      const f = summarise(res.cells, res.hours, res.p.thr, res.names.length), p = res.p;
+      return { stale, bre: p.month === 3 && p.day === 21 && p.h0 === 0 && p.h1 === 24 && p.thr === 2, pct: res.site ? f.ground.pct : null, sites: (res.sites || []).map((name, i) => ({ name, pct: f.sites[i]?.a ? f.sites[i].pct : null })) };
     },
     // per building id: facade m², share of it with the target, mean hours; null before a calculation
     perBuilding() {

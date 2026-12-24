@@ -3,7 +3,7 @@
 // corners, and that is its ground floor (base); from there it runs down until all of its outline is in the ground
 // (foot, metres under base). That part under the ground floor is not a storey: no areas, and not in the height.
 // base and foot are worked out again after each change (main.js), so they are never typed. Without terrain, or with
-// project.seat === false (Terrain, in the Site tab), our buildings stand at 0, the ground at the site.
+// project.seat === false (Terrain, in Set up), our buildings stand at 0, the ground at the site.
 // Context buildings: outlines from an underlay have no level, so they take the same rule; Forma's keep their real
 // level and only run down to the ground where they would float.
 import { terrainAt, meshAt } from './terr.js';

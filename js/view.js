@@ -158,7 +158,7 @@ export class View {
     const w = Math.max(b[2] - b[0], 10), h = Math.max(b[3] - b[1], 10), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
     const look = this.mode === '3d' && this.placed && this.cam.position.clone().sub(this.orbit.target).normalize(); // in 3D, Fit keeps the direction the camera looks from, as in Revit
     this.near(c);
-    if (this.mode === 'plan') { const k = Math.abs(Math.cos(this.rot)), q = Math.abs(Math.sin(this.rot)); this.c = c; this.s = Math.min(this.w / (w * k + h * q), this.h / (w * q + h * k)) * 0.88; } // the box as it lies on the turned plan
+    if (this.mode === 'plan') { const k = Math.abs(Math.cos(this.rot)), q = Math.abs(Math.sin(this.rot)); const f = this.barH?.() || 0; this.s = Math.min(this.w / (w * k + h * q), (this.h - f) / (w * q + h * k)) * 0.88; const d = this.turnOn([0, -f / 2 / this.s]); this.c = [c[0] + d[0], c[1] + d[1]]; } // the box as it lies on the turned plan
     else {
       let top = 0;
       if (this.rules) for (const q of this.buildings) for (const l of tierLevels(q, this.rules).values()) top = Math.max(top, l.to);

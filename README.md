@@ -15,6 +15,7 @@ Phase 0: the drawing test.
 | `js/snap.js` | underlay index, snap, ortho |
 | `js/view.js` | plan and 3D |
 | `js/main.js` | interface |
+| `js/stage.js`, `css/stage.css` | the four stages (Set up, Draw, Check, Present), the list of checks and what the set up still needs |
 | `js/terr.js`, `js/seat.js` | terrain and trees; where the buildings stand on the terrain |
 | `js/mview.js`, `js/skview.js` | Model view and Sketch view of the 3D, and their PNG |
 | `js/sheet.js`, `js/pdf.js` | print sheet with title block; PDF writer |

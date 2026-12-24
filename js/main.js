@@ -35,6 +35,7 @@ import { makeSection } from './section.js';
 import { makeSections, along as onDir } from './secs.js';
 import { extentOf } from './crop.js';
 import { makePics, isPicture } from './pic.js';
+import { makeStages } from './stage.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -72,7 +73,8 @@ const notes = makeNotes({
   heightAt: p => terrB.heightAt(p), ground: () => terrB.ground(), // spot heights read the terrain (terr.js)
 });
 const noteBtn = { dim: 'ndim', angle: 'nangle', text: 'ntext', line: 'nline', spot: 'nspot' };
-const TABS = ['figs', 'build', 'sun', 'site']; // the tabs of the side panel (tab())
+const TABS = ['build', 'all', 'figs', 'sects']; // the tabs of Draw (tab())
+let stages = null, over2 = { overlaps: [], near: [] }; // the four stages (stage.js); the overlaps and clearances found by figs(), for the list of checks
 let rKey = 0; // when R was pressed: R then P is a reference line, as in Revit
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
 const restrict = makeRestrict({
@@ -250,7 +252,7 @@ function refresh() {
   $('save').textContent = dirty ? 'Save *' : 'Save';
   document.title = `${opt.name} – KCA Massing Tool`;
   $('empty').hidden = !!(opt.buildings.length || underlays.length || tool === 'draw' || library.placing);
-  figs(); selPanel(); list(); hint(); remember(); views?.refresh(); areaPanel(); extentPanel(); secs?.refresh(); secBar();
+  figs(); selPanel(); list(); hint(); remember(); views?.refresh(); areaPanel(); extentPanel(); secs?.refresh(); secBar(); setupPanel(); legend(); stages?.refresh();
 }
 function figs() {
   const f = M.figures(opt.buildings, rules()), box = $('figs'), top = $('sum'), warns = $('warns'); // the summary and the warnings stay in view above the tabs
@@ -280,16 +282,20 @@ function figs() {
     const a = f.byUse[u.id];
     if (!u.excluded && a.gea) t.append(pick(row(u.colour, u.name, [num(a.gea), num(a.gia), num(a.nia)]), u.id));
   }
-  t.append(row(null, 'Total', [num(f.total.gea), num(f.total.gia), num(f.total.nia)], 'total'));
+  const most = Math.max(1, ...M.USES.filter(u => !u.excluded).map(u => f.byUse[u.id].gea)); // a bar under each use, against the largest
+  [...t.querySelectorAll('tr.pick')].forEach((r, i) => { const u = M.USES.filter(q => !q.excluded && f.byUse[q.id].gea)[i], k = el('i'), b = el('div', { className: 'ubar' }, k); k.style.width = `${f.byUse[u.id].gea / most * 100}%`; k.style.background = u.colour; r.cells[0].append(b); });
   const p = f.byUse.parking;
   if (p.gea) t.append(pick(row(M.useOf('parking').colour, 'Parking', [num(p.gea), num(p.gia), '–']), 'parking'));
   t.append(row(null, 'Footprint', [num(f.footprint), '', '']));
-  const tot = el('table', {}, el('tr', {}, el('th', { textContent: 'm²' }), ...['GEA', 'GIA', 'NIA'].map(x => el('th', { textContent: x }))),
-    el('tr', {}, el('td', { textContent: 'Total' }), ...[f.total.gea, f.total.gia, f.total.nia].map(x => el('td', { textContent: num(x) }))));
-  top.replaceChildren(homes, tot); box.replaceChildren(t); warns.replaceChildren();
+  const NAMES = { GEA: 'Gross external area', GIA: 'Gross internal area', NIA: 'Net internal area' }, sa = site.area(), sl = opt.project.sites || [];
+  const tot = el('div', { id: 'areas' }, ...[['GEA', f.total.gea], ['GIA', f.total.gia], ['NIA', f.total.nia]].map(([k, v]) => el('div', { title: NAMES[k] }, el('span', { textContent: k }), el('b', {}, num(v), el('small', { textContent: ' m²' })))));
+  const fact = (k, v, tip) => el('span', { title: tip }, `${k} `, el('b', { textContent: v }));
+  const ratios = sa ? [el('div', { id: 'ratios' }, fact(sl.length > 1 ? 'Sites' : 'Site', `${num(sa)} m²`, 'Site area'), fact('Coverage', `${Math.round(f.footprint / sa * 100)}%`, 'Site coverage: footprint ÷ site area'), fact('Plot ratio', (f.total.gea / sa).toFixed(2), 'GEA ÷ site area'))] : [];
+  top.replaceChildren(homes, tot, ...ratios); box.replaceChildren(t); warns.replaceChildren();
   if (view.uses) { const all = el('button', { textContent: 'Show all uses' }); all.onclick = () => { view.uses = null; refresh(); }; box.append(el('p', { className: 'note' }, all)); }
   if (p.gea) box.append(el('p', { className: 'note', textContent: 'Parking is not in the total.' }));
   const o = M.overlaps(opt.buildings), near = M.tooClose(opt.buildings).filter(x => !o.some(y => y.a === x.a && y.b === x.b));
+  over2 = { overlaps: o, near };
   if (near.length) warns.prepend(el('div', { className: 'warn', id: 'near' }, el('b', { textContent: '\u26a0\ufe0e Buildings too close' }),
     ...near.map(x => el('div', { className: 'row' }, `${x.a.name} and ${x.b.name}: ${fmtMm(x.d)} mm apart, ${fmtMm(x.need)} mm needed`))));
   box.classList.toggle('bad', o.length > 0); top.classList.toggle('bad', o.length > 0);
@@ -301,16 +307,14 @@ function figs() {
   restrict.refresh(); // buildings in restricted areas, and their list
   site.refresh(); // buildings outside the site boundary, and its panel
   ctxB.refresh(); terrB.refresh(); spaces.refresh(); vsc.refresh(); // context buildings; open spaces with their sun test; is the VSC still this option's?
-  const sa = site.area(), sl = opt.project.sites || [];
-  if (sa) box.append(el('table', { id: 'sfig' }, line2(sl.length > 1 ? 'Site area, all sites' : 'Site area', `${num(sa)} m²`), line2('Site coverage', `${Math.round(f.footprint / sa * 100)}%`), line2('Plot ratio (GEA ÷ site)', (f.total.gea / sa).toFixed(2))));
   if (sl.length > 1) box.append(siteFigs(sl, f, sa)); // and per site (site.js: each building counts in the site under most of its footprint)
 }
 // The figures of each site, and of all of them: site area, GEA, NIA, coverage and plot ratio
 function siteFigs(sl, f, sa) {
   const { per, none } = bySite(opt.buildings, sl), pc = (a, b) => (b ? `${Math.round(a / b * 100)}%` : '–'), pr = (a, b) => (b ? (a / b).toFixed(2) : '–');
-  const head = [['Site'], ['Site m²'], ['GEA m²'], ['NIA m²'], ['Cover', 'Site coverage: footprint ÷ site area'], ['Ratio', 'Plot ratio: GEA ÷ site area']];
-  const t = el('table', { id: 'sfig2', className: 'stbl', title: 'Each building counts in the site under most of its footprint' }, el('tr', {}, ...head.map(([x, tip]) => el('th', { textContent: x, title: tip || '' }))));
-  const row = (name, a, g, cls = '') => el('tr', { className: cls }, ...[name, a ? num(a) : '', num(g.total.gea), num(g.total.nia), a ? pc(g.footprint, a) : '', a ? pr(g.total.gea, a) : ''].map(x => el('td', { textContent: x })));
+  const head = [['Site'], ['Site m²'], ['GEA m²'], ['NIA m²'], [`Homes at ${rules().homeSizes[0]} m²`, 'Homes of the first scenario', 'wideonly'], ['Cover', 'Site coverage: footprint ÷ site area'], ['Ratio', 'Plot ratio: GEA ÷ site area']];
+  const t = el('table', { id: 'sfig2', className: 'stbl', title: 'Each building counts in the site under most of its footprint' }, el('tr', {}, ...head.map(([x, tip, c]) => el('th', { textContent: x, title: tip || '', className: c || '' }))));
+  const row = (name, a, g, cls = '') => el('tr', { className: cls }, ...[name, a ? num(a) : '', num(g.total.gea), num(g.total.nia), num(g.homes[0].n), a ? pc(g.footprint, a) : '', a ? pr(g.total.gea, a) : ''].map((x, i) => el('td', { textContent: x, className: i === 4 ? 'wideonly' : '' })));
   for (const { site: s, buildings } of per) t.append(row(s.name, area(s.points), M.figures(buildings, rules())));
   if (none.length) t.append(row('In no site', 0, M.figures(none, rules())));
   t.append(row('All sites', sa, f, 'total'));
@@ -344,7 +348,7 @@ function clearRow(ids) {
 let selKey = '', selTab = null;
 function selPanel() {
   const b = find(sel);
-  if (b && b.id !== selTab) tab('build'); // a building just selected: its panel is in Buildings
+  if (b && b.id !== selTab) tab('build'); // a building just selected: its panel is in Building, in Draw
   selTab = b?.id ?? null;
   $('selbox').hidden = !b;
   if (!b) { selKey = ''; return; }
@@ -502,11 +506,10 @@ function list() {
   for (const c of restrict.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, `Inside ${c.r.name}`);
   for (const c of site.hits()) if (!hit.has(c.b.id)) hit.set(c.b.id, (opt.project.sites || []).length > 1 ? 'Outside the site boundaries' : 'Outside the site boundary');
   const sunH = hours.perBuilding?.() ?? null, h0 = rules().homeSizes[0], ht = x => `${num(x.thr)} h`; // sun hours per building, from the last calculation (hours.js)
-  const head = [['Name'], ['Storeys'], ['GEA m²'], ['Homes', `Homes at ${h0} m² NIA, as in Figures`]];
+  const head = [['Name'], ['Storeys'], ['GEA m²'], ['Homes', `Homes at ${h0} m² NIA, as in the figures above`]];
   const sunHead = sunH ? [['☀ Facade m²', 'Sun hours: area of facade (vertical faces) not against another volume'], [`≥ ${ht(sunH)}`, `Sun hours: share of that facade with at least ${ht(sunH)} of direct sun, ${sunH.label}`], ['Mean h', `Sun hours: mean hours of direct sun on that facade, ${sunH.label}`]] : [];
   const t = el('table', { className: sunH ? 'withsun' + (sunH.stale ? ' sunold' : '') : '' }, el('tr', {}, ...head.map(([x, tip]) => el('th', { textContent: x, title: tip || '' })),
     ...sunHead.map(([x, tip]) => el('th', { className: 'sunc', textContent: x, title: tip + (sunH.stale ? '. Out of date: the option changed after the calculation' : '') }))));
-  document.querySelector('aside').classList.toggle('wide', !!sunH);
   for (const b of byName(opt.buildings)) {
     const dots = [...new Set(b.tiers.map(q => q.use))].map(u => { const d = el('span', { className: 'dot' }); d.style.background = M.useOf(u).colour; return d; });
     const r = el('tr', { className: 'pick' + (b.id === sel || more.includes(b.id) ? ' sel' : '') }, el('td', {}, ...dots, b.name, ...(hit.has(b.id) ? [el('span', { className: 'hit', textContent: ' \u26a0\ufe0e', title: hit.get(b.id) })] : [])), el('td', { textContent: M.storeysOf(b) }),
@@ -712,7 +715,7 @@ async function buildFrom(u) {
 }
 function showChecks() {
   const { name, list } = checks;
-  $('ibox').hidden = !list.length; $('t-site').classList.toggle('flag', list.some(c => c.bad));
+  $('ibox').hidden = !list.length; if (list.some(c => c.bad)) stages?.open('imported'); else stages?.refresh();
   if (!list.length) return $('ilist').replaceChildren();
   const bad = list.filter(c => c.bad).length, clear = el('button', { textContent: 'Clear', title: 'Clear this list' });
   clear.onclick = () => { checks = { name: '', list: [] }; look = null; showChecks(); view.draw(); };
@@ -763,7 +766,8 @@ function load(o, h) {
   pics.take(o); // the images in the file, kept apart from the option
   stopDraw(); endLen(false); view.part = null; secs?.drop(); secs?.out(false);
   opt = o; handle = h; sel = null; undo = []; redo = []; seatAll(opt); saved = snapText();
-  underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
+  underPanel(); refresh(); view.placed = false; planWas = null; view.fit(box(false)); sun.refresh();
+  if (!opt.buildings.length) stages.go('setup'); else if (stages.now === 'setup') stages.go('draw');
   matchUnders(true);
 }
 async function open() {
@@ -804,7 +808,7 @@ function mode(m) {
   view.setMode(m, here());
   $('plan').setAttribute('aria-pressed', m === 'plan'); $('v3d').setAttribute('aria-pressed', m === '3d');
   $('xy').textContent = ''; $('lens').hidden = m !== '3d'; showFrame(); views?.close();
-  sun.refresh();
+  sun.refresh(); legend();
   hint();
 }
 function select(id, tid = null, all = false) {
@@ -967,6 +971,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = shifting(t) ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
+  if (t !== 'select' && !RESTRICT.includes(t)) queueMicrotask(() => { if (tool === t && !siting) stages?.go('draw'); }); // a tool of Draw from the keyboard; drawing a site or an open space stays in its stage
 }
 function stopDraw() {
   pts = []; cur = null; bases = [mainAxis()]; view.draft = null; view.snap = null; view.guide = null; view.par = null; closeDim(); view.draw();
@@ -1913,12 +1918,12 @@ $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: styleNow, setStyle });
 $('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
 framing = makeFrame($, view, () => !$('mpng').hidden && !$('lens').hidden);
-function showFrame() { framing?.show(); }
+function showFrame() { framing?.show(); if (stages) legend(); }
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
-hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing, changed: () => { list(); spaces.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
-vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast,
+hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing, changed: () => { list(); spaces.refresh(); stages?.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
+vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast, changed: () => stages?.refresh(),
   fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1], 20) * 0.8; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); } }); // neighbour daylight, VSC (vsc.js)
 makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => views?.moved(), toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
@@ -1928,22 +1933,73 @@ $('pin').onclick = () => { $('pin').blur(); const l = pinTargets(); pin.set(l, !
 for (const n of NOTES) $(noteBtn[n]).onclick = () => setTool(n);
 $('nshow').onclick = () => { notes.toggle(); $('nshow').setAttribute('aria-pressed', notes.shown); if (!notes.shown && NOTES.includes(tool)) setTool('select'); hint(); };
 $('nshow').setAttribute('aria-pressed', notes.shown);
-// The side panel: the summary and the warnings stay in view; the rest is in four tabs, each scrolling on its own. The tab in use is kept in this browser
+// The tabs of Draw, each scrolling on its own, under the summary and the checks. The tab in use is kept in this browser
+const aside = document.querySelector('aside');
 function tab(t, focus = false) {
-  if (!TABS.includes(t)) t = 'figs';
-  document.querySelector('aside').dataset.tab = t;
+  if (!TABS.includes(t)) t = 'all';
+  aside.dataset.tab = t;
   for (const b of document.querySelectorAll('#tabs [role=tab]')) { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
-  for (const p of document.querySelectorAll('aside .pane')) p.hidden = p.dataset.tab !== t;
+  for (const p of document.querySelectorAll('#s-draw .pane')) p.hidden = p.dataset.tab !== t;
   try { localStorage.setItem('kca-tab', t); } catch { /* blocked: the tab is not kept */ }
 }
 for (const b of document.querySelectorAll('#tabs [role=tab]')) b.onclick = () => tab(b.dataset.tab);
 $('tabs').addEventListener('keydown', e => { // arrows, Home and End move between the tabs, as in any tab list
-  const i = TABS.indexOf(document.querySelector('aside').dataset.tab), n = TABS.length;
+  const i = TABS.indexOf(aside.dataset.tab), n = TABS.length;
   const j = { ArrowRight: i + 1, ArrowLeft: i - 1 + n, Home: 0, End: n - 1 }[e.key];
   if (j === undefined) return;
   e.preventDefault(); e.stopPropagation(); tab(TABS[j % n], true);
 });
-tab(localStorage.getItem('kca-tab') || 'figs');
+tab(localStorage.getItem('kca-tab') || 'all');
+// The stages (stage.js). Check has a wider panel: the plan shows the whole scheme beside it, and comes back as it was
+const clearOn = () => opt.buildings.filter(b => b.clearance?.on).length;
+const realPlace = () => { const c = centre(); return c && isBng(c[0], c[1]) ? fromBng(c[0], c[1]) : null; };
+let planWas = null;
+stages = makeStages({
+  status: () => ({ n: opt.buildings.length, sites: (opt.project.sites || []).length, ...over2, outside: site.hits(), clear: clearOn(), restricted: (opt.project.restricted || []).length, within: restrict.hits(), sun: hours.summary?.() ?? null, vsc: vsc.summary?.() ?? null }),
+  setup: () => {
+    const p = opt.project;
+    return { n: opt.buildings.length, sites: (p.sites || []).length, siteArea: site.area() || 0, under: underlays.length + (p.pictures || []).length, missing: (p.underlays || []).filter(v => !underlays.some(u => u.name === v.name) && !bringing.has(v.id)).length,
+      context: (p.context || []).length, terrain: !!p.terrain, trees: (p.trees || []).length, loc: p.location || null, real: realPlace(), rules: rules(), clear: clearOn(), restricted: (p.restricted || []).length, extent: !!readArea(p.extent), importBad: checks.list.filter(c => c.bad).length };
+  },
+  siteChecks: () => { // with several sites, how each one stands
+    const sl = opt.project.sites || []; if (sl.length < 2 || !opt.buildings.length) return null;
+    const { per } = bySite(opt.buildings, sl), sun = hours.summary?.(), has = (l, ids, f) => [...new Set(l.flatMap(f).filter(b => ids.has(b.id)).map(b => b.name))];
+    return per.map(({ site: s, buildings }) => {
+      const ids = new Set(buildings.map(b => b.id)), say = l => (l.length ? { state: 'bad', text: l.join(', ') } : undefined), q = sun && !sun.stale && sun.bre ? sun.sites.find(x => x.name === s.name) : null, r = { name: s.name };
+      const put = (k, l, any) => { const x = say(l) ?? (any ? { state: 'ok', text: 'Passed' } : undefined); if (x) r[k] = x; };
+      put('overlap', has(over2.overlaps, ids, x => [x.a, x.b]), over2.overlaps.length); put('clear', has(over2.near, ids, x => [x.a, x.b]), over2.near.length);
+      put('site', has(site.hits(), ids, x => [x.b]), site.hits().length); put('restricted', has(restrict.hits(), ids, x => [x.b]), restrict.hits().length);
+      if (q) r.sun = q.pct === null ? { state: 'none', text: 'No open ground' } : { state: q.pct < 50 ? 'look' : 'ok', text: `${num(q.pct)}%` };
+      return r;
+    });
+  },
+  selected: () => (sel ? [sel, ...more].map(find).filter(Boolean).map(b => b.name).join(', ') : null),
+  moved: (was, now) => {
+    legend(); if (view.mode !== 'plan' || !was) return;
+    if (now === 'check') { planWas = { c: [...view.c], s: view.s }; view.resize(); view.fit(box(false)); }
+    else if (was === 'check' && planWas) { view.resize(); view.c = planWas.c; view.s = planWas.s; planWas = null; view.draw(); }
+  },
+});
+// What Set up shows that is not in a panel of its own: the location, the rules and the clearance of all the buildings
+function setupPanel() {
+  const p = opt.project, real = realPlace(), l = p.location, at = q => `${q.lat.toFixed(4)}°, ${q.lon.toFixed(4)}°, true north ${q.north.toFixed(2)}°`;
+  $('ltext').textContent = `${l ? `Saved with the option: ${at(l)}.` : 'None saved with the option.'} ${real ? `The drawing gives ${at(real)}${l ? '' : ', and that is used'}.` : 'The drawing is not in British National Grid coordinates.'}`;
+  $('luse').disabled = !real;
+  const r = rules(), pc = v => `${num(v * 100)}%`, line = (k, v) => el('tr', {}, el('td', { textContent: k }), el('td', { textContent: v }));
+  $('rtext').replaceChildren(el('table', {}, line('GIA, all uses', pc(r.rates.gia)), line('NIA, residential', `${pc(r.rates.niaResidential)}, ground floor ${pc(r.rates.niaResidentialGround)}`), line('NIA, other uses', pc(r.rates.niaOther)),
+    line('Floor to floor', `${fmtMm(r.floorHeights.typical)} mm, ground ${fmtMm(r.floorHeights.ground)} mm`), line('Average home, NIA', r.homeSizes.map(h => `${h} m²`).join(' and '))), el('p', { className: 'note', textContent: 'The shares are of the GEA. The design directions and the export origin are in Settings too.' }));
+  if (!$('allclear').contains(document.activeElement)) { const x = opt.buildings.length ? clearRow(opt.buildings.map(b => b.id)) : el('p', { className: 'note', textContent: 'There are no buildings yet.' }); if (opt.buildings.length) { for (const n of [x, ...x.querySelectorAll('[id]')]) n.removeAttribute('id'); } $('allclear').replaceChildren(x); }
+}
+$('luse').onclick = () => { const q = realPlace(); if (q) { change(() => { opt.project.location = { lat: q.lat, lon: q.lon, north: q.north, zone: q.zone }; }); toast('Location taken from the drawing. The sun hours are worked out again.'); } };
+$('lset').onclick = () => $('settings').click();
+// The key to the colours, on the drawing: only the uses there are
+function legend() {
+  const f = M.figures(opt.buildings, rules()), l = M.USES.filter(u => f.byUse[u.id].gea), t3 = view.mode === '3d';
+  $('legend').hidden = !l.length || (t3 && (mview.on || skview.on));
+  $('legend').replaceChildren(el('b', { textContent: t3 ? 'Uses' : 'Ground floor use' }), ...l.map(u => { const d = el('span', { className: 'dot' }); d.style.background = u.colour; return el('div', {}, d, u.name); }));
+}
+$('presweb').onclick = () => { $('presweb').blur(); $('pres').click(); document.querySelector('#dpres input[name=pmake][value=web]')?.click(); };
+$('picopen').onclick = () => { $('picopen').blur(); if (view.mode !== '3d') mode('3d'); if (!mview.on && !skview.on) modelOn(true); toast('Model and Sketch are in the bar over the 3D. Export PNG, beside them, saves the picture.', 7000); };
 $('turn').onclick = () => { turned = !turned; localStorage.setItem('kca-plan-turned', turned ? '1' : '0'); turnPlan(); $('turn').blur(); };
 $('fit').onclick = () => view.fit(box(false)); $('fitall').onclick = () => view.fit(box(true));
 { // a double click of the wheel fits everything, as in Revit, in plan and 3D, keeping the direction
@@ -2209,6 +2265,8 @@ try {
     if (opt.buildings.length) toast('Your last option is back.');
   }
 } catch { opt = M.newOption(); saved = snapText(); }
+view.barH = () => $('bar').offsetHeight; // the bar at the bottom covers this much of the plan: Fit leaves it free
 underPanel(); refresh(); view.fit(box(false));
-matchUnders().then(n => { if (n && opt.buildings.length) toast('Your last option is back. Some underlays have no copy on this computer: load them once, in the Site tab.', 8000); });
+stages.go(opt.buildings.length ? stages.kept() || 'draw' : 'setup', false); // an empty option starts by its set up
+matchUnders().then(n => { if (n && opt.buildings.length) toast('Your last option is back. Some underlays have no copy on this computer: load them once, under Underlays in Set up.', 8000); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

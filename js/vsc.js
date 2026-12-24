@@ -188,6 +188,7 @@ export function makeVsc(view, opts) {
   opts.panel.replaceChildren(el('p', { className: 'note' }, el('b', { textContent: 'Indicative massing-stage screening. ' }), 'VSC on the facades of the context buildings that face the scheme, with and without it. No windows are known and the context heights are estimates: use it to compare options, not as a BRE report.'),
     el('p', { className: 'hbtns' }, go), out);
   function results() {
+    opts.changed?.();
     if (!res) return out.replaceChildren();
     const L = res.list, n = BANDS.map((_, k) => L.filter(p => p.b === k).length), old = stale();
     const by = new Map(); for (const p of L) { let q = by.get(p.id); if (!q) by.set(p.id, q = { id: p.id, n: 0, bad: 0, worst: 1, pts: [] }); q.n++; q.pts.push(p.c); if (p.b > 0) q.bad++; q.worst = Math.min(q.worst, p.v0 > 0 ? p.v1 / p.v0 : 1); }
@@ -248,5 +249,5 @@ export function makeVsc(view, opts) {
   { const prev = view.over3d; view.over3d = T => { prev?.(T); over3d(T); }; } // after the sun hours colours (hours.js)
   opts.panel.addEventListener('keydown', e => e.stopPropagation());
 
-  return { under, refresh, get result() { return res; } };
+  return { under, refresh, get result() { return res; }, summary: () => (res ? { stale: stale(), hit: new Set(res.list.filter(p => p.b > 0).map(p => p.id)).size } : null) }; // for the list of checks (stage.js)
 }
