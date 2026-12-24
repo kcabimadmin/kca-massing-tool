@@ -78,14 +78,14 @@ let stages = null, over2 = { overlaps: [], near: [] }; // the four stages (stage
 let rKey = 0; // when R was pressed: R then P is a reference line, as in Revit
 // Restricted areas: setbacks and no-build areas, grey in plan and 3D, red where a building is inside
 const restrict = makeRestrict({
-  view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id),
+  view, opt: () => opt, change: f => change(f), toast, hint, done: () => setTool('select'), setTool: t => setTool(t), select: id => select(id), drop: () => { notes.drop(); site.drop(); spaces.drop(); },
   catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, segs: (w, r) => nearSegs(w, r),
   levels: b => M.tierLevels(b, rules()), snap: () => snapText(), commit, axesAt, ARROW, panel: $('rlist'), figs: $('warns'), box: $('rdim'), depth: $('rdl'), locked: o => pin.lock(o),
 });
 // Site boundary: the red line, taken from a line of the underlay or drawn with the Draw tool (site.js)
 const site = makeSite({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, hint, underlays: () => underlays, draw: () => drawSite(),
-  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, select: id => select(id), drop: () => { notes.drop(); restrict.drop(); },
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, select: id => select(id), drop: () => { notes.drop(); restrict.drop(); spaces.drop(); },
   locked: o => pin.lock(o) && pin.say(o.name || 'The site boundary'), panel: $('slist'), figs: $('warns'),
 });
 let siting = false; // what the Draw tool is drawing from a line of the underlay: 'site' the site boundary, 'space' an open space
@@ -104,6 +104,8 @@ const shade = makeShade({
 // Open spaces, tested one by one for sun in Sun hours (space.js)
 const spaces = makeSpaces({
   view, opt: () => opt, change: f => change(f), toast, draw: () => drawSite('space'), results: () => hours.perSpace?.() ?? null, panel: $('olist'),
+  hint, commit, snap: () => snapText(), select: id => select(id), drop: () => { notes.drop(); restrict.drop(); site.drop(); }, // edited in plan as a restricted area
+  catchAt: w => { const r = 11 / view.px(); return snapTo(w, r, nearSegs(w, r)); }, axesAt, ARROW, locked: o => pin.lock(o),
   fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1]) * 0.4; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); },
 });
 // Images under the plan: a photo or PDF of a sketch, scaled from two points, to trace over (pic.js)
@@ -124,7 +126,7 @@ function ask(title, text, value = '') {
 const terrB = makeTerrain({ view, opt: () => opt, change: f => change(f), toast, panel: $('tlist') });
 view.noFlat = () => terrB.shown;
 view.land = terrB.land; view.drapeAt = terrB.drapeAt; view.drapeKey = terrB.drapeKey; // underlay lines on the terrain in 3D
-view.under = () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); hours.under(); spaces.under(); site.under(); restrict.under(); vsc.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); site.build3d(T); };
+view.under = () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); hours.under(); spaces.under(); site.under(); restrict.under(); vsc.under(); }; view.ground3d = T => { terrB.build3d(T); ctxB.build3d(T); restrict.build3d(T); spaces.build3d(T); site.build3d(T); };
 // Pin, as in Revit: what is pinned can be selected but not moved or changed (pin.js)
 const pin = makePin({ view, opt: () => opt, change: f => change(f), toast, notesShown: () => notes.shown });
 const rules = () => opt.project.rules;
@@ -144,7 +146,7 @@ const sunOn = (m, d, h) => { const l = sun.locate?.(); if (!l) return null; cons
 // Sheet: a paper frame at a scale over the plan, with the title block, written to PDF (sheet.js)
 const sheet = makeSheet({
   view, opt: () => opt, change: f => change(f), commit, snap: () => snapText(), toast, stage: $('stage'), button: $('sheet'),
-  idle: () => tool === 'select' && !drag && !busy(), plan: () => mode('plan'), drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  idle: () => tool === 'select' && !drag && !busy(), plan: () => mode('plan'), drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); spaces.drop(); },
   paper: () => { site.draw(); restrict.draw(); notes.draw(); secs?.draw(); }, underlays: () => underlays,
   sunAt: (m, d, h) => sunOn(m, d, h), // for the shadow study
   underlayPoints: () => { const b = box(true); return b ? [[b[0], b[1]], [b[2], b[3]]] : []; }, say: s => { $('hint').textContent = s; },
@@ -193,7 +195,7 @@ function hint() {
   else if (more.length) s = 'Drag one to move them all. Join makes them one building. Shift+click adds or takes away a building.';
   else if (isWhole()) s = view.mode === '3d' ? `${find(sel).name} is selected whole. Click it again for the volume clicked; Tab goes down a volume. Move and Rotate take all of it.` : `${find(sel).name} is selected whole: drag it to move all of it. Click again for the volume on top; Tab goes down a volume. Esc deselects.`;
   else s = sel ? view.part?.k === 'corner' ? 'Drag an arrow to move the corner only in that direction, or drag the corner freely. Delete removes it.' : view.foot ? 'Drag a side, a corner or the volume. Click a dimension to type it. Double-click a side to add a corner. Esc finishes.' : 'Drag a side, a corner or the building. Click a dimension or the storeys to type over them. Double-click a side to add a corner.' : opt.buildings.length ? 'Click a building to edit it, or press D to draw.' : 'Press D to draw a footprint.';
-  $('hint').textContent = secs?.hint() ?? ctxB.hint() ?? carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? s;
+  $('hint').textContent = secs?.hint() ?? ctxB.hint() ?? carea?.hint() ?? cextent?.hint() ?? pics.hint() ?? library.hint() ?? notes.hint() ?? site.hint() ?? restrict.hint() ?? spaces.hint() ?? s;
   const pn = tool === 'select' && pinTargets().find(t => t.o.pinned);
   if (pn) $('hint').textContent = `${pn.name} is pinned: it can be selected, not moved or changed. UP, or a click on the pin, unpins it.`;
 }
@@ -813,7 +815,7 @@ function mode(m) {
 }
 function select(id, tid = null, all = false) {
   if (id === sel && !more.length && isWhole() === all && (!id || act(find(id)).id === (tid ?? find(id).tiers[0].id))) return;
-  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; if (id) { notes.drop(); restrict.drop(); site.drop(); } refresh();
+  sel = id; tier = tid; whole = all ? id : null; more = []; zsel = null; view.part = null; view.hot = -1; if (id) { notes.drop(); restrict.drop(); site.drop(); spaces.drop(); } refresh();
 }
 // A click on a building: first the whole of it, if it has several volumes; then the volume clicked
 function clickSel(id, tid) {
@@ -852,6 +854,7 @@ function pinTargets() {
   if (n) return [{ o: n, name: n.type === 'dim' ? 'The dimension' : n.type === 'angle' ? 'The angle' : n.type === 'line' ? 'The reference line' : 'The note' }];
   const r = restrict.sel && (opt.project.restricted || []).find(x => x.id === restrict.sel);
   if (r) return [{ o: r, name: r.name }];
+  if (spaces.selected()) return [{ o: spaces.selected(), name: spaces.selected().name }];
   if (site.selected()) return [{ o: site.selected(), name: site.selected().name }];
   const z = zoneOf();
   if (z) return [{ o: z.z, name: 'The zone' }];
@@ -905,7 +908,7 @@ function split() {
 }
 // Delete key: the selected corner if there is one, else the building
 function removeKey() {
-  if (notes.remove() || site.remove() || restrict.remove()) return hint();
+  if (notes.remove() || site.remove() || restrict.remove() || spaces.remove()) return hint();
   const p = outline(), i = (view.mode === 'plan' || view.foot) && view.part?.k === 'corner' ? view.part.i : -1, s = zoneOf();
   if (s && i < 0) { zsel = null; view.part = null; return change(() => { if (s.court) s.t.courts = s.t.courts.filter(q => q !== s.z); else s.t.groundZones = s.t.groundZones.filter(q => q !== s.z); }); } // the zone, not the building
   if (s) {
@@ -967,7 +970,7 @@ function setTool(t, id = null, zone = null) { // id: the building a new volume g
   if (t === 'draw') { endLen(false); sel = null; view.part = null; view.hot = -1; document.activeElement?.blur?.(); }
   $('select').setAttribute('aria-pressed', t === 'select'); $('draw').setAttribute('aria-pressed', t === 'draw'); $('move').setAttribute('aria-pressed', t === 'move'); $('rotate').setAttribute('aria-pressed', t === 'rotate');
   for (const n of NOTES) $(noteBtn[n]).setAttribute('aria-pressed', t === n);
-  notes.setTool(NOTES.includes(t) ? t : null); restrict.setTool(RESTRICT.includes(t) ? t : null); if (RESTRICT.includes(t)) sel = null; $('nshow').setAttribute('aria-pressed', notes.shown);
+  notes.setTool(NOTES.includes(t) ? t : null); restrict.setTool(RESTRICT.includes(t) ? t : null); if (t !== 'select') spaces.drop(); if (RESTRICT.includes(t)) sel = null; $('nshow').setAttribute('aria-pressed', notes.shown);
   $('ov').className = t === 'select' ? '' : 'draw'; $('gl').style.cursor = shifting(t) ? 'crosshair' : '';
   view.snap = null;
   refresh(); if (over) track();
@@ -986,6 +989,7 @@ function nearSegs(p, r, skip) {
     if (!t.on && !skip?.has(t.id)) for (const z of t.groundZones || []) if (!skip?.has(z.id)) out.push(...edges(M.zoneShape(t, z))); // ground floor zones catch too
   }
   out.push(...restrict.segs()); // and the edges of restricted areas, to draw up to them
+  out.push(...spaces.segs()); // of open spaces
   out.push(...site.segs()); // and the site boundary
   out.push(...notes.segs(skip)); // and the reference lines
   if (terrB?.buildings !== false) for (const c of view.crop?.context() || opt.project.context || []) { // and the context buildings near p
@@ -1521,7 +1525,7 @@ function placeKeep() {
   e.style.left = (d ? d.p[0] + 16 : l.x + Math.max(l.half, 34) + 2) + 'px'; e.style.top = (d ? d.p[1] : l.y) + 'px';
   e.setAttribute('aria-pressed', kept());
 }
-view.after = () => { terrB.after(); view.crop?.draw(); ctxB.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); notes.draw(); secs?.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
+view.after = () => { terrB.after(); view.crop?.draw(); ctxB.draw(); carea?.draw(); cextent?.draw(); site.draw(); restrict.draw(); spaces.draw(); notes.draw(); secs?.draw(); library.draw(); placeKeep(); }; // terrB: contour heights in 3D
 $('keep').onmousedown = e => e.preventDefault(); // what is being typed stays open
 $('keep').onclick = () => { keepTop = !keepTop; placeKeep(); };
 const drawn = view.after; view.after = () => { drawn(); sheet.draw(); pin.draw(); }; // the sheet over the plan, pins over everything
@@ -1674,7 +1678,10 @@ function down(e) {
   if (l) { e.preventDefault(); return startLen(l.i); }
   const w = view.toWorld(...mouse), axis = hitArrow(...mouse), c = axis ? view.part.i : hitCorner(...mouse), side = c < 0 ? hitSide(...mouse) : -1;
   const k = c >= 0 ? 'corner' : side >= 0 ? 'side' : 'body', group = more.length ? [sel, ...more] : null, zs = zoneOf();
-  if (k === 'body' && !axis && view.mode === 'plan' && (notes.down(mouse) || (site.sel ? site.down(mouse, !!h) || restrict.down(mouse, !!h) : restrict.down(mouse, !!h) || site.down(mouse, !!h)))) { /* a setback drawn along the site boundary is reached first */ if (notes.sel || restrict.sel) site.drop(); e.preventDefault(); return hint(); } // a dimension, angle or note; a restricted area
+  if (k === 'body' && !axis && view.mode === 'plan') { // a dimension, angle or note; a restricted area, an open space, the site boundary: what is selected goes first, then the one on top
+    const by = [restrict, site, spaces].sort((p, q) => !!q.sel - !!p.sel), hit = notes.down(mouse) ? notes : by.find(x => x.down(mouse, !!h)); // a setback drawn along the site boundary is reached before it
+    if (hit) { for (const x of [notes, ...by]) if (x !== hit) x.drop(); e.preventDefault(); return hint(); }
+  }
   if (zs && (k !== 'body' || (!zs.strip && inside(w, zs.z.points)))) { // the handles, or the inside, of the zone
     const from = outline().map(q => [...q]);
     let near = 0;
@@ -1705,7 +1712,7 @@ function hover(e) {
   if (drag?.box) return moveBox();
   if (pics.picking) { coords(view.toWorld(...mouse)); return view.draw(); }
   if (pickAxis && !drag) { const w = view.toWorld(...mouse), r = 11 / view.px(), s = snapTo(w, r, nearSegs(w, r)); view.snap = s; coords(s ? s.p : w); return view.draw(); } // what a click would take
-  if (notes.move(mouse) || site.move(mouse) || restrict.move(mouse)) return coords(view.toWorld(...mouse));
+  if (notes.move(mouse) || site.move(mouse) || restrict.move(mouse) || spaces.move(mouse)) return coords(view.toWorld(...mouse));
   if (drag) {
     if (drag.pinned) { if (!drag.told && dist(mouse, drag.down) >= 4) { drag.told = true; toast(drag.pinned); } return; } // pinned: a click still selects
     if (!drag.live && dist(mouse, drag.down) < 4) return;
@@ -1719,15 +1726,15 @@ function hover(e) {
   if (!len && side !== view.hot) { view.hot = side; view.draw(); }
   cursor(label || side >= 0 || (!grip && view.tagAt(...mouse)) ? 'side' : grip || (on && (more.length ? on.b.id === sel || more.includes(on.b.id) : on.b.id === sel && (isWhole() || on.t.id === tier))) ? 'grab' : '');
   if (view.mode === 'plan' && notes.hover(grip || label || side >= 0 ? [-1e6, -1e6] : mouse)) cursor('grab');
-  else if (view.mode === 'plan' && tool === 'select') { const m = grip || label || side >= 0 ? [-1e6, -1e6] : mouse, c = site.sel ? site.hover(m) || restrict.hover(m) : restrict.hover(m) || site.hover(m); if (c) cursor(c); }
+  else if (view.mode === 'plan' && tool === 'select') { const m = grip || label || side >= 0 ? [-1e6, -1e6] : mouse, c = [restrict, site, spaces].sort((p, q) => !!q.sel - !!p.sel).reduce((x, o) => x || o.hover(m), null); if (c) cursor(c); }
   coords(w);
 }
-ov.addEventListener('pointerup', e => { if (e.button === 0 && (notes.up() || site.up() || restrict.up())) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
-ov.addEventListener('pointercancel', () => { notes.esc(); site.esc(); restrict.esc(); endDrag(false); });
+ov.addEventListener('pointerup', e => { if (e.button === 0 && (notes.up() || site.up() || restrict.up() || spaces.up())) return hint(); if (drag?.pan || e.button === 0) endDrag(true); });
+ov.addEventListener('pointercancel', () => { notes.esc(); site.esc(); restrict.esc(); spaces.esc(); endDrag(false); });
 ov.addEventListener('dblclick', addCorner);
 function addCorner(e) { // on a side
   mouse = at(e);
-  if (tool === 'select' && !drag && view.mode === 'plan' && (notes.dbl(mouse) || site.dbl(mouse) || restrict.dbl(mouse))) return hint();
+  if (tool === 'select' && !drag && view.mode === 'plan' && (notes.dbl(mouse) || site.dbl(mouse) || restrict.dbl(mouse) || spaces.dbl(mouse))) return hint();
   if (tool !== 'select' || drag || len || e.shiftKey || hitArrow(...mouse) || hitCorner(...mouse) >= 0 || hitLabel(...mouse)) return;
   const i = hitSide(...mouse), p = outline();
   if (i < 0 || zoneOf()?.strip) return;
@@ -1818,7 +1825,7 @@ addEventListener('keydown', e => {
   if (k === 'escape') {
     if (drag) return endDrag(false);
     if (inField) return e.target.blur();
-    if (notes.esc() || site.esc() || restrict.esc()) return hint();
+    if (notes.esc() || site.esc() || restrict.esc() || spaces.esc()) return hint();
     if (inDim && typed()) { $('dl').value = ''; $('da').value = ''; document.activeElement.blur(); return track(); }
     if (pts.length) { stopDraw(); return hint(); }
     if (busy()) return refresh();
@@ -1897,7 +1904,7 @@ secs = makeSections({
   snap: () => snapOn, catch: w => { if (!snapOn) return null; const r = 9 / view.px(), c = snapTo(w, r, nearSegs(w, r)); return c && c.kind !== 'On line' ? c : null; },
   free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
   other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
-  before: () => { carea.stop(); cextent.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); if (sel) select(null); }, drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  before: () => { carea.stop(); cextent.stop(); if (view.mode !== 'plan') mode('plan'); setTool('select'); if (sel) select(null); }, drop: () => { if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); spaces.drop(); },
   ahead: () => { const r = opt.buildings.flatMap(b => b.tiers.map(t => t.outline.points)); return r.length ? r : (opt.project.sites || []).map(s => s.points); },
   solids: () => [...opt.buildings.flatMap(b => { const lv = M.tierLevels(b, rules()); return b.tiers.map(t => ({ points: t.outline.points, from: lv.get(t.id).from, to: lv.get(t.id).to })); }), ...(terrB.buildings === false ? [] : view.crop.context()).map(c => ({ points: c.points, from: c.base, to: c.base + c.h }))],
   high: p => { const h = terrB.shown ? terrB.heightAt(p) : null; return h == null ? null : h - terrB.ground(); },
@@ -1922,7 +1929,7 @@ function showFrame() { framing?.show(); if (stages) legend(); }
 // The sun and shadows in 3D (sun.js); the location is in Settings, or comes from National Grid coordinates
 const centre = () => { const b = box(true); return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null; };
 sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d: () => mode('3d'), toast });
-hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing, changed: () => { list(); spaces.refresh(); stages?.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
+hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing || spaces.editing, changed: () => { list(); spaces.refresh(); stages?.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
 vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast, changed: () => stages?.refresh(),
   fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1], 20) * 0.8; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); } }); // neighbour daylight, VSC (vsc.js)
 const cube = makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => views?.moved(), toast }); // view cube and Home (cube.js)
@@ -2250,7 +2257,7 @@ $('export').onclick = () => { stopDraw(); $('export').blur(); exporter.open(); }
 // Presentation: the option as a PDF of A3 pages (pres.js)
 makePres({
   view, opt: () => opt, change: f => change(f), toast, button: $('pres'), step: styleOf.step, plan: (...a) => sheet.plan(...a), sketch: skview, model: mview,
-  drop: () => { stopDraw(); if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); },
+  drop: () => { stopDraw(); if (sel) select(null); notes.drop(); restrict.drop(); site.drop(); spaces.drop(); },
   under: () => { view.g.save(); view.crop?.clip2d(view.g); terrB.under(); shade.under(); ctxB.under(); view.g.restore(); spaces.under(); site.under(); restrict.under(); }, marks: (withNotes, withSections) => { site.draw(); restrict.draw(); if (withNotes) notes.draw(); if (withNotes || withSections) secs.draw(true); }, sectionLook: (id, ratio) => secs.look(id, ratio), siteLine: () => site.draw(),
   sunAt: sunOn, sunNow: () => { const s = sun.at, q = sunOn(s.month, s.day, s.hour); return q && { vec: q.vec, up: q.alt > 0, text: `${s.day} ${new Date(2000, s.month - 1).toLocaleDateString('en-GB', { month: 'long' })}, ${String(Math.floor(s.hour + 1 / 120)).padStart(2, '0')}:${String(Math.floor((s.hour * 60 + 0.5) % 60)).padStart(2, '0')} ${q.zone}` }; },
 });

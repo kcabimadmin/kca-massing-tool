@@ -26,6 +26,7 @@ main > nav > button, main > nav .menu > summary { display: flex; flex-direction:
 main > nav > button:hover, main > nav .menu > summary:hover { background: var(--hover); }
 main > nav > button[aria-pressed=true], main > nav .menu:has([aria-pressed=true]) > summary { background: var(--act); color: #fff; }
 main > nav svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+#nsect svg { width: 28px; } #nsect path[stroke-linecap] { stroke-linecap: butt; }
 main > nav .menu > div { top: 0; left: calc(100% + 6px); }
 @media (max-height: 640px) { main > nav > button, main > nav .menu > summary { min-height: 36px; } main > nav svg { display: none; } }
 

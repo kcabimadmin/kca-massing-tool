@@ -691,4 +691,11 @@ test('export: ground floor uses at British National Grid coordinates (polygon-cl
   }
   assert.equal(fails, 0); // straight on the library, a few of these fail with "Unable to complete output ring"
 });
+test('open spaces: edited as restricted areas; a pinned one keeps its shape, and its pin is saved', () => {
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], o = M.newOption(); o.project.spaces = [{ id: 's1', name: 'Garden', points: sq, pinned: true }, { id: 's2', name: 'Court', points: sq.map(q => [...q]) }];
+  assert.deepEqual(OS.readSpaces(o.project.spaces).map(s => s.pinned), [true, undefined]); assert.equal(RS.shapeOf(o.project.spaces[0]), sq);
+  const to = f => { const q = structuredClone(o); f(q.project.spaces); return PN.broken(o, q); };
+  assert.match(to(l => { l[0].points[0] = [1, 1]; }), /Garden is pinned/); assert.match(to(l => { l.shift(); }), /Garden is pinned/);
+  assert.equal(to(l => { l[0].name = 'Park'; }), null); assert.equal(to(l => { l[1].points[0] = [1, 1]; }), null); assert.equal(to(l => { delete l[0].pinned; }), null);
+});
 console.log(`${n} tests passed`);

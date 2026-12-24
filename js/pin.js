@@ -31,6 +31,11 @@ export function broken(was, now) {
     const n = areas.find(x => x.id === r.id);
     if (r.pinned && (!n || (n.pinned && text(n, ['name']) !== text(r, ['name'])))) return say(r.name);
   }
+  const spaces = now.project.spaces || []; // the open spaces, the same
+  for (const r of was.project.spaces || []) {
+    const n = spaces.find(x => x.id === r.id);
+    if (r.pinned && (!n || (n.pinned && text(n, ['name']) !== text(r, ['name'])))) return say(r.name);
+  }
   const sites = now.project.sites || []; // the site boundaries: the name stays free
   for (const s of was.project.sites || []) {
     const n = sites.find(x => x.id === s.id);
@@ -62,7 +67,7 @@ export function makePin(ctx) {
       if (plan) for (const t of b.tiers) if (!t.on) for (const z of t.groundZones || []) if (z.pinned) out.push({ ...xy(corner(zoneShape(t, z)), 12, -12), o: z, name: 'The zone' });
     }
     if (!plan) return out;
-    for (const r of o.project.restricted || []) if (r.pinned) out.push({ ...xy(corner(shapeOf(r)), 12, -12), o: r, name: r.name });
+    for (const r of [...(o.project.restricted || []), ...(o.project.spaces || [])]) if (r.pinned) out.push({ ...xy(corner(shapeOf(r)), 12, -12), o: r, name: r.name });
     for (const s of o.project.sites || []) if (s.pinned) out.push({ ...xy(corner(s.points), 12, -12), o: s, name: s.name });
     if (ctx.notesShown()) for (const n of o.notes || []) if (n.pinned) {
       const p = n.type === 'text' || n.type === 'spot' ? n.p : n.type === 'angle' ? n.c : n.type === 'line' ? [(n.a[0] + n.b[0]) / 2, (n.a[1] + n.b[1]) / 2] : (({ A, B }) => [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2])(dimLine(n));
@@ -94,7 +99,7 @@ export function makePin(ctx) {
   // Pins or unpins a list of { o, name }; says what happened
   function set(list, on) {
     const todo = list.filter(t => pinned(t.o) !== on);
-    if (!list.length) return ctx.toast(on ? 'Select what to pin first: a building, a zone, a restricted area or a note.' : 'Select what to unpin first.');
+    if (!list.length) return ctx.toast(on ? 'Select what to pin first: a building, a zone, a restricted area, an open space or a note.' : 'Select what to unpin first.');
     if (!todo.length) return ctx.toast(list.length === 1 ? `${list[0].name} is ${on ? 'already' : 'not'} pinned.` : `They are ${on ? 'already' : 'not'} pinned.`);
     ctx.change(() => { for (const t of todo) { if (on) t.o.pinned = true; else delete t.o.pinned; } });
     const what = todo.length === 1 ? todo[0].name : `${todo.length} items`;
