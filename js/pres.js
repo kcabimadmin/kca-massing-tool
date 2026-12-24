@@ -22,6 +22,8 @@ const str = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : '');
 
 export const MAKES = { pdf: ['PDF of A3 pages', 'to print or to send for comments'], web: ['Interactive pages', 'the 3D with the tables, the Model and the Sketch, to turn in any browser: three files in one folder'] };
 export const STYLES = { sketch: 'Sketch', model: 'Model', plain: 'Colours by use' };
+// How a view is seen, in a few words, as Views and Presentation both write it: the camera, and Model or Sketch when it has one
+export const tagOf = r => [r.kind === 'axo' ? 'Axo' : 'Persp', ...(r.style === 'plain' ? [] : [STYLES[r.style]])].join(' · ');
 export const HOME = ''; // the view with no name: Home, or the whole scheme from the front left corner
 export const PAGES = [
   ['uses', 'Uses', '3D with the main use as glass, so the uses inside show, and the key figures'],
@@ -46,10 +48,11 @@ export function readPres(p) {
   if (o.views && typeof o.views === 'object') for (const [k, v] of Object.entries(o.views).slice(0, 200)) if (v && typeof v === 'object') Object.defineProperty(views, k.slice(0, 200), { value: { on: v.on !== false, style: style(v.style) }, enumerable: true, configurable: true, writable: true });
   return { make: o.make === 'web' ? 'web' : 'pdf', context: o.context !== false, title: str(o.title), subtitle: typeof o.subtitle === 'string' ? str(o.subtitle) : 'Massing option', cover: { view: str(o.cover?.view, 200), style: style(o.cover?.style) }, pages: on, views, main: o.main === true, notes: o.notes === true, sun: o.sun === true };
 }
-// The views on offer, each in the style saved with it (views.js); one with none, as was picked here. Home first. Home has its page only when nothing else is saved, unless it is ticked
+// The views on offer, in the order of their pages, which is the one in Views: Home, the saved views, the section lines. Each in the style saved with it (views.js); one saved with none, as was
+// picked here once, or Sketch for a view and colours by use for a section. Home has its page only when nothing else is saved, unless it is ticked
 export function viewRows(opt, P) {
-  const saved = opt.views || [], own = (v, name = v.name) => ({ ...get(name, true), ...(v.style ? { style: v.style } : {}) }), get = (n, on) => (Object.hasOwn(P.views, n) ? P.views[n] : { on, style: 'sketch' });
-  return [{ name: HOME, title: 'Aerial view', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...own(v) })), ...(opt.project?.sections || []).map(s => ({ name: `section ${s.id}`, section: s.id, title: s.name, ...own(s, `section ${s.id}`) }))]; // the section lines drawn in plan, each a page
+  const saved = opt.views || [], own = (v, name = v.name, style) => ({ ...get(name, true, style), kind: v.kind || 'axo', ...(v.style ? { style: v.style } : {}) }), get = (n, on, style = 'sketch') => (Object.hasOwn(P.views, n) ? P.views[n] : { on, style });
+  return [{ name: HOME, title: 'Aerial view', kind: opt.home?.kind || 'persp', ...get(HOME, !saved.length) }, ...saved.map(v => ({ name: v.name, title: v.name, ...own(v) })), ...(opt.project?.sections || []).map(s => ({ name: `section ${s.id}`, section: s.id, title: s.name, ...own(s, `section ${s.id}`, 'plain') }))]; // the section lines drawn in plan, each a page
 }
 
 // ---------- heights ----------
@@ -131,7 +134,7 @@ export function makePres(ctx) {
     webOnly(el('fieldset', {}, el('legend', { textContent: 'Interactive pages' }), way(context, 'Context', 'terrain, neighbouring buildings and trees, within the model extent; the lines of the underlays too in the Model and the Sketch'),
       el('p', { className: 'note', textContent: 'Tables: areas by use, by building, uses by building and, with several, by site. A click on a volume picks out its row, and the other way round; the tables also download as Excel. The Model and the Sketch have their Materials and Style menus, the sun and Export PNG, and start as they are set on this computer. Saved 3D views and sections come with them. Anyone with the files has the areas and the massing, so send them as you would a drawing.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Pages' }), ...PAGES.map(([k, t, s]) => way(ticks[k], t, s)))),
-    pdfOnly(el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'The style is the one kept with the view or section, as in Views: changed here, it changes there. To add a page, turn the 3D to the view you want and pick Views › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' }))),
+    pdfOnly(el('fieldset', { className: 'pv' }, el('legend', { textContent: '3D views' }), rows, el('p', { className: 'note', textContent: 'The camera, the style and the order are the ones in Views: change them there. To add a page, turn the 3D to the view you want and pick Views › Save this view, or draw a section in plan. Sketch and Model use the style and materials set in their own bars. Model takes longer.' }))),
     pdfOnly(el('fieldset', {}, el('legend', { textContent: 'Drawings' }), field('Plans', main), way(notes, 'Dimensions and notes on the plans', ''), way(sun, 'Shadows in Sketch and Colours by use', sunText))),
     pdfOnly(way(shots, 'Also save the pictures', 'in a folder with the PDF, for InDesign or a board')));
   const dlg = el('dialog', { id: 'dpres' }, el('form', { method: 'dialog' }, el('h2', { textContent: 'Presentation' }), all, work, el('menu', {}, cancel, go)));
@@ -139,9 +142,8 @@ export function makePres(ctx) {
   dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (!working) go.click(); };
   const pv = all.querySelector('.pv'), dim = () => { pv.hidden = !ticks.views.checked; };
   const label = () => { const w = kind() === 'web'; dlg.classList.toggle('web', w); go.textContent = w ? window.showDirectoryPicker ? 'Choose a folder and export' : 'Export pages' : shots.checked && window.showDirectoryPicker ? 'Choose a folder and export' : 'Export PDF'; };
-  coverView.onchange = () => { if (keeper(coverView.value)?.style) coverStyle.value = lines.find(l => l.name === coverView.value).style.value; }; // the cover starts with the view's own style
+  coverView.onchange = () => { coverStyle.value = lines.find(l => l.name === coverView.value).style; }; // the cover starts with the view's own style
   ticks.views.onchange = dim; for (const i of Object.values(makes)) i.onchange = label;
-  const keeper = name => (opt().views || []).find(v => v.name === name) || (opt().project.sections || []).find(s => name === `section ${s.id}`); // what a row stands for
   let lines = []; // the rows of the views: { name, tick, style }
 
   function open() {
@@ -153,8 +155,8 @@ export function makePres(ctx) {
     for (const [k] of PAGES) ticks[k].checked = P.pages[k];
     ticks.shadows.disabled = !ctx.sunAt(3, 21, 12); if (ticks.shadows.disabled) ticks.shadows.checked = false;
     ticks.shadows.parentElement.title = ticks.shadows.disabled ? 'Set the project location in Settings first' : '';
-    lines = list.map(v => ({ name: v.name, tick: box(v.on), style: styles(v.style), was: v.style, title: v.title }));
-    rows.replaceChildren(...lines.map(l => el('div', { className: 'row' }, el('label', {}, l.tick, ' ', l.title), l.style)));
+    lines = list.map(v => ({ name: v.name, tick: box(v.on), style: v.style, title: v.title, tag: tagOf(v) }));
+    rows.replaceChildren(...lines.map(l => el('div', { className: 'row' }, el('label', { title: l.title }, l.tick, el('span', { textContent: l.title })), el('small', { textContent: l.tag }))));
     main.value = P.main ? '1' : ''; notes.checked = P.notes; sun.checked = P.sun && !!s; sun.disabled = !s;
     sunText.textContent = s ? `${s.text}, as set in Sun` : 'set the project location in Settings first';
     makes[P.make].checked = true; context.checked = P.context;
@@ -168,11 +170,10 @@ export function makePres(ctx) {
   // Keeps what was picked; one step of undo, and only when something changed
   function keep() {
     const o = opt(), was = readPres(o.pres), views = {};
-    for (const l of lines) Object.defineProperty(views, l.name, { value: { on: l.tick.checked, style: l.style.value }, enumerable: true });
+    for (const l of lines) Object.defineProperty(views, l.name, { value: { on: l.tick.checked, style: l.style }, enumerable: true });
     const P = readPres({ make: kind(), context: context.checked, title: f.title.value.trim(), subtitle: f.subtitle.value.trim(), cover: { view: coverView.value, style: coverStyle.value }, pages: Object.fromEntries(PAGES.map(([k]) => [k, ticks[k].disabled ? was.pages[k] : ticks[k].checked])), views, main: !!main.value, notes: notes.checked, sun: sun.disabled ? was.sun : sun.checked });
     const p = { name: f.project.value.trim(), client: f.client.value.trim(), job: f.job.value.trim() }, q = { name: str(o.project.name), client: str(o.project.client), job: str(o.project.job) };
-    const turned = lines.filter(l => l.style.value !== l.was && keeper(l.name)); // the style of a view or section changed here is kept with it
-    if (turned.length || JSON.stringify([P, p]) !== JSON.stringify([o.pres ?? null, q])) ctx.change(() => { opt().pres = P; Object.assign(opt().project, p); for (const l of turned) { keeper(l.name).style = l.style.value; l.was = l.style.value; } });
+    if (JSON.stringify([P, p]) !== JSON.stringify([o.pres ?? null, q])) ctx.change(() => { opt().pres = P; Object.assign(opt().project, p); });
     return { ...P, pages: Object.fromEntries(PAGES.map(([k]) => [k, ticks[k].checked])), sun: sun.checked };
   }
 

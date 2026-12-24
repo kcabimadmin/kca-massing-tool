@@ -91,7 +91,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 // ctx: { view, ov (the canvas over the plan), opt(), change(f), toast, hint(), dirs() ([{ a, name }], the one in use first), sides(a, w) (the same, of the buildings near a line), snap() (Snap is on), catch(w) (a corner or midpoint, or null), free() (the plan is at rest),
 //        taken(x, y) (a handle of the selected building is there), before() (ends other tools), solids() (ours and the context, for the heights),
 //        ahead() (outlines a new section looks past), high(p), shown(), show() (annotations), panel (the list's element), bar() (redraw the buttons),
-//        other() (something else is selected), drop() (lets go of it), idle() (3D with nothing selected), to3d(), axo() (the camera is axonometric again), fly(view, v), style() and setStyle(id) (Model, Sketch or colours by use) }
+//        other() (something else is selected), drop() (lets go of it), idle() (3D with nothing selected), to3d(), axo() (the camera is axonometric again), fly(view, v), style() and setStyle(id) (Model, Sketch or colours by use), styleOf(id) (the one of a section) }
 export function makeSections(ctx) {
   const { view, ov } = ctx, screen = view.g, list = () => ctx.opt().project.sections || [], find = id => list().find(s => s.id === id) || null;
   let on = false, first = null, cur = null, snapped = null; // drawing: the first point, and where the line would go
@@ -129,7 +129,7 @@ export function makeSections(ctx) {
     const flat = view.mode !== '3d';
     active = id; boxed = null;
     if (flat) ctx.to3d(); else view.build3d();
-    if (s.style) { dressed = [dressed ? dressed[0] : ctx.style(), s.style]; ctx.setStyle(s.style); }
+    { const own = ctx.styleOf(id); dressed = [dressed ? dressed[0] : ctx.style(), own]; ctx.setStyle(own); }
     const v = look(s, view.w / view.h);
     if (flat) view.setView(v); else ctx.fly(view, v);
     ctx.axo(); ctx.bar(); ctx.hint(); panel();

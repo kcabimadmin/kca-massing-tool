@@ -7,7 +7,8 @@
 #vlist .vgo span { overflow: hidden; text-overflow: ellipsis; } #vlist .vgo small { color: var(--soft); flex: none; }
 #vlist .vgo[aria-current=true] { background: #e4ebfd; } #vlist .vdots { padding: 4px 9px; font-weight: 700; } #vlist .vdots[aria-expanded=true] { background: var(--hover); }
 #vlist .open { background: #f6f8fa; border-radius: 5px; margin: 2px 0; }
-#vlist .vset { display: grid; gap: 6px; padding: 4px 8px 8px; } #vlist .vset label { display: flex; justify-content: space-between; align-items: center; } #vlist .vset select { width: 150px; }
+#vlist .vset { display: grid; gap: 6px; padding: 4px 8px 8px; } #vlist .vset label { display: flex; justify-content: space-between; align-items: center; } #vlist .vset select { width: 175px; }
 #vlist .vacts { display: flex; gap: 6px; } #vlist .vacts button { flex: 1; border: 1px solid var(--line); padding: 4px 6px; }
 #vlist p { margin: 6px 8px 2px; font-size: 12px; color: var(--soft); }
 #vlist .vsave { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border-top: 1px solid var(--line); border-radius: 0 0 5px 5px; text-align: left; }
+#vlist .vrow.over { box-shadow: 0 -2px var(--on); } #vlist .vrow.under { box-shadow: 0 2px var(--on); } /* where a dragged one goes */

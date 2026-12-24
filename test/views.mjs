@@ -1,9 +1,9 @@
 // node test/views.mjs   Saved 3D views: the other kind of camera, names, and the style each takes to Presentation
 import assert from 'node:assert/strict';
-import { nextName, rename } from '../js/views.js';
+import { nextName, rename, placed } from '../js/views.js';
 import { asKind, TAN } from '../js/cam.js';
 import { readSections, viewOf, camOf, fromCam, toKind, flip } from '../js/secs.js';
-import { viewRows, readPres } from '../js/pres.js';
+import { viewRows, readPres, tagOf } from '../js/pres.js';
 import { readOption, newOption, rateRows } from '../js/model.js';
 
 let n = 0;
@@ -25,6 +25,11 @@ test('names: the next free one; a new name goes to Presentation too', () => {
 test('style: Presentation takes the one saved with the view; an old view keeps what was picked there', () => {
   const o = { views: [persp, { ...persp, name: 'Old', style: undefined }, { ...persp, name: 'New' }] }, P = readPres({ views: { V: { on: false, style: 'sketch' }, Old: { on: true, style: 'plain' } } });
   assert.deepEqual(viewRows(o, P).slice(1).map(r => [r.name, r.on, r.style]), [['V', false, 'model'], ['Old', true, 'plain'], ['New', true, 'model']]);
+});
+test('order: the pages follow the lists; what each says of its camera and style', () => {
+  assert.deepEqual(placed([1, 2, 3], 0, 2), [2, 3, 1]); assert.deepEqual(placed([1, 2, 3], 2, 0), [3, 1, 2]); assert.deepEqual(placed([1, 2], 1, 2), [1, 2]);
+  const s = { id: 'x1', name: 'Section A' }, o = { views: placed([persp, { ...persp, name: 'W', kind: 'axo', style: 'plain' }], 1, 0), project: { sections: [s, { ...s, id: 'x2', name: 'Section B', kind: 'persp', style: 'sketch' }] } };
+  assert.deepEqual(viewRows(o, readPres(null)).map(r => `${r.title}: ${tagOf(r)}`), ['Aerial view: Persp · Sketch', 'W: Axo', 'V: Persp · Model', 'Section A: Axo', 'Section B: Persp · Sketch']);
 });
 test('option file: the style is kept, and anything else in its place is dropped', () => {
   const o = newOption(); o.views = [persp, { ...persp, name: 'B', style: 'neon' }];

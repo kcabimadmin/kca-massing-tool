@@ -60,7 +60,7 @@ test('saved with the option; what is not sound is left out; the ground of its bo
 });
 test('each one is a page of the Presentation, and can be left out', () => {
   const o = newOption(); o.project.sections = [S];
-  const r = viewRows(o, readPres({})).find(x => x.section); assert.deepEqual([r.title, r.on, r.style], ['Section A', true, 'sketch']);
+  const r = viewRows(o, readPres({})).find(x => x.section); assert.deepEqual([r.title, r.on, r.style], ['Section A', true, 'plain']);
   assert.equal(viewRows(o, readPres({ views: { 'section x1': { on: false } } })).find(x => x.section).on, false);
 });
 console.log(`${n} passed`);

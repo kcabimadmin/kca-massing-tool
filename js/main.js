@@ -19,7 +19,7 @@ import { fromBng, isBng, zoneOk, zoneName } from './geo.js';
 import { drawOrigin, suggest, warning, readOrigin, fmtEN } from './orig.js';
 import { makeExport } from './expui.js';
 import { makeSheet } from './sheet.js';
-import { makePres } from './pres.js';
+import { makePres, viewRows, readPres } from './pres.js';
 import { makeViews } from './views.js';
 import { readPlan, layerKind } from './imp.js';
 import { readForma } from './forma.js';
@@ -1893,7 +1893,7 @@ const setStyle = s => { if (s === 'model') { if (!mview.on) modelOn(true); } els
 // Section lines in plan: each opens the 3D cut along it (secs.js)
 secs = makeSections({
   view, ov, opt: () => opt, change: f => change(f), toast, hint, fly,
-  style: styleNow, setStyle, dirs: designDirs, sides: sidesNear,
+  style: styleNow, setStyle, styleOf: id => viewRows(opt, readPres(opt.pres)).find(r => r.section === id)?.style || 'plain', dirs: designDirs, sides: sidesNear,
   snap: () => snapOn, catch: w => { if (!snapOn) return null; const r = 9 / view.px(), c = snapTo(w, r, nearSegs(w, r)); return c && c.kind !== 'On line' ? c : null; },
   free: () => tool === 'select' && !drag && !busy() && !pickAxis && !pics.picking && !zoneAsk && !library.placing && !carea.on && !cextent.on, idle: () => tool === 'select' && !sel && !drag,
   other: () => !!sel, taken: (x, y) => !!sel && !!(hitLabel(x, y) || hitArrow(x, y) || (outline() && (hitCorner(x, y) >= 0 || hitSide(x, y) >= 0))),
@@ -1915,7 +1915,7 @@ const { woods, skbox } = makeLooks($, mview, skview); // the Materials and Style
 $('skview').onclick = () => { $('skview').blur(); sketchOn(!skview.on); };
 $('mview').onclick = () => { $('mview').blur(); modelOn(!mview.on); };
 // The saved 3D views, each with its camera, section box and style (views.js)
-views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: styleNow, setStyle });
+views = makeViews({ view, opt: () => opt, change: f => change(f), toast, fly, secs: () => secs, stage: $('stage'), style: styleNow, setStyle, home: () => { if (!opt.home && view.cam === view.axo) $('persp').click(); cube.goHome(); } });
 $('mpng').onclick = () => { $('mpng').blur(); (skview.on ? skview : mview).png(); };
 framing = makeFrame($, view, () => !$('mpng').hidden && !$('lens').hidden);
 function showFrame() { framing?.show(); if (stages) legend(); }
@@ -1925,7 +1925,7 @@ sun = makeSun(view, { location: () => opt.project.location || null, centre, to3d
 hours = makeHours(view, { opt: () => opt, rules, location: () => sun.locate(), solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), stage: $('stage'), panel: $('hours'), toast, editing: () => !!drag || site.editing, changed: () => { list(); spaces.refresh(); stages?.refresh(); } }); // sun hours (hours.js); its per-building figures go in Buildings
 vsc = makeVsc(view, { opt: () => opt, rules, solid: View.solid, prism: (points, from, to, o) => View.solid({ outline: { points }, courts: [] }, { from, to }, o), levels: b => M.tierLevels(b, rules()), panel: $('vsc'), toast, changed: () => stages?.refresh(),
   fit: b => { if (view.mode !== 'plan') mode('plan'); const r = Math.max(b[2] - b[0], b[3] - b[1], 20) * 0.8; view.fit([b[0] - r, b[1] - r, b[2] + r, b[3] + r]); } }); // neighbour daylight, VSC (vsc.js)
-makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => views?.moved(), toast }); // view cube and Home (cube.js)
+const cube = makeCube(view, { north: () => sun.north(), axis: mainAxis, dirs: () => opt.project.dirs.map(d => ({ name: d.name, a: M.toRad(d), on: d === M.activeDir(opt.project) })), settings: () => $('settings').click(), fit: () => box(false), home: () => opt.home, setHome: v => change(() => { if (v) opt.home = v; else delete opt.home; }), moved: () => views?.moved(), toast }); // view cube and Home (cube.js)
 $('library').onclick = () => library.open();
 $('select').onclick = () => setTool('select'); $('move').onclick = () => setTool('move'); $('rotate').onclick = () => setTool('rotate'); $('draw').onclick = $('draw2').onclick = () => setTool('draw');
 $('snap').onclick = flipSnap; $('ortho').onclick = flipOrtho;
