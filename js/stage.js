@@ -23,7 +23,7 @@ export function checksOf(d) {
   else if (d.within.length) add('restricted', 'In restricted areas', 'bad', names(d.within)); else add('restricted', 'Clear of restricted areas', 'ok', plural(d.restricted, 'area'));
   const s = d.sun, sun = 'Open space, 2 h of sun';
   if (!s) add('sun', sun, 'run', 'Not run'); else if (s.stale) add('sun', sun, 'run', 'Out of date');
-  else if (!s.bre) add('sun', sun, 'run', 'Not 21 Mar, 0 to 24 h'); else if (s.pct === null) add('sun', sun, 'none', 'No boundary');
+  else if (!s.bre) add('sun', sun, 'run', 'Not 21 Mar, 24 hours'); else if (s.pct === null) add('sun', sun, 'none', 'No boundary');
   else { const low = s.sites.filter(x => x.pct !== null && x.pct < 50); add('sun', sun, low.length || s.pct < 50 ? 'look' : 'ok', low.length && s.sites.length > 1 ? `Under half: ${low.map(x => x.name).join(', ')}` : `${Math.round(s.pct)}%`); }
   const v = d.vsc, vsc = 'Neighbour daylight (VSC)';
   if (!v) add('vsc', vsc, 'run', 'Not run'); else if (v.stale) add('vsc', vsc, 'run', 'Out of date');

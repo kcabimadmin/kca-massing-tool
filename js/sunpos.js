@@ -50,13 +50,13 @@ export function sunPosition(loc, month, day, fhour) {
   return { altitude: alt, azimuth: az, vec: [-y0 * Math.sin(rz), y0 * Math.cos(rz), Math.sin(a)] };
 }
 
-// Ladybug AnalysisPeriod on one day: from startHour to endHour inclusive, `timestep` per hour; only the sun above the horizon.
+// Ladybug AnalysisPeriod on one day: from startHour to endHour inclusive, `timestep` per hour; only the sun above the horizon, or higher than `above` degrees.
 // tzAt(hour) may give the offset from UTC at each clock time (summer time); otherwise loc.tz is used.
-export function sunVectors(loc, month, day, startHour, endHour, timestep, tzAt) {
+export function sunVectors(loc, month, day, startHour, endHour, timestep, tzAt, above = 0) {
   const out = [];
   for (let h = startHour; h <= endHour + 1e-9; h += 1 / timestep) {
     const hr = Math.round(h * 1e6) / 1e6, s = sunPosition(tzAt ? { ...loc, tz: tzAt(hr) } : loc, month, day, hr);
-    if (s.altitude > 0) out.push({ hour: hr, ...s });
+    if (s.altitude > above) out.push({ hour: hr, ...s });
   }
   return out;
 }

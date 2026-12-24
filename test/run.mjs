@@ -481,6 +481,8 @@ test('sun hours', () => {
   assert.ok(!cells.some(c => c.kind === 3 && c.c[0] > 0 && c.c[0] < 10 && c.c[1] > 0 && c.c[1] < 10)); // no ground inside a building
   assert.ok(cells.some(c => c.kind === 4 && c.obj === 0)); // the roof under the volume on top is not counted
   const loc = { lat: 51.5, lon: -0.13, north: 0, tz: 0 }, suns = SP.sunVectors(loc, 3, 21, 0, 24, HO.STEP);
+  const high = SP.sunVectors(loc, 3, 21, 0, 24, HO.STEP, null, HO.LOW); // BRE 209: sun at 10° or lower does not count
+  assert.ok(HO.LOW === 10 && high.every(s => s.altitude > 10) && high.length === suns.filter(s => s.altitude > 10).length); assert.ok(suns.length - high.length >= 7 && suns.length - high.length <= 10); // about 2 hours less in London
   const hours = Float32Array.from(SP.castAll(bvh, pts, suns.map(s => s.vec)), c => c / HO.STEP);
   const at = (obj, kind, test) => cells.map((c, i) => [c, hours[i]]).filter(([c]) => c.obj === obj && c.kind === kind && test(c));
   const south = at(0, 0, c => c.n[1] < -0.9 && c.c[2] > 10), north = at(0, 0, c => c.n[1] > 0.9);

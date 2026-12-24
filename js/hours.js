@@ -1,6 +1,6 @@
 // Direct sun hours, as Ladybug's LB Direct Sun Hours and the Direct sun hours app: facades, roofs and the open
 // ground are divided into a grid; from each cell, moved a little off its face, a ray goes to the sun every
-// 15 minutes of the period, and each one not blocked by a building counts. For comparing options, not a BRE report.
+// 15 minutes of the period, and each one not blocked by a building counts. Sun at 10° or lower is left out (BR 209, 2022 edition, 3.3.8, page 27). For comparing options, not a BRE report.
 // The context buildings (ctx.js) cast shade too. Each open space (space.js) is tested on its own, with the
 // proposal and without it (context only), for the BRE 209 test of gardens and open spaces.
 import { gridObject, buildBVH, makeCrossings, castAll, sunVectors, colourAt, daysIn } from './sunpos.js';
@@ -14,6 +14,7 @@ import { meshAt } from './terr.js';
 import { onTerrain, groundOf, beneath, footOf } from './seat.js';
 
 export const STEP = 4; // sun positions per hour
+export const LOW = 10; // degrees: the sun counts only when higher than this
 export const OFFSET = 0.5; // metres off the face
 const UP = [0.01234, 0.00567, 1]; // nearly straight up, off any grid, so a ray does not run along a seam between two triangles
 const MARGIN = 30; // metres of ground around the buildings when there is no site boundary
@@ -92,25 +93,30 @@ export function summarise(cells, hours, thr, nb) {
 export function makeHours(view, opts) {
   const $ = id => document.getElementById(id), el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   let s = { month: 3, day: 21, h0: 0, h1: 24, thr: 2, grid: 2, auto: true };
-  try { s = { ...s, ...JSON.parse(localStorage.getItem('kca-hours')) }; } catch { }
+  try { const k = JSON.parse(localStorage.getItem('kca-hours')); s = { ...s, ...k, ...(k?.v ? {} : { h0: 0, h1: 24 }), v: 1 }; } catch { } // kept before the 24-hour default (no v): start from the whole day
+  let other = !(s.h0 === 0 && s.h1 === 24); // other hours than the whole day
   let res = null, shown = false, stale = false, busy = false, mesh = null, timer = 0, failed = null;
   const nf = (x, d = 0) => x.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
 
   // --- the panel ---
   const month = el('select', { 'aria-label': 'Month' }, ...MONTHS.map((m, i) => new Option(m, i + 1))), day = el('input', { type: 'number', min: 1, max: 31, 'aria-label': 'Day' });
   const num = (k, w, step, min, max, label) => { const i = el('input', { type: 'number', step, min, max, 'aria-label': label }); i.style.width = w; i.dataset.k = k; return i; };
-  const h0 = num('h0', '42px', 1, 0, 24, 'From hour'), h1 = num('h1', '42px', 1, 0, 24, 'To hour'), thr = num('thr', '46px', 0.25, 0, 24, 'Threshold in hours'), grid = num('grid', '72px', 250, 500, 10000, 'Grid in millimetres');
+  const h0 = num('h0', '54px', 1, 0, 24, 'From hour'), h1 = num('h1', '54px', 1, 0, 24, 'To hour'), thr = num('thr', '46px', 0.25, 0, 24, 'Threshold in hours'), grid = num('grid', '72px', 250, 500, 10000, 'Grid in millimetres');
+  const period = el('select', { id: 'hper', 'aria-label': 'Hours of the analysis' }, new Option('24-hour analysis (0 to 24)', 'day'), new Option('Other hours', 'other'));
+  const span = el('span', { className: 'hspan' }, 'From ', h0, ' to ', h1, ' h');
   const go = el('button', { className: 'main', textContent: 'Calculate' }), out = el('div', { id: 'hres' });
   const auto = el('input', { type: 'checkbox', id: 'hauto' }), autoL = el('label', { className: 'hauto', title: 'Works the sun hours out again in the background a second after each change, so the figures in Buildings stay up to date. Turns itself off if a calculation takes more than 2 seconds' }, auto, ' Auto: recalculate after each change');
   const rows = [
     el('div', { className: 'hrow' }, el('span', { textContent: 'Day' }), month, day, ...[[3, 21, '21 Mar'], [6, 21, '21 Jun'], [12, 21, '21 Dec']].map(([m, d, t]) => { const b = el('button', { textContent: t, className: 'hday' }); b.onclick = () => { s.month = m; s.day = d; put(); keep(); }; return b; })),
-    el('div', { className: 'hrow' }, el('span', { textContent: 'From' }), h0, el('span', { textContent: 'to' }), h1, el('span', { textContent: 'h' }), el('span', { className: 'fill' }), el('span', { textContent: 'Target' }), thr, el('span', { textContent: 'h' })),
-    el('div', { className: 'hrow' }, el('span', { textContent: 'Grid' }), grid, el('span', { textContent: 'mm' }), el('span', { className: 'fill' }), go),
+    el('div', { className: 'hrow' }, el('span', { textContent: 'Hours' }), period, span),
+    el('div', { className: 'hrow' }, el('span', { textContent: 'Target' }), thr, el('span', { textContent: 'h' }), el('span', { className: 'fill' }), el('span', { textContent: 'Grid' }), grid, el('span', { textContent: 'mm' })),
+    el('div', { className: 'hrow' }, el('span', { className: 'fill' }), go),
     autoL,
   ];
-  opts.panel.replaceChildren(...rows, el('p', { className: 'note', textContent: '0 to 24 is the whole day; steps of 15 minutes, local clock. BRE 209 checks open space on 21 March: at least half of it with 2 hours of sun.' }), out);
+  opts.panel.replaceChildren(...rows, el('p', { className: 'note', textContent: `BRE 209: at least half of each open space should get 2 hours of sun on 21 March. It sets no hours, so the whole day counts, but only once the sun is more than ${LOW}° high. Steps of 15 minutes, local clock.` }),
+    el('p', { className: 'note', textContent: 'Source: ' }, el('i', { textContent: 'Site layout planning for daylight and sunlight: a guide to good practice' }), ', BRE (BR 209), 2022 edition: 2 hours, paragraph 3.3.7, page 27; low sun, paragraph 3.3.8, page 27.'), out);
   function put() {
-    auto.checked = s.auto; month.value = s.month; day.value = s.day; h0.value = s.h0; h1.value = s.h1; thr.value = s.thr; grid.value = Math.round(s.grid * 1000);
+    auto.checked = s.auto; month.value = s.month; day.value = s.day; h0.value = s.h0; h1.value = s.h1; period.value = other ? 'other' : 'day'; span.hidden = !other; thr.value = s.thr; grid.value = Math.round(s.grid * 1000);
     for (const b of opts.panel.querySelectorAll('.hday')) b.setAttribute('aria-pressed', b.textContent === `${s.day} ${MONTHS[s.month - 1].slice(0, 3)}`);
   }
   const keep = () => { try { localStorage.setItem('kca-hours', JSON.stringify(s)); } catch { } };
@@ -120,6 +126,7 @@ export function makeHours(view, opts) {
     s.auto = auto.checked; s.thr = Math.max(0, +thr.value || 0); s.grid = Math.min(10, Math.max(0.5, (+grid.value || 2000) / 1000));
     put(); keep(); if (res) { results(); opts.changed?.(); } later();
   };
+  period.onchange = () => { other = period.value === 'other'; if (!other) { h0.value = 0; h1.value = 24; } read(); if (other) h0.focus(); };
   for (const i of [month, day, h0, h1, thr, grid, auto]) i.onchange = read;
   opts.panel.addEventListener('keydown', e => e.stopPropagation()); // typing here is not a shortcut of the drawing
   go.onclick = () => run();
@@ -168,8 +175,8 @@ export function makeHours(view, opts) {
     const o = opts.opt(), rules = opts.rules(), loc = opts.location(), tell = (m, ms) => { if (!quiet) opts.toast(m, ms); };
     if (!o.buildings.length) return tell('Draw some buildings first.');
     if (!loc) return tell('Set the project location in Settings first: the sun needs to know where the site is.', 6000);
-    const suns = sunVectors({ lat: loc.lat, lon: loc.lon, north: loc.north || 0, tz: 0 }, s.month, s.day, s.h0, s.h1, STEP, h => utcOffset(loc.zone, s.month, s.day, h));
-    if (!suns.length) return tell('The sun is not up in that period.');
+    const suns = sunVectors({ lat: loc.lat, lon: loc.lon, north: loc.north || 0, tz: 0 }, s.month, s.day, s.h0, s.h1, STEP, h => utcOffset(loc.zone, s.month, s.day, h), LOW);
+    if (!suns.length) return tell(`The sun is never more than ${LOW}° high in that period.`);
     busy = true; go.disabled = true;
     const k0 = key(), say = t => { if (!quiet) out.replaceChildren(el('p', { className: 'note', textContent: t })); };
     say('Dividing the faces into a grid…'); await new Promise(r => setTimeout(r, 30));
@@ -216,7 +223,7 @@ export function makeHours(view, opts) {
       const zn = zoneName(loc.zone, s.month, s.day, 12);
       res = { cells, hours, before, spaces, nctx: others.length, org, site, sites: sites.map(q => q.name), key: k0, names: o.buildings.map(b => b.name), ids: o.buildings.map(b => b.id), p: { ...s }, n: suns.length,
         max: Math.max(1, Math.ceil(suns.length / STEP)), secs: (performance.now() - t0) / 1000,
-        label: `${s.day} ${MONTHS[s.month - 1]}, ${String(s.h0).padStart(2, '0')}:00–${String(s.h1).padStart(2, '0')}:00 ${zn}` };
+        label: `${s.day} ${MONTHS[s.month - 1]}, ${String(s.h0).padStart(2, '0')}:00–${String(s.h1).padStart(2, '0')}:00 ${zn}, sun above ${LOW}°` };
       mesh?.geometry.dispose(); mesh?.material.dispose(); mesh = null; stale = key() !== k0; failed = null; if (!quiet) shown = true; // Auto keeps the drawing as it was: colours only when asked // the option may have changed while it ran
       if (s.auto && res.secs > 2) { s.auto = false; put(); keep(); opts.toast(`Auto is off: this option takes ${nf(res.secs, 1)} s to calculate. Press Calculate when you need the sun hours.`, 7000); }
       results(); show(); opts.changed?.();

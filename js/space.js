@@ -105,7 +105,7 @@ export function makeSpaces(ctx) {
     ctx.panel.replaceChildren(
       ...(rows.length ? [el('table', { id: 'otab' }, head, ...rows)] : [el('p', { className: 'note', textContent: 'None yet. Gardens, parks, playing fields and amenity space, new or existing, to test for sun one by one (BRE 209: at least half with 2 hours on 21 March).' })]),
       el('p', {}, btn),
-      ...(rows.length ? [el('p', { className: 'note', textContent: res ? 'From the last Sun hours calculation. Hover a figure for the BRE verdict.' : 'Calculate Sun hours on 21 March, from 0 to 24 h with a target of 2 h, to test them.' })] : []));
+      ...(rows.length ? [el('p', { className: 'note', textContent: res ? 'From the last Sun hours calculation. Hover a figure for the BRE verdict.' : 'Calculate Sun hours on 21 March with the 24-hour analysis and a target of 2 h, to test them.' })] : []));
     if (focus) { const i = [...ctx.panel.querySelectorAll('tr.pick')][list().findIndex(s => s.id === focus)]?.querySelector('.rn'); if (i) { i.focus(); i.select(); } }
   }
   ctx.panel.addEventListener('keydown', e => e.stopPropagation()); // typing here is not a shortcut of the drawing
