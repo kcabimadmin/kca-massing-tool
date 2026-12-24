@@ -768,7 +768,7 @@ function load(o, h) {
   pics.take(o); // the images in the file, kept apart from the option
   stopDraw(); endLen(false); view.part = null; secs?.drop(); secs?.out(false);
   opt = o; handle = h; sel = null; undo = []; redo = []; seatAll(opt); saved = snapText();
-  underPanel(); refresh(); view.placed = false; planWas = null; view.fit(box(false)); sun.refresh();
+  underPanel(); refresh(); view.placed = false; view.fit(box(false)); sun.refresh();
   if (!opt.buildings.length) stages.go('setup'); else if (stages.now === 'setup') stages.go('draw');
   matchUnders(true);
 }
@@ -1957,12 +1957,11 @@ $('tabs').addEventListener('keydown', e => { // arrows, Home and End move betwee
   e.preventDefault(); e.stopPropagation(); tab(TABS[j % n], true);
 });
 tab(localStorage.getItem('kca-tab') || 'all');
-// The stages (stage.js). Check has a wider panel: the plan shows the whole scheme beside it, and comes back as it was
+// The stages (stage.js). The column is as wide in all four
 const clearOn = () => opt.buildings.filter(b => b.clearance?.on).length;
 const realPlace = () => { const c = centre(); return c && isBng(c[0], c[1]) ? fromBng(c[0], c[1]) : null; };
-let planWas = null;
 stages = makeStages({
-  status: () => ({ n: opt.buildings.length, sites: (opt.project.sites || []).length, ...over2, outside: site.hits(), clear: clearOn(), restricted: (opt.project.restricted || []).length, within: restrict.hits(), sun: hours.summary?.() ?? null, vsc: vsc.summary?.() ?? null }),
+  status: () => ({ n: opt.buildings.length, sites: (opt.project.sites || []).length, ...over2, outside: site.hits(), clear: clearOn(), restricted: (opt.project.restricted || []).length, within: restrict.hits(), sun: hours.summary?.() ?? null, vsc: vsc.summary?.() ?? null, spaces: spaces.summary() }),
   setup: () => {
     const p = opt.project;
     return { n: opt.buildings.length, sites: (p.sites || []).length, siteArea: site.area() || 0, under: underlays.length + (p.pictures || []).length, missing: (p.underlays || []).filter(v => !underlays.some(u => u.name === v.name) && !bringing.has(v.id)).length,
@@ -1983,8 +1982,8 @@ stages = makeStages({
   selected: () => (sel ? [sel, ...more].map(find).filter(Boolean).map(b => b.name).join(', ') : null),
   moved: (was, now) => {
     legend(); if (view.mode !== 'plan' || !was) return;
-    if (now === 'check') { planWas = { c: [...view.c], s: view.s }; view.resize(); view.fit(box(false)); }
-    else if (was === 'check' && planWas) { view.resize(); view.c = planWas.c; view.s = planWas.s; planWas = null; view.draw(); }
+    const w = view.w; view.resize();
+    if (view.w !== w) { const d = view.turnOn([(w - view.w) / 2 / view.s, 0]); view.c = [view.c[0] + d[0], view.c[1] + d[1]]; view.draw(); } // the tools on the left come and go: the drawing stays where it is
   },
 });
 // What Set up shows that is not in a panel of its own: the location, the rules and the clearance of all the buildings

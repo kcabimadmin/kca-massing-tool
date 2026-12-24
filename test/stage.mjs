@@ -1,7 +1,7 @@
 // node test/stage.mjs   The stages (js/stage.js): how each check stands and what the set up still needs, without a browser.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { STAGES, checksOf, tally, setupOf, apart, FAR } from '../js/stage.js';
+import { STAGES, checksOf, analysesOf, tally, setupOf, apart, FAR } from '../js/stage.js';
 
 const test = (name, f) => { f(); console.log('ok  ' + name); };
 const A = { name: 'B01' }, B = { name: 'B02' };
@@ -28,6 +28,14 @@ test('results out of date, or for another date, do not count', () => {
   assert.equal(st({ vsc: { stale: false, hit: 3 } }).vsc, 'look');
   assert.equal(st({ vsc: { stale: true, hit: 0 } }).vsc, 'run');
 });
+test('each analysis of Check says its result on its line, and never one that is out of date', () => {
+  const s = { stale: false, bre: true, pct: 98, facades: 77, sites: [{ name: 'A', pct: 98 }] }, a = d => analysesOf({ ...none, ...d });
+  assert.deepEqual(a({}).sun, { state: 'run', text: 'Not run' }); assert.equal(a({}).space.state, 'none'); assert.equal(a({}).vsc.state, 'run');
+  assert.deepEqual(a({ sun: s }).sun, { state: 'ok', text: 'Open ground 98%, facades 77%' });
+  assert.equal(a({ sun: { ...s, bre: false } }).sun.state, 'run'); assert.ok(!/98/.test(a({ sun: { ...s, stale: true } }).sun.text));
+  assert.equal(a({ sun: s, spaces: { n: 2, low: 0 } }).space.state, 'ok'); assert.deepEqual(a({ sun: s, spaces: { n: 2, low: 1 } }).space, { state: 'look', text: '1 of 2 under half' });
+  assert.equal(a({ sun: { ...s, stale: true }, spaces: { n: 2, low: null } }).space.state, 'run'); assert.equal(a({ vsc: { stale: false, hit: 2 } }).vsc.text, '2 neighbours affected');
+});
 test('a saved location far from the drawing is pointed out', () => {
   const real = { lat: 51.5, lon: -0.1 }, d = { n: 0, sites: 0, siteArea: 0, missing: 0, under: 0, context: 0, terrain: false, trees: 0, loc: null, real, rules: { rates: { gia: 0.95 }, homeSizes: [90, 77] }, clear: 0, restricted: 0, extent: false, importBad: 0 };
   assert.ok(Math.abs(apart(real, { lat: 51.51, lon: -0.1 }) - 1112) < 2 && FAR > 1112);
@@ -41,4 +49,5 @@ test('the page has each stage and each step, and no id twice', () => {
   assert.deepEqual(ids.filter((x, i) => ids.indexOf(x) !== i), []);
   for (const s of STAGES) { assert.ok(ids.includes('s-' + s)); assert.ok(h.includes(`<button data-stage="${s}"`)); }
   for (const k of ['site', 'under', 'context', 'loc', 'rules', 'clear', 'restricted', 'extent', 'imported']) assert.ok(ids.includes('st-' + k), k);
+  for (const k of ['sun', 'space', 'vsc']) assert.ok(ids.includes('an-' + k), k);
 });

@@ -300,7 +300,7 @@ export function makeHours(view, opts) {
     summary() {
       if (!res) return null;
       const f = summarise(res.cells, res.hours, res.p.thr, res.names.length), p = res.p;
-      return { stale, bre: p.month === 3 && p.day === 21 && p.h0 === 0 && p.h1 === 24 && p.thr === 2, pct: res.site ? f.ground.pct : null, sites: (res.sites || []).map((name, i) => ({ name, pct: f.sites[i]?.a ? f.sites[i].pct : null })) };
+      return { stale, bre: p.month === 3 && p.day === 21 && p.h0 === 0 && p.h1 === 24 && p.thr === 2, pct: res.site ? f.ground.pct : null, facades: f.facades.pct, sites: (res.sites || []).map((name, i) => ({ name, pct: f.sites[i]?.a ? f.sites[i].pct : null })) };
     },
     // per building id: facade m², share of it with the target, mean hours; null before a calculation
     perBuilding() {

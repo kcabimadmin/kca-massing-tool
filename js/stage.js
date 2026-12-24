@@ -23,13 +23,24 @@ export function checksOf(d) {
   else if (d.within.length) add('restricted', 'In restricted areas', 'bad', names(d.within)); else add('restricted', 'Clear of restricted areas', 'ok', plural(d.restricted, 'area'));
   const s = d.sun, sun = 'Open space, 2 h of sun';
   if (!s) add('sun', sun, 'run', 'Not run'); else if (s.stale) add('sun', sun, 'run', 'Out of date');
-  else if (!s.bre) add('sun', sun, 'run', 'Not for 21 March'); else if (s.pct === null) add('sun', sun, 'none', 'No boundary');
+  else if (!s.bre) add('sun', sun, 'run', 'Not 21 Mar, 0 to 24 h'); else if (s.pct === null) add('sun', sun, 'none', 'No boundary');
   else { const low = s.sites.filter(x => x.pct !== null && x.pct < 50); add('sun', sun, low.length || s.pct < 50 ? 'look' : 'ok', low.length && s.sites.length > 1 ? `Under half: ${low.map(x => x.name).join(', ')}` : `${Math.round(s.pct)}%`); }
   const v = d.vsc, vsc = 'Neighbour daylight (VSC)';
   if (!v) add('vsc', vsc, 'run', 'Not run'); else if (v.stale) add('vsc', vsc, 'run', 'Out of date');
-  else add('vsc', vsc, v.hit ? 'look' : 'ok', v.hit ? `${plural(v.hit, 'neighbour')} affected` : 'All meet BRE');
+  else add('vsc', vsc, v.hit ? 'look' : 'ok', v.hit ? `${v.hit} affected` : 'All meet BRE');
   const first = { bad: 0, look: 1, ok: 2, none: 3, run: 4 };
   return r.sort((a, b) => first[a.state] - first[b.state]);
+}
+// The three analyses of Check, each on one line with its result. As checksOf, and spaces: { n, low: how many are under the BRE test, or
+// null without results }; sun has facades too, the share of them over the target (%)
+export function analysesOf(d) {
+  const s = d.sun, v = d.vsc, sp = d.spaces || { n: 0, low: null }, pc = x => `${Math.round(x)}%`, r = {};
+  r.sun = !s ? { state: 'run', text: 'Not run' } : s.stale ? { state: 'run', text: 'Out of date: calculate again' }
+    : { state: !s.bre ? 'run' : s.pct === null ? 'none' : checksOf(d).find(c => c.id === 'sun').state, text: [s.pct !== null && `Open ground ${pc(s.pct)}`, s.facades !== undefined && `facades ${pc(s.facades)}`, !s.bre && 'not the BRE day'].filter(Boolean).join(', ') };
+  r.space = !sp.n ? { state: 'none', text: 'None yet' } : !s || s.stale || sp.low === null ? { state: 'run', text: `${plural(sp.n, 'space')}, ${s ? 'out of date' : 'sun not run'}` }
+    : { state: !s.bre ? 'run' : sp.low ? 'look' : 'ok', text: (sp.low ? `${sp.low} of ${sp.n} under half` : `${plural(sp.n, 'space')}, at least half in sun`) + (s.bre ? '' : ', not the BRE day') };
+  r.vsc = !v ? { state: 'run', text: 'Not run' } : v.stale ? { state: 'run', text: 'Out of date: calculate again' } : { state: v.hit ? 'look' : 'ok', text: v.hit ? `${plural(v.hit, 'neighbour')} affected` : 'All meet BRE' };
+  return r;
 }
 export function tally(list) {
   const n = k => list.filter(c => k.includes(c.state)).length, out = [];
@@ -94,37 +105,45 @@ export function makeStages(ctx) {
     now = s; document.body.dataset.stage = s; aside.dataset.stage = s;
     for (const b of nav.querySelectorAll('[data-stage]')) b.setAttribute('aria-pressed', String(b.dataset.stage === s));
     for (const p of aside.querySelectorAll('.spane')) p.hidden = p.dataset.stage !== s;
-    (s === 'check' ? $('c-figs') : $('p-figs')).append($('figbox')); // the same tables, in Draw under a tab and in Check all together
-    (s === 'check' ? $('c-list') : $('p-all')).append($('listbox'));
+    if (s !== 'check') wide(false);
     if (keep) try { localStorage.setItem(KEY, s); } catch { /* blocked: the stage is not kept */ }
     refresh();
     ctx.moved(was, s);
+  }
+  // All the figures side by side, over the drawing: the same tables as in the tabs of Draw, lent while it is open
+  function wide(on) {
+    if ($('wide').hidden === !on) return;
+    $('wide').hidden = !on; $('wideopen').setAttribute('aria-pressed', String(on)); $('wideopen').textContent = on ? 'Close table' : 'Open table';
+    $(on ? 'c-figs' : 'p-figs').append($('figbox')); $(on ? 'c-list' : 'p-all').append($('listbox'));
+    if (on) refresh();
   }
   function open(step) { // a step of Set up, opened and in view
     go('setup');
     const d = $('st-' + step); if (!d) return;
     d.open = true; d.scrollIntoView({ block: 'nearest' }); d.querySelector('summary').focus({ preventScroll: true });
   }
-  // What the button of a check does, in Check
-  const ACT = { clear: ['Set', () => open('clear')], restricted: ['Draw', () => open('restricted')], site: ['Draw', () => open('site')], sun: ['Go to', () => $('hbox').scrollIntoView()], vsc: ['Go to', () => $('vbox').scrollIntoView()] };
+  // What the button of a check that is not set does, in Check
+  const ACT = { clear: ['Set', () => open('clear')], restricted: ['Draw', () => open('restricted')], site: ['Draw', () => open('site')] };
   function refresh() {
-    const list = checksOf(ctx.status()), S = setupOf(ctx.setup()), bad = list.filter(c => c.state === 'bad').length;
+    const d = ctx.status(), list = checksOf(d), S = setupOf(ctx.setup()), bad = list.filter(c => c.state === 'bad').length;
     badge('b-check', bad); badge('b-setup', Object.entries(S).filter(([k, x]) => x.state === 'bad' && !(k === 'imported' && $('ibox').hidden)).length);
     $('chksay').textContent = tally(list);
-    const row = c => el('div', { className: `crow ${c.state}` }, icon(c.state), el('span', { textContent: c.name }), el('b', { textContent: c.text, title: c.text }));
-    if (now !== 'check') $('checks').replaceChildren(...list.filter(c => c.state !== 'bad').map(row)); // the problems have their own box, with how far and a button
-    else {
-      const per = ctx.siteChecks(), rows = list.map(c => {
-        const [t, f] = ACT[c.id] || [], b = t && (c.id !== 'site' || c.state === 'none') ? el('button', { textContent: t }) : null;
-        if (b) b.onclick = f;
-        const cells = per ? per.map(s => { const x = s[c.id]; return el('td', {}, el('span', { className: `mark ${x?.state ?? c.state}` }, icon(x?.state ?? c.state), x?.text ?? (c.state === 'ok' ? 'Passed' : c.text))); }) : [el('td', {}, el('span', { className: `mark ${c.state}` }, icon(c.state), c.text))];
-        return el('tr', {}, el('td', { textContent: c.name }), ...cells, el('td', {}, ...(b ? [b] : [])));
-      });
-      $('checks').replaceChildren(el('table', { id: 'ctable' }, ...(per ? [el('tr', {}, ...['', ...per.map(s => s.name), ''].map(x => el('th', { textContent: x })))] : []), ...rows));
+    const row = c => {
+      const e = el('div', { className: `crow ${c.state}` }, icon(c.state), el('span', { textContent: c.name }), el('b', { textContent: c.text, title: c.text })), [t, f] = (now === 'check' && c.state === 'none' && ACT[c.id]) || [];
+      if (t && ctx.setup().n + (c.id === 'site') > 0) e.append(Object.assign(el('button', { textContent: t }), { onclick: f }));
+      return e;
+    };
+    $('checks').replaceChildren(...list.filter(c => c.state !== 'bad').map(row)); // the problems have their own box, with how far and a button
+    if (!$('wide').hidden) { // each check for each site
+      const per = ctx.siteChecks(), cell = (state, text) => el('td', {}, el('span', { className: `mark ${state}` }, icon(state), text));
+      $('ctab').replaceChildren(el('table', { id: 'ctable' }, ...(per ? [el('tr', {}, ...['', ...per.map(s => s.name)].map(x => el('th', { textContent: x })))] : []),
+        ...list.map(c => el('tr', {}, el('td', { textContent: c.name }), ...(per ? per.map(s => cell(s[c.id]?.state ?? c.state, s[c.id]?.text ?? (c.state === 'ok' ? 'Passed' : c.text))) : [cell(c.state, c.text)])))));
     }
+    const fill = (d, x) => { d.querySelector('.sic').replaceChildren(icon(x.state)); const t = d.querySelector('.stx'); t.textContent = x.text; t.className = 'stx ' + x.state; };
+    for (const [k, x] of Object.entries(analysesOf(d))) fill($('an-' + k), x);
     for (const [k, x] of Object.entries(S)) {
       const d = $('st-' + k); if (!d) continue;
-      d.querySelector('.sic').replaceChildren(icon(x.state)); const t = d.querySelector('.stx'); t.textContent = x.text; t.className = 'stx ' + x.state;
+      fill(d, x);
     }
     const miss = Object.entries(S).filter(([k, x]) => k !== 'extent' && (x.state === 'none' || x.state === 'run')).length, fix = +$('b-setup').textContent || 0;
     $('setsay').textContent = [fix && `${fix} to fix`, miss && `${miss} to do`].filter(Boolean).join(', ') || 'All set';
@@ -135,6 +154,8 @@ export function makeStages(ctx) {
   for (const b of nav.querySelectorAll('[data-stage]')) b.onclick = () => { b.blur(); go(b.dataset.stage); };
   $('selbtn').onclick = () => go('draw');
   $('before').onclick = () => go('check');
+  $('wideopen').onclick = () => { $('wideopen').blur(); wide($('wide').hidden); };
+  $('wideclose').onclick = () => wide(false);
   // The menus of the header and of the tools: one open at a time; a choice, a click outside or Esc closes them
   const menus = [...document.querySelectorAll('details.menu')];
   for (const m of menus) {
@@ -142,7 +163,7 @@ export function makeStages(ctx) {
     m.addEventListener('click', e => { if (e.target.closest('button')) m.open = false; });
   }
   addEventListener('pointerdown', e => { for (const m of menus) if (m.open && !m.contains(e.target)) m.open = false; }, true);
-  addEventListener('keydown', e => { if (e.key === 'Escape') { const m = menus.find(x => x.open); if (m) { m.open = false; e.stopPropagation(); } } }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape') { const m = menus.find(x => x.open); if (m) { m.open = false; e.stopPropagation(); } else if (!$('wide').hidden && !document.querySelector('dialog[open]')) { wide(false); e.stopPropagation(); } } }, true);
 
   return { go, open, refresh, get now() { return now; }, kept: () => { try { return localStorage.getItem(KEY); } catch { return null; } } };
 }

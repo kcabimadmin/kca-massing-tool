@@ -116,6 +116,8 @@ export function makeSpaces(ctx) {
     esc() { if (ed.esc()) return true; if (!ed.sel) return false; ed.sel = null; key = ''; refresh(); show(); return true; },
     remove: () => ed.remove(removeId),
     get sel() { return ed.sel; },
+    // for the line of Check (stage.js): how many, and how many are under the BRE test, or null without results
+    summary() { const r = ctx.results(), l = list(); return { n: l.length, low: r ? l.filter(s => { const x = r.get(s.id); return x && !verdict(x.pct, x.before).ok; }).length : null }; },
     get editing() { return !!ed.dragging; },
     selected: () => list().find(s => s.id === ed.sel) || null,
     drop() { if (ed.sel) { ed.sel = null; key = ''; refresh(); view.draw(); } },
